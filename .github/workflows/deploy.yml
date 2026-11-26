@@ -84,6 +84,20 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+  admin-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - run: npm ci
+        working-directory: admin
+      - run: npm test
+        working-directory: admin
+
   # Migrates the database, then uploads new code to the existing function.
   # OpenTofu owns the function's settings and secrets and the database roles.
   # The production environment only releases its secrets to the main branch.
@@ -149,11 +163,49 @@ jobs:
           expected=403 check -X POST -H "Origin: https://example.com" --data-binary '{"trackId":"0","event":"completed"}' "$STATS_URL/listening-event"
           expected=404 check -X POST -H "Origin: https://the-energy-hour.com" --data-binary '{"trackId":"0","event":"completed"}' "$STATS_URL/listening-event"
 
+  admin-deploy:
+    needs: admin-test
+    if: vars.ADMIN_FUNCTION_ID != ''
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SCW_ACCESS_KEY: ${{ secrets.SCW_DEPLOY_ACCESS_KEY }}
+      SCW_SECRET_KEY: ${{ secrets.SCW_DEPLOY_SECRET_KEY }}
+      SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_PROJECT_ID }}
+      SCW_DEFAULT_ORGANIZATION_ID: 4ee114eb-0bd3-4132-a3a6-41b583031ad0
+      SCW_DEFAULT_REGION: fr-par
+      ADMIN_FUNCTION_ID: ${{ vars.ADMIN_FUNCTION_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install Scaleway CLI
+        run: |
+          curl -fsSL -o scw "https://github.com/scaleway/scaleway-cli/releases/download/v${SCW_CLI_VERSION}/scaleway-cli_${SCW_CLI_VERSION}_linux_amd64"
+          echo "${SCW_CLI_SHA256}  scw" | sha256sum -c -
+          sudo install -m 755 scw /usr/local/bin/scw && rm scw
+      - name: Migrate database
+        env:
+          ADMIN_OWNER_DATABASE_URL: ${{ secrets.STATS_OWNER_DATABASE_URL }}
+          STATS_DATABASE_CA: ${{ secrets.STATS_DATABASE_CA }}
+        run: |
+          export PGSSLROOTCERT="$RUNNER_TEMP/admin-ca.pem"
+          printf '%s\n' "$STATS_DATABASE_CA" > "$PGSSLROOTCERT"
+          admin/scripts/migrate.sh
+      - name: Package and deploy
+        run: |
+          admin/scripts/package.sh
+          zip=admin/dist/function.zip
+          upload_url=$(scw function function get-upload-url "$ADMIN_FUNCTION_ID" content-length="$(stat -c %s "$zip")" -o json | jq -r .url)
+          curl -fsS -X PUT -H "Content-Type: application/octet-stream" --data-binary "@$zip" "$upload_url"
+          scw function function deploy "$ADMIN_FUNCTION_ID" -o json | jq -r .status
+
   # The site deploys after the function, so a new player never talks to old
   # function code. It is skipped if the stats tests or deploy fail.
   deploy:
-    needs: [stats-test, stats-deploy]
-    if: always() && needs.stats-test.result == 'success' && (needs.stats-deploy.result == 'success' || needs.stats-deploy.result == 'skipped')
+    needs: [stats-test, stats-deploy, admin-test, admin-deploy]
+    if: always() && needs.stats-test.result == 'success' && (needs.stats-deploy.result == 'success' || needs.stats-deploy.result == 'skipped') && (needs.admin-deploy.result == 'success' || needs.admin-deploy.result == 'skipped')
     runs-on: ubuntu-latest
 
     steps:

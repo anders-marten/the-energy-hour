@@ -1,0 +1,134 @@
+# Private upload area and serverless admin API for track metadata and uploads.
+
+variable "admin_upload_bucket_name" {
+  type    = string
+  default = "the-energy-hour-admin-uploads"
+}
+
+variable "bind_admin_domain" {
+  type    = bool
+  default = true
+}
+
+resource "scaleway_object_bucket" "admin_uploads" {
+  name          = var.admin_upload_bucket_name
+  project_id    = scaleway_account_project.site.id
+  region        = var.region
+  force_destroy = false
+
+  lifecycle_rule {
+    id                                     = "incomplete-admin-uploads"
+    prefix                                 = "uploads/"
+    enabled                                = true
+    abort_incomplete_multipart_upload_days = 1
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "scaleway_object_bucket_acl" "admin_uploads" {
+  bucket     = scaleway_object_bucket.admin_uploads.id
+  project_id = scaleway_account_project.site.id
+  acl        = "private"
+}
+
+resource "scaleway_iam_application" "admin" {
+  name        = "the-energy-hour-admin"
+  description = "Presigned uploads and metadata admin for The Energy Hour."
+}
+
+resource "scaleway_iam_policy" "admin" {
+  name           = "the-energy-hour-admin"
+  application_id = scaleway_iam_application.admin.id
+
+  rule {
+    project_ids = [scaleway_account_project.site.id]
+    permission_set_names = [
+      "ObjectStorageObjectsRead",
+      "ObjectStorageObjectsWrite",
+      "ObjectStorageObjectsDelete",
+      "ObjectStorageBucketsRead"
+    ]
+  }
+}
+
+resource "scaleway_iam_api_key" "admin" {
+  application_id     = scaleway_iam_application.admin.id
+  default_project_id = scaleway_account_project.site.id
+  description        = "The Energy Hour admin upload key."
+
+  lifecycle {
+    ignore_changes = [expires_at]
+  }
+}
+
+resource "scaleway_object_bucket_policy" "admin_uploads" {
+  bucket     = scaleway_object_bucket.admin_uploads.id
+  project_id = scaleway_account_project.site.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "AdminUploadObjects"
+      Effect    = "Allow"
+      Principal = { SCW = "application_id:${scaleway_iam_application.admin.id}" }
+      Action    = ["s3:*"]
+      Resource  = [var.admin_upload_bucket_name, "${var.admin_upload_bucket_name}/uploads/*"]
+    }]
+  })
+  depends_on = [scaleway_object_bucket_acl.admin_uploads]
+}
+
+resource "scaleway_function_namespace" "admin" {
+  name        = "the-energy-hour-admin"
+  description = "Authenticated track metadata and media upload admin."
+  project_id  = scaleway_account_project.site.id
+  region      = var.region
+}
+
+resource "scaleway_function" "admin" {
+  name         = "admin"
+  namespace_id = scaleway_function_namespace.admin.id
+  runtime      = "node24"
+  handler      = "src/handler.handle"
+  privacy      = "public"
+  http_option  = "redirected"
+  min_scale    = 0
+  max_scale    = 2
+  memory_limit = 256
+  timeout      = 10
+
+  environment_variables = {
+    ADMIN_S3_REGION     = var.region
+    ADMIN_S3_ENDPOINT   = "https://s3.${var.region}.scw.cloud"
+    ADMIN_UPLOAD_BUCKET = scaleway_object_bucket.admin_uploads.name
+    ADMIN_TEM_REGION    = var.region
+  }
+
+  secret_environment_variables = {
+    ADMIN_DATABASE_URL   = "postgresql://${scaleway_rdb_user.stats_app.name}:${urlencode(random_password.stats_app.result)}@${data.scaleway_rdb_instance.live.endpoint_ip}:${data.scaleway_rdb_instance.live.endpoint_port}/${scaleway_rdb_database.stats.name}"
+    ADMIN_DATABASE_CA    = data.scaleway_rdb_instance.live.certificate
+    ADMIN_S3_ACCESS_KEY  = scaleway_iam_api_key.admin.access_key
+    ADMIN_S3_SECRET_KEY  = scaleway_iam_api_key.admin.secret_key
+    ADMIN_EMAIL          = var.admin_email
+    ADMIN_PASSPHRASE     = var.admin_passphrase
+    ADMIN_SESSION_SECRET = var.admin_session_secret
+    ADMIN_TEM_PROJECT_ID = var.admin_tem_project_id
+    ADMIN_TEM_SECRET_KEY = var.admin_tem_secret_key
+    ADMIN_TEM_FROM       = var.admin_tem_from
+  }
+
+  lifecycle { ignore_changes = [zip_file, zip_hash, deploy] }
+}
+
+resource "scaleway_function_domain" "admin" {
+  count       = var.bind_admin_domain ? 1 : 0
+  function_id = scaleway_function.admin.id
+  hostname    = var.admin_hostname
+}
+
+output "admin_function_id" {
+  value = scaleway_function.admin.id
+}
+

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Energy Hour — Admin</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    body { max-width: 760px; margin: 0 auto; padding: 24px; background: #111; color: #eee; }
+    section { border: 1px solid #444; border-radius: 12px; padding: 16px; margin: 16px 0; }
+    input, textarea, button { width: 100%; box-sizing: border-box; margin: 6px 0; padding: 10px; }
+    textarea { min-height: 100px; }
+    button { cursor: pointer; }
+    [hidden] { display: none !important; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .error { color: #ff9b9b; }
+  </style>
+</head>
+<body>
+  <h1>The Energy Hour — Admin</h1>
+  <p id="message"></p>
+
+  <section id="login">
+    <h2>Logga in</h2>
+    <input id="email" type="email" placeholder="E-post" autocomplete="username">
+    <input id="passphrase" type="password" placeholder="Passphrase" autocomplete="current-password">
+    <button id="start">Skicka kod</button>
+    <div id="verify" hidden>
+      <input id="challenge" type="hidden">
+      <input id="code" inputmode="numeric" pattern="[0-9]{6}" placeholder="6-siffrig kod">
+      <button id="finish">Verifiera</button>
+    </div>
+  </section>
+
+  <section id="app" hidden>
+    <h2>Ny låt</h2>
+    <div class="row">
+      <input id="track-id" placeholder="Låt-ID">
+      <input id="slug" placeholder="slug">
+    </div>
+    <input id="title" placeholder="Titel">
+    <input id="teaser" placeholder="Teaser">
+    <textarea id="story" placeholder="Story"></textarea>
+    <textarea id="lyrics" placeholder="Lyrics"></textarea>
+    <input id="credits" placeholder="Credits">
+    <div class="row">
+      <input id="release-type" placeholder="Release type">
+      <input id="release-date" placeholder="Release date YYYY-MM-DD">
+    </div>
+    <button id="create">Skapa låtdraft</button>
+
+    <h3>Filuppladdning</h3>
+    <select id="kind">
+      <option value="audio">Ljud</option>
+      <option value="cover">Omslag</option>
+      <option value="thumbnail">Tumnagel</option>
+      <option value="lyrics">Lyrics-fil</option>
+    </select>
+    <input id="file" type="file">
+    <button id="upload">Begär uppladdning</button>
+  </section>
+
+  <script>
+    const message = document.querySelector("#message");
+    const login = document.querySelector("#login");
+    const app = document.querySelector("#app");
+    async function api(path, options = {}) {
+      const response = await fetch(path, options);
+      const body = await response.text();
+      let data = {};
+      try { data = body ? JSON.parse(body) : {}; } catch {}
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      return data;
+    }
+    async function session() {
+      try {
+        await api("/api/session");
+        login.hidden = true;
+        app.hidden = false;
+      } catch {}
+    }
+    document.querySelector("#start").addEventListener("click", async () => {
+      try {
+        message.textContent = "";
+        const data = await api("/api/login/start", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: document.querySelector("#email").value, passphrase: document.querySelector("#passphrase").value })
+        });
+        document.querySelector("#challenge").value = data.challengeId;
+        document.querySelector("#verify").hidden = false;
+      } catch (error) { message.textContent = error.message; message.className = "error"; }
+    });
+    document.querySelector("#finish").addEventListener("click", async () => {
+      try {
+        await api("/api/login/verify", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ challengeId: document.querySelector("#challenge").value, code: document.querySelector("#code").value })
+        });
+        login.hidden = true;
+        app.hidden = false;
+      } catch (error) { message.textContent = error.message; message.className = "error"; }
+    });
+    document.querySelector("#create").addEventListener("click", async () => {
+      try {
+        const data = await api("/api/tracks", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: document.querySelector("#track-id").value,
+            slug: document.querySelector("#slug").value,
+            title: document.querySelector("#title").value,
+            teaser: document.querySelector("#teaser").value,
+            story: document.querySelector("#story").value,
+            lyrics: document.querySelector("#lyrics").value,
+            credits: document.querySelector("#credits").value,
+            release: { type: document.querySelector("#release-type").value, date: document.querySelector("#release-date").value }
+          })
+        });
+        message.textContent = `Skapade ${data.track.title}`;
+        message.className = "";
+      } catch (error) { message.textContent = error.message; message.className = "error"; }
+    });
+    document.querySelector("#upload").addEventListener("click", async () => {
+      const trackId = document.querySelector("#track-id").value;
+      const file = document.querySelector("#file").files[0];
+      if (!trackId || !file) return;
+      try {
+        const data = await api(`/api/tracks/${encodeURIComponent(trackId)}/upload-url`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: document.querySelector("#kind").value, contentType: file.type || "application/octet-stream" })
+        });
+        const put = await fetch(data.url, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
+        if (!put.ok) throw new Error("Filen kunde inte laddas upp.");
+        await api(`/api/tracks/${encodeURIComponent(trackId)}/uploaded`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uploadId: data.uploadId })
+        });
+        message.textContent = "Uppladdningen är klar.";
+        message.className = "";
+      } catch (error) { message.textContent = error.message; message.className = "error"; }
+    });
+    session();
+  </script>
+</body>
+</html>
