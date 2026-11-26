@@ -10,6 +10,32 @@ variable "bind_admin_domain" {
   default = true
 }
 
+resource "random_password" "admin_app" {
+  length           = 40
+  special          = true
+  override_special = "!"
+  min_special      = 1
+  min_numeric      = 1
+  min_upper        = 1
+  min_lower        = 1
+}
+
+resource "scaleway_rdb_user" "admin_app" {
+  instance_id = data.scaleway_rdb_instance.live.id
+  name        = "energy_hour_admin_app"
+  password    = random_password.admin_app.result
+  is_admin    = false
+}
+
+resource "scaleway_rdb_privilege" "admin_app" {
+  instance_id   = data.scaleway_rdb_instance.live.id
+  user_name     = scaleway_rdb_user.admin_app.name
+  database_name = scaleway_rdb_database.stats.name
+  permission    = "readonly"
+
+  lifecycle { ignore_changes = [permission] }
+}
+
 resource "scaleway_object_bucket" "admin_uploads" {
   name          = var.admin_upload_bucket_name
   project_id    = scaleway_account_project.site.id
@@ -107,7 +133,7 @@ resource "scaleway_function" "admin" {
   }
 
   secret_environment_variables = {
-    ADMIN_DATABASE_URL   = "postgresql://${scaleway_rdb_user.stats_app.name}:${urlencode(random_password.stats_app.result)}@${data.scaleway_rdb_instance.live.endpoint_ip}:${data.scaleway_rdb_instance.live.endpoint_port}/${scaleway_rdb_database.stats.name}"
+    ADMIN_DATABASE_URL   = "postgresql://${scaleway_rdb_user.admin_app.name}:${urlencode(random_password.admin_app.result)}@${data.scaleway_rdb_instance.live.endpoint_ip}:${data.scaleway_rdb_instance.live.endpoint_port}/${scaleway_rdb_database.stats.name}"
     ADMIN_DATABASE_CA    = data.scaleway_rdb_instance.live.certificate
     ADMIN_S3_ACCESS_KEY  = scaleway_iam_api_key.admin.access_key
     ADMIN_S3_SECRET_KEY  = scaleway_iam_api_key.admin.secret_key

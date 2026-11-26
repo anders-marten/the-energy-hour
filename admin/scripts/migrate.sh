@@ -2,7 +2,7 @@
 # Applies admin/migrations as energy_hour_owner, then records completed files.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-APP_ROLE="${ADMIN_APP_ROLE:-energy_hour_app}"
+APP_ROLE="${ADMIN_APP_ROLE:-energy_hour_admin_app}"
 
 if [ -z "${ADMIN_OWNER_DATABASE_URL:-}" ]; then
   CA="$(mktemp)"
