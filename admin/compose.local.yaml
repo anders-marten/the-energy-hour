@@ -1,0 +1,30 @@
+services:
+  database:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local-owner-password
+      POSTGRES_DB: energy_hour
+    ports:
+      - "127.0.0.1:5434:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d energy_hour"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  objects:
+    image: rustfs/rustfs:latest
+    command: ["server", "/data", "--address", "0.0.0.0:9000", "--console-address", ":9001"]
+    ports:
+      - "127.0.0.1:8791:9000"
+      - "127.0.0.1:8792:9001"
+    environment:
+      RUSTFS_ACCESS_KEY: local-storage
+      RUSTFS_SECRET_KEY: local-storage-only
+      RUSTFS_REGION: us-east-1
+    volumes:
+      - local_admin_objects:/data
+
+volumes:
+  local_admin_objects:

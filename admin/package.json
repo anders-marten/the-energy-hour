@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.js",
+    "test:integration": "node --test test/*.integration.js",
     "serve": "node scripts/serve-local.js"
   },
   "dependencies": {
