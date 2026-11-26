@@ -94,7 +94,8 @@ resource "scaleway_object_bucket_policy" "admin_uploads" {
   bucket     = scaleway_object_bucket.admin_uploads.id
   project_id = scaleway_account_project.site.id
   policy = jsonencode({
-    Version = "2012-10-17"
+    Id      = "the-energy-hour-admin-upload-objects"
+    Version = "2023-04-17"
     Statement = [{
       Sid       = "AdminUploadObjects"
       Effect    = "Allow"
