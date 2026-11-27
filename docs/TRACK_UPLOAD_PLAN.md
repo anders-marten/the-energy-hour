@@ -376,10 +376,52 @@ som en separat publiceringsväg) med status `ready` och deras redan kända
 objektnycklar. `media-job`s vanliga publiceringspass plockade sedan upp
 dem och publicerade dem på exakt samma sätt som alla andra spår.
 
-Det finns ännu ingen låsning runt `playlist.json`-objektet: `media-job` gör
-en enkel läs-ändra-skriv. Säkert med en ensam administratör, men behöver
-skydd (till exempel en ETag-villkorad `PUT`) mot samtidiga skrivningar
-innan fler kan publicera samtidigt.
+**Implementerat (december 2026):** admin-flödet skrevs om kring hur en
+vanlig användare faktiskt arbetar, inte den tekniska modellen:
+
+- En låt skapas med bara ett server-genererat `id` (UUID) så fort
+  ljudfilen väljs eller släpps - innan någon titel finns. Titel (och
+  därmed slug) sätts separat via `PATCH /api/tracks/:id`, som också
+  används för alla senare redigeringar (`admin/src/service.js`s
+  `validateTrackUpdate`).
+- **"Publicera" gör låten synlig direkt, innan ljudet är färdigbearbetat.**
+  En ny `submitted_at`-kolumn är den explicita spärren mellan "redigeras i
+  admin" och "media-job får bearbeta/publicera den" - `status='uploaded'`
+  (validerat ljud) räcker alltså inte längre ensamt. `POST
+  /api/tracks/:id/submit` skriver omedelbart en minimal post (titel, slug,
+  teaser, story, credits, lyrics - inget ljud/omslag/tumnagel) till
+  `playlist.json` i media-bucketen; `media-job` skriver senare över samma
+  post med den fullständiga, bearbetade versionen. Appen visar redan
+  "bearbetning pågår" istället för spelarkontroller när `audio`-fältet
+  saknas (`src/app.js`s `usesAudio()`).
+- Eftersom `playlist.json` nu har två oberoende skrivare (admin och
+  `media-job`) delar de ett globalt Postgres-advisory-lock
+  (`PLAYLIST_LOCK_KEY`, samma konstant i båda filerna) runt läs-ändra-skriv
+  av objektet - den tidigare saknade låsningen är alltså löst.
+- Länken "Publicera" visar pekar på den riktiga `/tracks/<slug>/`-URL:en,
+  inte en tillfällig query-parameter: sajtens bucket har redan
+  `error_document`-fallback till `index.html` för en ännu inte byggd sida
+  (`deploy/infra/storage.tf`), och `src/app.js` matchar nu även
+  `location.pathname` mot varje spårs `slug`-fält i `playlist.json` (nytt
+  fält) när ingen `<meta name="teh-track">` finns. Länken fungerar alltså
+  direkt, och självläker när nästa vanliga sajtbygge skriver den riktiga
+  statiska sidan.
+- Tumnageln är inte längre en egen uppladdning: den härleds alltid från
+  samma omslagsbild (uppladdad eller fallback) av `media-job`, bara
+  nedskalad till sin egen målbredd (`IMAGE_TARGET_WIDTH.thumbnail`).
+- Lyrics-textfilsknappen läser filen direkt i webbläsaren
+  (`file.text()`) och fyller textfältet - ingen serveruppladdning. Den
+  gamla `kind=lyrics`-uppladdningsvägen (som aldrig användes - innehållet
+  nådde aldrig `track.lyrics`) togs bort.
+- Om bearbetningen misslyckas efter att låten redan är synlig i
+  "bearbetning pågår"-läge, mejlar `media-job` ägaren
+  (`sendFailureEmail` i `media-job/src/handler.js`) istället för att dölja
+  eller ta bort låten - den stannar synlig tills ägaren åtgärdar och laddar
+  upp på nytt.
+- `media_job_schedule` kortades från var 10:e till varannan minut
+  (`deploy/infra/media-job.tf`), eftersom synligheten redan sker direkt via
+  "Publicera" - cronen avgör nu bara hur snabbt en låt blir spelbar, inte
+  om länken fungerar.
 
 ## Säkerhet
 

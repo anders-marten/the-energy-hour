@@ -8,11 +8,25 @@
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     body { max-width: 760px; margin: 0 auto; padding: 24px; background: #111; color: #eee; }
     section { border: 1px solid #444; border-radius: 12px; padding: 16px; margin: 16px 0; }
-    input, textarea, button { width: 100%; box-sizing: border-box; margin: 6px 0; padding: 10px; }
+    input, textarea, button { width: 100%; box-sizing: border-box; margin: 6px 0; padding: 10px; font: inherit; }
     textarea { min-height: 100px; }
     button { cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
     [hidden] { display: none !important; }
     .error { color: #ff9b9b; }
+    .dropzone { border: 2px dashed #555; border-radius: 12px; padding: 24px; text-align: center; cursor: pointer; margin: 10px 0; }
+    .dropzone.is-dragover { border-color: #7fb0ff; background: #182331; }
+    .dropzone input[type="file"] { display: none; }
+    .dropzone p { margin: 0; }
+    progress { width: 100%; margin-top: 10px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tabs button { width: auto; flex: 1; background: #222; color: #eee; border: 1px solid #444; border-radius: 8px; }
+    .tabs button[aria-selected="true"] { background: #2a6a2a; border-color: #2a6a2a; }
+    .actions { display: flex; gap: 12px; }
+    .actions button { flex: 1; }
+    #cancel { background: #3a2222; }
+    #publish-result { word-break: break-all; }
+    .cover-preview { max-width: 160px; display: block; margin: 10px auto 0; border-radius: 8px; }
   </style>
 </head>
 <body>
@@ -32,33 +46,96 @@
   </section>
 
   <section id="app" hidden>
-    <h2>Ny låt</h2>
-    <input id="title" placeholder="Titel">
-    <input id="teaser" placeholder="Teaser">
-    <textarea id="story" placeholder="Story"></textarea>
-    <textarea id="lyrics" placeholder="Lyrics"></textarea>
-    <input id="credits" placeholder="Credits">
-    <button id="create">Skapa låtdraft</button>
+    <div class="tabs" role="tablist">
+      <button id="tab-upload" type="button" role="tab" aria-selected="true">Uppladdning</button>
+      <button id="tab-lyrics" type="button" role="tab" aria-selected="false">Lyrics</button>
+    </div>
 
-    <h3>Filuppladdning</h3>
-    <select id="kind">
-      <option value="audio">Ljud</option>
-      <option value="cover">Omslag</option>
-      <option value="thumbnail">Tumnagel</option>
-      <option value="lyrics">Lyrics-fil</option>
-    </select>
-    <input id="file" type="file">
-    <button id="upload" disabled>Begär uppladdning</button>
+    <div id="panel-upload" role="tabpanel">
+      <div id="audio-drop" class="dropzone" tabindex="0" role="button" aria-label="Välj eller släpp en ljudfil">
+        <p id="audio-drop-label">Släpp en ljudfil här, eller klicka för att välja en</p>
+        <input id="audio-file" type="file" accept="audio/*">
+        <progress id="audio-progress" value="0" max="100" hidden></progress>
+      </div>
+
+      <div id="metadata" hidden>
+        <input id="title" placeholder="Titel (obligatorisk)">
+        <input id="teaser" placeholder="Teaser">
+        <textarea id="story" placeholder="Story"></textarea>
+        <input id="credits" placeholder="Credits">
+
+        <div id="cover-drop" class="dropzone" tabindex="0" role="button" aria-label="Välj eller släpp en omslagsbild">
+          <p id="cover-drop-label">Omslag (frivilligt) — släpp en bildfil här, eller klicka för att välja en</p>
+          <input id="cover-file" type="file" accept="image/*">
+          <progress id="cover-progress" value="0" max="100" hidden></progress>
+          <img id="cover-preview" class="cover-preview" alt="Omslagsförhandsvisning" hidden>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-lyrics" role="tabpanel" hidden>
+      <textarea id="lyrics" placeholder="Sångtext"></textarea>
+      <button id="lyrics-file-button" type="button">Bläddra till TXT-fil</button>
+      <input id="lyrics-file" type="file" accept=".txt,text/plain" hidden>
+    </div>
+
+    <div class="actions">
+      <button id="publish" disabled>Publicera</button>
+      <button id="cancel">Avbryt</button>
+    </div>
+    <p id="publish-result" hidden></p>
   </section>
 
   <script>
     const message = document.querySelector("#message");
     const login = document.querySelector("#login");
     const app = document.querySelector("#app");
-    const uploadButton = document.querySelector("#upload");
-    // Set after "Skapa låtdraft": id and slug are derived from the title
-    // server-side, so the form itself never asks for them.
+
+    const tabUpload = document.querySelector("#tab-upload");
+    const tabLyrics = document.querySelector("#tab-lyrics");
+    const panelUpload = document.querySelector("#panel-upload");
+    const panelLyrics = document.querySelector("#panel-lyrics");
+
+    const audioDrop = document.querySelector("#audio-drop");
+    const audioDropLabel = document.querySelector("#audio-drop-label");
+    const audioFileInput = document.querySelector("#audio-file");
+    const audioProgress = document.querySelector("#audio-progress");
+
+    const metadataSection = document.querySelector("#metadata");
+    const titleInput = document.querySelector("#title");
+    const teaserInput = document.querySelector("#teaser");
+    const storyInput = document.querySelector("#story");
+    const creditsInput = document.querySelector("#credits");
+
+    const coverDrop = document.querySelector("#cover-drop");
+    const coverDropLabel = document.querySelector("#cover-drop-label");
+    const coverFileInput = document.querySelector("#cover-file");
+    const coverProgress = document.querySelector("#cover-progress");
+    const coverPreview = document.querySelector("#cover-preview");
+
+    const lyricsInput = document.querySelector("#lyrics");
+    const lyricsFileButton = document.querySelector("#lyrics-file-button");
+    const lyricsFileInput = document.querySelector("#lyrics-file");
+
+    const publishButton = document.querySelector("#publish");
+    const cancelButton = document.querySelector("#cancel");
+    const publishResult = document.querySelector("#publish-result");
+
+    const AUDIO_DROP_DEFAULT = audioDropLabel.textContent;
+    const COVER_DROP_DEFAULT = coverDropLabel.textContent;
+
+    // Set once the audio dropzone creates a track (see ensureTrack()): a
+    // track is nothing but an id until its first PATCH, so id/slug are
+    // never asked for in this form (see admin/src/service.js's
+    // validateTrackUpdate).
     let currentTrackId = null;
+    let audioValidated = false;
+
+    function setMessage(text, isError = false) {
+      message.textContent = text;
+      message.className = isError ? "error" : "";
+    }
+
     async function api(path, options = {}) {
       const response = await fetch(path, options);
       const body = await response.text();
@@ -67,6 +144,7 @@
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
       return data;
     }
+
     async function session() {
       try {
         await api("/api/session");
@@ -74,16 +152,211 @@
         app.hidden = false;
       } catch {}
     }
+
+    function selectTab(tab) {
+      const isUpload = tab === "upload";
+      tabUpload.setAttribute("aria-selected", String(isUpload));
+      tabLyrics.setAttribute("aria-selected", String(!isUpload));
+      panelUpload.hidden = !isUpload;
+      panelLyrics.hidden = isUpload;
+    }
+    tabUpload.addEventListener("click", () => selectTab("upload"));
+    tabLyrics.addEventListener("click", () => selectTab("lyrics"));
+
+    function updatePublishButton() {
+      publishButton.disabled = !(currentTrackId && audioValidated && titleInput.value.trim());
+    }
+
+    function resetForm() {
+      currentTrackId = null;
+      audioValidated = false;
+      audioDropLabel.textContent = AUDIO_DROP_DEFAULT;
+      audioFileInput.value = "";
+      audioProgress.hidden = true;
+      metadataSection.hidden = true;
+      titleInput.value = "";
+      teaserInput.value = "";
+      storyInput.value = "";
+      creditsInput.value = "";
+      lyricsInput.value = "";
+      coverDropLabel.textContent = COVER_DROP_DEFAULT;
+      coverFileInput.value = "";
+      coverProgress.hidden = true;
+      coverPreview.hidden = true;
+      publishResult.hidden = true;
+      selectTab("upload");
+      updatePublishButton();
+    }
+
+    async function ensureTrack() {
+      if (currentTrackId) return currentTrackId;
+      const data = await api("/api/tracks", { method: "POST" });
+      currentTrackId = data.track.id;
+      return currentTrackId;
+    }
+
+    // Presigned PUTs go straight to object storage (see
+    // admin/src/handler.js's uploadUrl), not through this server, so a
+    // plain XMLHttpRequest is used here instead of fetch() - it is the only
+    // one of the two that reports upload progress.
+    function uploadWithProgress(url, file, onProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("PUT", url);
+        xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+        xhr.upload.addEventListener("progress", (event) => {
+          if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
+        });
+        xhr.addEventListener("load", () => {
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else reject(new Error("Filen kunde inte laddas upp."));
+        });
+        xhr.addEventListener("error", () => reject(new Error("Filen kunde inte laddas upp.")));
+        xhr.send(file);
+      });
+    }
+
+    // Shared by the audio and cover dropzones: request a presigned URL,
+    // upload with progress, mark it uploaded, then validate it server-side
+    // (see docs/TRACK_UPLOAD_PLAN.md, "Begär uppladdning" / "Server-side
+    // validering"). Thumbnail and lyrics files never go through here - the
+    // thumbnail is derived from the cover by media-job, and a lyrics .txt
+    // file is only ever read locally in the browser (see the lyrics tab).
+    async function uploadAndValidate(kind, file, progressEl) {
+      const trackId = await ensureTrack();
+      const data = await api(`/api/tracks/${encodeURIComponent(trackId)}/upload-url`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, contentType: file.type || "application/octet-stream" })
+      });
+      progressEl.hidden = false;
+      progressEl.value = 0;
+      await uploadWithProgress(data.url, file, (percent) => { progressEl.value = percent; });
+      await api(`/api/tracks/${encodeURIComponent(trackId)}/uploaded`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploadId: data.uploadId })
+      });
+      const validated = await api(`/api/tracks/${encodeURIComponent(trackId)}/uploads/${encodeURIComponent(data.uploadId)}/validate`, {
+        method: "POST", headers: { "Content-Type": "application/json" }
+      });
+      progressEl.hidden = true;
+      return validated;
+    }
+
+    async function handleAudioFile(file) {
+      if (!file) return;
+      try {
+        setMessage("Laddar upp ljudfil...");
+        const validated = await uploadAndValidate("audio", file, audioProgress);
+        audioValidated = true;
+        audioDropLabel.textContent = `Ljudfil uppladdad: ${file.name}`;
+        metadataSection.hidden = false;
+        titleInput.focus();
+        setMessage(validated.durationSeconds
+          ? `Ljudfilen är validerad (${Math.round(validated.durationSeconds)} s). Skriv en titel för att kunna publicera.`
+          : "Ljudfilen är validerad. Skriv en titel för att kunna publicera.");
+        updatePublishButton();
+      } catch (error) {
+        setMessage(error.message, true);
+      }
+    }
+
+    async function handleCoverFile(file) {
+      if (!file) return;
+      try {
+        coverPreview.src = URL.createObjectURL(file);
+        coverPreview.hidden = false;
+        setMessage("Laddar upp omslag...");
+        await uploadAndValidate("cover", file, coverProgress);
+        coverDropLabel.textContent = `Omslag uppladdat: ${file.name}`;
+        setMessage("Omslaget är uppladdat och validerat.");
+      } catch (error) {
+        setMessage(error.message, true);
+      }
+    }
+
+    function wireDropzone(zoneEl, inputEl, onFile) {
+      zoneEl.addEventListener("click", () => inputEl.click());
+      zoneEl.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); inputEl.click(); }
+      });
+      inputEl.addEventListener("change", () => onFile(inputEl.files[0]));
+      zoneEl.addEventListener("dragover", (event) => { event.preventDefault(); zoneEl.classList.add("is-dragover"); });
+      zoneEl.addEventListener("dragleave", () => zoneEl.classList.remove("is-dragover"));
+      zoneEl.addEventListener("drop", (event) => {
+        event.preventDefault();
+        zoneEl.classList.remove("is-dragover");
+        onFile(event.dataTransfer.files[0]);
+      });
+    }
+    wireDropzone(audioDrop, audioFileInput, handleAudioFile);
+    wireDropzone(coverDrop, coverFileInput, handleCoverFile);
+
+    async function autosaveField(key, value) {
+      if (!currentTrackId) return;
+      try {
+        await api(`/api/tracks/${encodeURIComponent(currentTrackId)}`, {
+          method: "PATCH", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ [key]: value })
+        });
+      } catch (error) {
+        setMessage(error.message, true);
+      }
+    }
+    titleInput.addEventListener("input", updatePublishButton);
+    titleInput.addEventListener("blur", () => autosaveField("title", titleInput.value));
+    teaserInput.addEventListener("blur", () => autosaveField("teaser", teaserInput.value));
+    storyInput.addEventListener("blur", () => autosaveField("story", storyInput.value));
+    creditsInput.addEventListener("blur", () => autosaveField("credits", creditsInput.value));
+    lyricsInput.addEventListener("blur", () => autosaveField("lyrics", lyricsInput.value));
+
+    lyricsFileButton.addEventListener("click", () => lyricsFileInput.click());
+    lyricsFileInput.addEventListener("change", async () => {
+      const file = lyricsFileInput.files[0];
+      if (!file) return;
+      lyricsInput.value = await file.text();
+      await autosaveField("lyrics", lyricsInput.value);
+      setMessage(`Lyrics inlästa från ${file.name}.`);
+    });
+
+    publishButton.addEventListener("click", async () => {
+      try {
+        publishButton.disabled = true;
+        setMessage("Publicerar...");
+        const data = await api(`/api/tracks/${encodeURIComponent(currentTrackId)}/submit`, { method: "POST" });
+        publishResult.hidden = false;
+        publishResult.replaceChildren(
+          document.createTextNode("Publicerad! "),
+          Object.assign(document.createElement("a"), { href: data.url, target: "_blank", rel: "noopener", textContent: "Öppna i appen" })
+        );
+        setMessage("Låten är publicerad. Ljud och omslag bearbetas i bakgrunden - sidan visar \"Bearbetning pågår\" tills det är klart.");
+      } catch (error) {
+        setMessage(error.message, true);
+        publishButton.disabled = false;
+      }
+    });
+
+    cancelButton.addEventListener("click", async () => {
+      if (!currentTrackId) { resetForm(); return; }
+      if (!confirm("Avbryt och ta bort det här utkastet?")) return;
+      try {
+        await api(`/api/tracks/${encodeURIComponent(currentTrackId)}`, { method: "DELETE" });
+        resetForm();
+        setMessage("Utkastet togs bort.");
+      } catch (error) {
+        setMessage(error.message, true);
+      }
+    });
+
     document.querySelector("#start").addEventListener("click", async () => {
       try {
-        message.textContent = "";
+        setMessage("");
         const data = await api("/api/login/start", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email: document.querySelector("#email").value, passphrase: document.querySelector("#passphrase").value })
         });
         document.querySelector("#challenge").value = data.challengeId;
         document.querySelector("#verify").hidden = false;
-      } catch (error) { message.textContent = error.message; message.className = "error"; }
+      } catch (error) { setMessage(error.message, true); }
     });
     document.querySelector("#finish").addEventListener("click", async () => {
       try {
@@ -93,51 +366,10 @@
         });
         login.hidden = true;
         app.hidden = false;
-      } catch (error) { message.textContent = error.message; message.className = "error"; }
+        resetForm();
+      } catch (error) { setMessage(error.message, true); }
     });
-    document.querySelector("#create").addEventListener("click", async () => {
-      try {
-        const data = await api("/api/tracks", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title: document.querySelector("#title").value,
-            teaser: document.querySelector("#teaser").value,
-            story: document.querySelector("#story").value,
-            lyrics: document.querySelector("#lyrics").value,
-            credits: document.querySelector("#credits").value
-          })
-        });
-        currentTrackId = data.track.id;
-        uploadButton.disabled = false;
-        message.textContent = `Skapade "${data.track.title}" (id: ${data.track.id}).`;
-        message.className = "";
-      } catch (error) { message.textContent = error.message; message.className = "error"; }
-    });
-    uploadButton.addEventListener("click", async () => {
-      const file = document.querySelector("#file").files[0];
-      if (!currentTrackId || !file) return;
-      try {
-        const data = await api(`/api/tracks/${encodeURIComponent(currentTrackId)}/upload-url`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ kind: document.querySelector("#kind").value, contentType: file.type || "application/octet-stream" })
-        });
-        const put = await fetch(data.url, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
-        if (!put.ok) throw new Error("Filen kunde inte laddas upp.");
-        await api(`/api/tracks/${encodeURIComponent(currentTrackId)}/uploaded`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ uploadId: data.uploadId })
-        });
-        message.textContent = "Uppladdningen är klar. Validerar...";
-        message.className = "";
-        const validated = await api(`/api/tracks/${encodeURIComponent(currentTrackId)}/uploads/${encodeURIComponent(data.uploadId)}/validate`, {
-          method: "POST", headers: { "Content-Type": "application/json" }
-        });
-        message.textContent = validated.durationSeconds
-          ? `Filen är validerad (${Math.round(validated.durationSeconds)} s).`
-          : "Filen är validerad.";
-        message.className = "";
-      } catch (error) { message.textContent = error.message; message.className = "error"; }
-    });
+
     session();
   </script>
 </body>

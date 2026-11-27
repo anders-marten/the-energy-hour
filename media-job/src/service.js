@@ -6,10 +6,10 @@ export const AUDIO_BITRATE = 256000;
 export const DURATION_TOLERANCE_SECONDS = 0.5;
 
 // "Omslag genereras i definierade storlekar" - placeholders until final sizes
-// are decided; width-only, aspect ratio preserved, never upscaled. Cover and
-// thumbnail are independently uploaded (see admin/src/handler.js), so each
-// just gets normalized to its own target width rather than deriving one from
-// the other.
+// are decided; width-only, aspect ratio preserved, never upscaled. The
+// thumbnail is always derived from the same uploaded (or fallback) cover
+// image, just resized to its own target width - it is never a separate
+// upload (see admin/src/handler.js).
 export const IMAGE_TARGET_WIDTH = {
   cover: 1200,
   thumbnail: 300
@@ -83,6 +83,7 @@ export function buildPlaylistEntry(row, mediaBase) {
   return {
     title: row.title,
     id: row.id,
+    slug: row.slug,
     cover: mediaUrl(row.cover_object_key),
     thumbnail: mediaUrl(row.thumbnail_object_key),
     teaser: row.teaser || "",

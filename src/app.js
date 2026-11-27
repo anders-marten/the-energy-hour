@@ -12,6 +12,7 @@
  * @typedef {Object} Track
  * @property {string} title
  * @property {string} id
+ * @property {string} slug Matches the track's /tracks/<slug>/ URL
  * @property {string} cover
  * @property {string} thumbnail
  * @property {string} teaser
@@ -113,6 +114,7 @@ function normalizePlaylist(items) {
   return items.map((item) => ({
     title: typeof item.title === "string" ? item.title : "",
     id: String(item.id || "").trim(),
+    slug: typeof item.slug === "string" ? item.slug : "",
     cover: typeof item.cover === "string" ? item.cover : "",
     thumbnail: typeof item.thumbnail === "string" ? item.thumbnail : "",
     teaser: typeof item.teaser === "string" ? item.teaser : "",
@@ -329,26 +331,30 @@ function updatePlayerUi() {
 
   playerBar.hidden = false;
   const art = track.thumbnail || track.cover || "";
+  const statusText = isPlaying ? "Now playing" : (!usesAudio(track) ? "Bearbetning pågår" : (playPending ? "Loading…" : "Paused"));
   document.querySelector("#teh-now").textContent = track.title;
   document.querySelector("#teh-now-art").src = art;
-  document.querySelector("#teh-now-status").textContent = isPlaying ? "Now playing" : (playPending ? "Loading…" : "Paused");
+  document.querySelector("#teh-now-status").textContent = statusText;
   document.querySelector("#teh-full-now").textContent = track.title;
   document.querySelector("#teh-full-now-art").src = art;
-  document.querySelector("#teh-full-status").textContent = isPlaying ? "Now playing" : (playPending ? "Loading…" : "Paused");
+  document.querySelector("#teh-full-status").textContent = statusText;
 
   document.querySelector("#teh-prev-track").disabled = currentTrackIndex <= 0;
   document.querySelector("#teh-next-track").disabled = currentTrackIndex >= playlist.length - 1;
 
   for (const id of ["teh-toggle", "teh-full-toggle"]) {
     const button = document.querySelector("#" + id);
+    button.disabled = !usesAudio(track);
     button.textContent = isPlaying ? "Ⅱ" : "▶";
     button.setAttribute("aria-label", (isPlaying ? "Pause " : "Play ") + track.title);
   }
 
   document.querySelectorAll("[data-play]").forEach((button) => {
+    const buttonTrack = playlist.find((item) => item.id === button.dataset.play);
     const active = button.dataset.play === track.id && isPlaying;
+    button.disabled = !usesAudio(buttonTrack);
     button.querySelector("span")?.replaceChildren(document.createTextNode(active ? "Ⅱ" : "▶"));
-    button.setAttribute("aria-label", (active ? "Pause " : "Play ") + (playlist.find((item) => item.id === button.dataset.play)?.title || "track"));
+    button.setAttribute("aria-label", (active ? "Pause " : "Play ") + (buttonTrack?.title || "track"));
   });
 
   const discoverTrack = sheetTrackId ? playlist.find((item) => item.id === sheetTrackId) : null;
@@ -589,6 +595,37 @@ function closeFull() {
   };
 }
 
+// Resolves which track to open on load, in priority order:
+//  1. <meta name="teh-track"> - set by a dedicated, already-built
+//     /tracks/<slug>/ page (see scripts/generate-seo-content.js).
+//  2. The URL path itself, matched against each track's slug - covers a
+//     /tracks/<slug>/ request for a track published after the last site
+//     build: the bucket's error_document fallback (see
+//     deploy/infra/storage.tf) serves this same shell for any path with no
+//     dedicated page yet, so this lets it resolve correctly anyway,
+//     without waiting for the next deploy.
+//  3. A ?track=<id> query parameter - a plain, always-working link back
+//     into the app for anything the above two can't resolve (for example,
+//     right after "Publicera", before the slug is guaranteed unique).
+function resolveInitialTrackIndex() {
+  const metaTrackId = document.querySelector('meta[name="teh-track"]')?.content;
+  if (metaTrackId) {
+    const index = playlist.findIndex((track) => track.id === metaTrackId);
+    if (index !== -1) return index;
+  }
+  const pathSlug = location.pathname.match(/^\/tracks\/([^/]+)\/?$/)?.[1];
+  if (pathSlug) {
+    const index = playlist.findIndex((track) => track.slug === pathSlug);
+    if (index !== -1) return index;
+  }
+  const queryTrackId = new URLSearchParams(location.search).get("track");
+  if (queryTrackId) {
+    const index = playlist.findIndex((track) => track.id === queryTrackId);
+    if (index !== -1) return index;
+  }
+  return 0;
+}
+
 async function loadPlaylist() {
   try {
     const response = await fetch(`${MEDIA_BASE}/playlist.json`, { cache: "no-cache" });
@@ -598,10 +635,7 @@ async function loadPlaylist() {
   } catch (error) {
     console.warn("Using fallback playlist.", error);
   }
-  // Track pages (/tracks/<slug>/) name their track in <meta name="teh-track">.
-  const pageTrackId = document.querySelector('meta[name="teh-track"]')?.content;
-  const pageTrackIndex = pageTrackId ? playlist.findIndex((track) => track.id === pageTrackId) : -1;
-  showTrack(Math.max(0, pageTrackIndex), false);
+  showTrack(resolveInitialTrackIndex(), false);
 }
 
 trackList.addEventListener("click", (event) => {

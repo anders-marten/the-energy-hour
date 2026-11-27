@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import zlib from "node:zlib";
 import {
-  validateTrack, createSession, verifySession, randomChallengeCode, challengeHash, constantTimeEqual,
+  validateTrackUpdate, createSession, verifySession, randomChallengeCode, challengeHash, constantTimeEqual,
   sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer, assertValidUtf8Text, ValidationError
 } from "../src/service.js";
 
@@ -57,30 +57,34 @@ function makePngBuffer(width, height) {
 }
 
 
-test("validates track metadata", () => {
-  const track = validateTrack({
-    id: "test-track",
-    slug: "test-track",
+test("validates a metadata patch", () => {
+  const patch = validateTrackUpdate({
     title: "Test",
     release: { isrc: "SEAAA1234567", barcode: "12345678" }
   });
-  assert.equal(track.title, "Test");
+  assert.equal(patch.title, "Test");
+  assert.equal(patch.slug, "test");
 });
 
-test("rejects invalid track data", () => {
-  assert.throws(() => validateTrack({ id: "bad id", slug: "bad slug", title: "Test" }));
+test("rejects invalid metadata", () => {
+  assert.throws(() => validateTrackUpdate({ title: "" }));
+  assert.throws(() => validateTrackUpdate({ title: "Valid", slug: "bad slug" }));
+  assert.throws(() => validateTrackUpdate({ title: "Valid", release: { isrc: "not-an-isrc" } }));
 });
 
-test("derives id and slug from the title when not given (only a title is required)", () => {
-  const track = validateTrack({ title: "Rock & Roll Night!" });
-  assert.equal(track.slug, "rock-and-roll-night");
-  assert.equal(track.id, "rock-and-roll-night");
+test("derives slug from the title when no explicit slug is given", () => {
+  const patch = validateTrackUpdate({ title: "Rock & Roll Night!" });
+  assert.equal(patch.slug, "rock-and-roll-night");
 });
 
-test("still accepts an explicit id/slug override", () => {
-  const track = validateTrack({ title: "Rock & Roll Night!", id: "custom-id", slug: "custom-slug" });
-  assert.equal(track.id, "custom-id");
-  assert.equal(track.slug, "custom-slug");
+test("still accepts an explicit slug override", () => {
+  const patch = validateTrackUpdate({ title: "Rock & Roll Night!", slug: "custom-slug" });
+  assert.equal(patch.slug, "custom-slug");
+});
+
+test("a patch only returns the fields actually present (partial update)", () => {
+  assert.deepEqual(validateTrackUpdate({ teaser: "Hello" }), { teaser: "Hello" });
+  assert.deepEqual(validateTrackUpdate({}), {});
 });
 
 test("admin's slugify matches scripts/site-content.js's slugify (the site computes /tracks/<slug>/ from the title the same way)", async () => {
@@ -89,12 +93,12 @@ test("admin's slugify matches scripts/site-content.js's slugify (the site comput
   const { slugify } = require("../../scripts/site-content.js");
   const titles = [
     "Tokyo", "Rock & Roll Night!", "Bow of love (Holiday Edit)", "Mörkrum - Hip hop remix",
-    "  Leading and trailing spaces  ", "Ö Å Ä", ""
+    "  Leading and trailing spaces  ", "Ö Å Ä"
   ];
   for (const title of titles) {
-    const track = validateTrack({ title: title.trim() || "Fallback Title" });
-    const expected = slugify(title.trim() || "Fallback Title") || track.id;
-    assert.equal(track.slug, expected, `mismatch for title ${JSON.stringify(title)}`);
+    const patch = validateTrackUpdate({ title: title.trim() || "Fallback Title" });
+    const expected = slugify(title.trim() || "Fallback Title");
+    assert.equal(patch.slug, expected, `mismatch for title ${JSON.stringify(title)}`);
   }
 });
 

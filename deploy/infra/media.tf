@@ -92,6 +92,21 @@ resource "scaleway_object_bucket_policy" "media" {
         Action   = ["s3:PutObject", "s3:GetObject"]
         Effect   = "Allow"
         Resource = ["${var.media_bucket_name}/*"]
+      },
+      {
+        # admin writes an initial "bearbetning pågår" stub for playlist.json
+        # (and the lyrics file) the instant a track is submitted, before
+        # media-job ever processes it - see admin/src/handler.js's
+        # publishTrackEntry() and docs/TRACK_UPLOAD_PLAN.md, "Publicering".
+        # Scoped to just these two paths, not the whole bucket: admin never
+        # writes audio/cover/thumbnail objects, only media-job does.
+        Sid = "AdminPublishStub"
+        Principal = {
+          SCW = "application_id:${scaleway_iam_application.admin.id}"
+        }
+        Action   = ["s3:PutObject", "s3:GetObject"]
+        Effect   = "Allow"
+        Resource = ["${var.media_bucket_name}/playlist.json", "${var.media_bucket_name}/lyrics/*"]
       }
     ]
   })

@@ -13,6 +13,15 @@ import { validatePlaylistEntry } from "./playlist-validation.js";
 const BATCH_SIZE = Number(process.env.MEDIA_JOB_BATCH_SIZE || 5);
 const MEDIA_PUBLIC_BASE = process.env.MEDIA_JOB_PUBLIC_BASE_URL || "https://media.the-energy-hour.com";
 const PLAYLIST_KEY = "playlist.json";
+// playlist.json now has two independent writers - this and admin's
+// "Publicera"/edit flow (admin/src/handler.js's publishTrackEntry), which
+// writes an initial "bearbetning pågår" stub the moment a track is
+// submitted, before this job ever processes it. Must be the exact same
+// constant in both places so they serialize against each other instead of
+// racing on the same object. Picked far outside hashtext()'s 32-bit range
+// so it can never collide with this file's own per-track advisory locks
+// (pg_advisory_lock(hashtext(track_id)), used in processTrack).
+const PLAYLIST_LOCK_KEY = 1000000000000;
 
 function required(name) {
   if (!process.env[name]) throw new Error(`${name} is not set.`);
@@ -42,6 +51,44 @@ function getS3() {
   });
 }
 
+// Best-effort notification for the single owner/admin when processing fails
+// after a track was already published in its "bearbetning pågår" state (see
+// docs/TRACK_UPLOAD_PLAN.md, "Ljud och bildbearbetning") - it is never
+// allowed to throw, since a notification failure must not also fail the
+// processing run itself.
+async function sendFailureEmail(track, reason) {
+  try {
+    const to = process.env.MEDIA_JOB_NOTIFY_EMAIL;
+    if (!to) return;
+    // Locally, MEDIA_JOB_TEM_SECRET_KEY is never set (only production has it,
+    // via Terraform), mirroring admin/src/handler.js's sendEmail().
+    if (!process.env.MEDIA_JOB_TEM_SECRET_KEY) {
+      console.log(`[local dev] would email ${to}: processing failed for "${track.title}" (${track.id}): ${reason}`);
+      return;
+    }
+    const projectId = required("MEDIA_JOB_TEM_PROJECT_ID");
+    const secret = required("MEDIA_JOB_TEM_SECRET_KEY");
+    const from = required("MEDIA_JOB_TEM_FROM");
+    const region = process.env.MEDIA_JOB_TEM_REGION || "fr-par";
+    const response = await fetch(`https://api.scaleway.com/transactional-email/v1alpha1/regions/${region}/emails`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Auth-Token": secret },
+      body: JSON.stringify({
+        project_id: projectId,
+        from: { name: "The Energy Hour", email: from },
+        to: [{ name: to, email: to }],
+        subject: `Bearbetningen misslyckades: ${track.title}`,
+        text: `Låten "${track.title}" (${track.id}) kunde inte bearbetas: ${reason}\n\nDen visas fortfarande som "bearbetning pågår" på sajten tills du åtgärdar felet och laddar upp på nytt.`,
+        html: `<p>Låten <strong>${track.title}</strong> (${track.id}) kunde inte bearbetas: ${reason}</p><p>Den visas fortfarande som "bearbetning pågår" på sajten tills du åtgärdar felet och laddar upp på nytt.</p>`
+      }),
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!response.ok) console.error(`TEM returned ${response.status} for the failure notification email`);
+  } catch (error) {
+    console.error("Could not send failure notification email", error);
+  }
+}
+
 async function downloadObject(s3, bucket, key) {
   const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
   const bytes = await object.Body.transformToByteArray();
@@ -66,6 +113,11 @@ async function findCandidateTracks(pool) {
   const { rows } = await pool.query(
     `SELECT id, title, duration_seconds, cover_object_key, thumbnail_object_key FROM energy_hour.track
      WHERE status = 'uploaded'
+       -- Gate on the admin's explicit "Publicera" (see admin/src/handler.js's
+       -- submitTrack), not just a validated upload: without this, every
+       -- validated audio upload would be processed and published the
+       -- moment this job next runs, even mid-edit.
+       AND submitted_at IS NOT NULL
        AND EXISTS (
          SELECT 1 FROM energy_hour.track_upload u
          WHERE u.track_id = energy_hour.track.id AND u.kind = 'audio' AND u.state = 'validated'
@@ -151,8 +203,11 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
     }
 
     let thumbnailKey = null;
-    if (uploads.thumbnail) {
-      thumbnailKey = await processImage(s3, sourceBucket, targetBucket, track.id, uploads.thumbnail, "thumbnail");
+    if (uploads.cover) {
+      // Derived from the same uploaded cover image, just resized to the
+      // thumbnail's own target width - not a separate upload (see
+      // docs/TRACK_UPLOAD_PLAN.md, "Uploadflödet").
+      thumbnailKey = await processImage(s3, sourceBucket, targetBucket, track.id, uploads.cover, "thumbnail");
     } else if (!track.thumbnail_object_key) {
       thumbnailKey = await processFallbackImage(s3, targetBucket, track.id, track.title, "thumbnail");
     }
@@ -182,6 +237,11 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
       "UPDATE energy_hour.track SET status='failed', failure_reason=$1, updated_at=now() WHERE id=$2",
       [reason, track.id]
     );
+    // The track stays visible on the site, in its "bearbetning pågår" state
+    // (submitTrack already published a stub for it - see
+    // admin/src/handler.js), since there is no owner-approved "unpublish"
+    // step; the owner is emailed instead so they can re-upload or fix it.
+    await sendFailureEmail(track, reason);
     await lockClient.query(
       "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'process-track-failed',$2)",
       [randomUUID(), track.id]
@@ -223,82 +283,88 @@ async function loadReadyTrackRows(pool) {
 // separate site rebuild - the live site fetches playlist.json and lyrics
 // straight from the media bucket at runtime (see src/app.js), so writing
 // the updated file here *is* the publish step. Batches every ready track
-// into a single read-modify-write of playlist.json to minimize the window
-// for a lost update if something else writes concurrently (there is no
-// locking around the object itself yet - see docs/TRACK_UPLOAD_PLAN.md and
-// the README roadmap for multi-writer concurrency).
+// into a single read-modify-write of playlist.json, held under
+// PLAYLIST_LOCK_KEY so it can't race admin's own writes to the same object
+// (see docs/TRACK_UPLOAD_PLAN.md, "Publicering").
 async function publishReadyTracks(pool, s3, targetBucket) {
   const rows = await loadReadyTrackRows(pool);
   if (!rows.length) return [];
 
-  const tracks = await fetchCurrentPlaylist(s3, targetBucket);
-  const byId = new Map(tracks.map((entry) => [entry.id, entry]));
-  const results = [];
-  const failedIds = [];
+  const lockClient = await pool.connect();
+  await lockClient.query("SELECT pg_advisory_lock($1)", [PLAYLIST_LOCK_KEY]);
+  try {
+    const tracks = await fetchCurrentPlaylist(s3, targetBucket);
+    const byId = new Map(tracks.map((entry) => [entry.id, entry]));
+    const results = [];
+    const failedIds = [];
 
-  for (const row of rows) {
-    const entry = buildPlaylistEntry(row, MEDIA_PUBLIC_BASE);
-    const validationErrors = validatePlaylistEntry(entry);
-    if (validationErrors.length) {
-      // Per docs/TRACK_UPLOAD_PLAN.md: "Validering mot playlist.schema.json
-      // innan något publiceras." A validation error is a data problem, not a
-      // transient one, so the track is marked 'failed' (not retried as-is
-      // by the next cron tick) rather than just skipped.
-      console.error(`Playlist entry for track ${row.id} failed schema validation`, validationErrors);
-      failedIds.push({ id: row.id, reason: `Ogiltig metadata: ${validationErrors.join("; ")}` });
-      results.push({ id: row.id, ok: false, reason: "Ogiltig metadata, se failure_reason." });
-      continue;
-    }
-    try {
-      if (row.lyrics) {
-        await s3.send(new PutObjectCommand({
-          Bucket: targetBucket,
-          Key: `lyrics/${row.slug}.txt`,
-          Body: row.lyrics,
-          ContentType: "text/plain; charset=utf-8",
-          CacheControl: "no-cache"
-        }));
+    for (const row of rows) {
+      const entry = buildPlaylistEntry(row, MEDIA_PUBLIC_BASE);
+      const validationErrors = validatePlaylistEntry(entry);
+      if (validationErrors.length) {
+        // Per docs/TRACK_UPLOAD_PLAN.md: "Validering mot playlist.schema.json
+        // innan något publiceras." A validation error is a data problem, not a
+        // transient one, so the track is marked 'failed' (not retried as-is
+        // by the next cron tick) rather than just skipped.
+        console.error(`Playlist entry for track ${row.id} failed schema validation`, validationErrors);
+        failedIds.push({ id: row.id, reason: `Ogiltig metadata: ${validationErrors.join("; ")}` });
+        results.push({ id: row.id, ok: false, reason: "Ogiltig metadata, se failure_reason." });
+        continue;
       }
-      byId.set(row.id, entry);
-      results.push({ id: row.id, ok: true, published: true });
-    } catch (error) {
-      console.error(`Publishing failed for track ${row.id}`, error);
-      results.push({ id: row.id, ok: false, reason: "Publiceringen misslyckades." });
+      try {
+        if (row.lyrics) {
+          await s3.send(new PutObjectCommand({
+            Bucket: targetBucket,
+            Key: `lyrics/${row.slug}.txt`,
+            Body: row.lyrics,
+            ContentType: "text/plain; charset=utf-8",
+            CacheControl: "no-cache"
+          }));
+        }
+        byId.set(row.id, entry);
+        results.push({ id: row.id, ok: true, published: true });
+      } catch (error) {
+        console.error(`Publishing failed for track ${row.id}`, error);
+        results.push({ id: row.id, ok: false, reason: "Publiceringen misslyckades." });
+      }
     }
-  }
 
-  for (const failed of failedIds) {
-    await pool.query(
-      "UPDATE energy_hour.track SET status='failed', failure_reason=$1, updated_at=now() WHERE id=$2",
-      [failed.reason, failed.id]
-    );
-    await pool.query(
-      "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'publish-track-failed',$2)",
-      [randomUUID(), failed.id]
-    );
-  }
-
-  const publishedIds = results.filter((result) => result.ok).map((result) => result.id);
-  if (publishedIds.length) {
-    await s3.send(new PutObjectCommand({
-      Bucket: targetBucket,
-      Key: PLAYLIST_KEY,
-      Body: JSON.stringify([...byId.values()], null, 2) + "\n",
-      ContentType: "application/json; charset=utf-8",
-      CacheControl: "no-cache"
-    }));
-    await pool.query(
-      "UPDATE energy_hour.track SET status='published', published_at=now(), updated_at=now() WHERE id = ANY($1)",
-      [publishedIds]
-    );
-    for (const id of publishedIds) {
+    for (const failed of failedIds) {
       await pool.query(
-        "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'publish-track',$2)",
-        [randomUUID(), id]
+        "UPDATE energy_hour.track SET status='failed', failure_reason=$1, updated_at=now() WHERE id=$2",
+        [failed.reason, failed.id]
+      );
+      await pool.query(
+        "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'publish-track-failed',$2)",
+        [randomUUID(), failed.id]
       );
     }
+
+    const publishedIds = results.filter((result) => result.ok).map((result) => result.id);
+    if (publishedIds.length) {
+      await s3.send(new PutObjectCommand({
+        Bucket: targetBucket,
+        Key: PLAYLIST_KEY,
+        Body: JSON.stringify([...byId.values()], null, 2) + "\n",
+        ContentType: "application/json; charset=utf-8",
+        CacheControl: "no-cache"
+      }));
+      await pool.query(
+        "UPDATE energy_hour.track SET status='published', published_at=now(), updated_at=now() WHERE id = ANY($1)",
+        [publishedIds]
+      );
+      for (const id of publishedIds) {
+        await pool.query(
+          "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'publish-track',$2)",
+          [randomUUID(), id]
+        );
+      }
+    }
+    return results;
+  } finally {
+    await lockClient.query("SELECT pg_advisory_unlock($1)", [PLAYLIST_LOCK_KEY]).catch(() => {});
+    lockClient.release();
   }
-  return results;
 }
 
 // Picks up every track left in 'uploaded' with a validated audio file, one

@@ -55,6 +55,7 @@ test("builds an absolute-URL playlist entry from a track row", () => {
   assert.equal(entry.audio, "https://media.the-energy-hour.com/t1-aaaa1111.m4a");
   assert.equal(entry.cover, "https://media.the-energy-hour.com/t1-cover-bbbb2222.jpg");
   assert.equal(entry.thumbnail, "");
+  assert.equal(entry.slug, "test");
   assert.equal(entry.lyrics, "https://media.the-energy-hour.com/lyrics/test.txt");
   assert.equal(entry.duration, 123.4);
   assert.equal(entry.release.type, "Single");

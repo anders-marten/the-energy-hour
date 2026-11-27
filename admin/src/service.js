@@ -6,11 +6,13 @@ export const MAX_BODY_BYTES = 64 * 1024;
 
 // Max audio size is still "fastställa innan implementation" in docs/TRACK_UPLOAD_PLAN.md;
 // these are conservative placeholders until a final limit is decided.
+// thumbnail and lyrics are no longer user-facing uploads: the thumbnail is
+// always derived from the cover by media-job, and lyrics are typed/pasted
+// directly into the track's lyrics field (or read from a local .txt file
+// client-side) rather than uploaded through this endpoint.
 export const MAX_UPLOAD_BYTES = {
   audio: 200 * 1024 * 1024,
-  cover: 20 * 1024 * 1024,
-  thumbnail: 5 * 1024 * 1024,
-  lyrics: 200 * 1024
+  cover: 20 * 1024 * 1024
 };
 
 const MIN_AUDIO_DURATION_SECONDS = 1;
@@ -63,31 +65,45 @@ function slugify(title) {
     .replace(/^-+|-+$/g, "");
 }
 
-export function validateTrack(input) {
-  const title = String(input?.title || "").trim();
-  if (!title || title.length > 200) throw new Error("Ogiltig titel.");
-  // Falls back to deriving id/slug from the title, so creating a track only
-  // strictly requires a title. Must match scripts/site-content.js's
-  // slugify() (duplicated here since admin/scripts/package.sh only bundles
-  // admin/src and admin/public, not the repo's root scripts/), since the
-  // site computes each track's /tracks/<slug>/ URL from its title the same
-  // way, independently of what is stored here.
-  const slug = String(input?.slug || "").trim() || slugify(title);
-  const id = String(input?.id || "").trim() || slug;
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("Ogiltigt låt-ID.");
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 200) throw new Error("Ogiltig slug.");
-  const release = input.release && typeof input.release === "object" ? input.release : {};
-  if (release.isrc && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(release.isrc)) throw new Error("Ogiltig ISRC.");
-  if (release.barcode && !/^\d{8,14}$/.test(release.barcode)) throw new Error("Ogiltigt streckkod.");
-  return {
-    id, title, slug,
-    teaser: String(input.teaser || "").trim(),
-    story: String(input.story || "").trim(),
-    lyrics: String(input.lyrics || "").trim(),
-    credits: String(input.credits || "").trim(),
-    featured: input.featured === true,
-    release
-  };
+// A track row can exist with nothing but a server-generated id (see
+// migration 004) so the admin UI can start an audio upload the instant a
+// file is picked, before any metadata is known. validateTrackUpdate is used
+// both to apply that first metadata and every later edit: it only
+// validates/returns the fields actually present in `input`, so a caller can
+// save one field at a time (PATCH semantics), and never requires a title -
+// publish-readiness (title + validated audio) is instead checked once, at
+// submit time, in handler.js.
+export function validateTrackUpdate(input) {
+  const result = {};
+  if (input?.title !== undefined) {
+    const title = String(input.title || "").trim();
+    if (!title || title.length > 200) throw new Error("Ogiltig titel.");
+    result.title = title;
+    // Falls back to deriving the slug from the title. Must match
+    // scripts/site-content.js's slugify() (duplicated here since
+    // admin/scripts/package.sh only bundles admin/src and admin/public, not
+    // the repo's root scripts/), since the site computes each track's
+    // /tracks/<slug>/ URL from its title the same way, independently of
+    // what is stored here.
+    const slug = String(input?.slug || "").trim() || slugify(title);
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 200) throw new Error("Ogiltig slug.");
+    result.slug = slug;
+  }
+  if (input?.teaser !== undefined) result.teaser = String(input.teaser || "").trim();
+  if (input?.story !== undefined) result.story = String(input.story || "").trim();
+  if (input?.lyrics !== undefined) result.lyrics = String(input.lyrics || "").trim();
+  if (input?.credits !== undefined) result.credits = String(input.credits || "").trim();
+  if (input?.featured !== undefined) result.featured = input.featured === true;
+  if (input?.release !== undefined) {
+    const release = input.release && typeof input.release === "object" ? input.release : {};
+    if (release.isrc && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(release.isrc)) throw new Error("Ogiltig ISRC.");
+    if (release.barcode && !/^\d{8,14}$/.test(release.barcode)) throw new Error("Ogiltigt streckkod.");
+    result.release = release;
+  }
+  if (input?.links !== undefined) {
+    result.links = input.links && typeof input.links === "object" ? input.links : {};
+  }
+  return result;
 }
 
 export function sha256Hex(buffer) {

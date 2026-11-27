@@ -158,6 +158,13 @@ resource "scaleway_function" "admin" {
     ADMIN_S3_REGION     = var.region
     ADMIN_S3_ENDPOINT   = "https://s3.${var.region}.scw.cloud"
     ADMIN_UPLOAD_BUCKET = scaleway_object_bucket.admin_uploads.name
+    # Same credentials as ADMIN_S3_*, just a different bucket - see
+    # "AdminPublishStub" in deploy/infra/media.tf for the write grant.
+    ADMIN_MEDIA_BUCKET          = scaleway_object_bucket.media.name
+    ADMIN_MEDIA_PUBLIC_BASE_URL = "https://${var.media_domain}"
+    # Hardcoded to match the existing precedent in stats.tf's
+    # STATS_ALLOWED_ORIGINS - there is no separate site-domain variable.
+    ADMIN_SITE_BASE_URL = "https://the-energy-hour.com"
     ADMIN_TEM_REGION    = var.region
   }
 

@@ -1,0 +1,111 @@
+// Exercises the real run() pipeline end to end against the local Docker
+// stack (see admin/compose.local.yaml and admin/scripts/migrate-local.sh -
+// this test reuses the same instance, plus a one-time manually created
+// energy_hour_media_job_app role, see admin/migrations/003_track_processing.sql).
+// Like admin/test/storage.integration.js, this assumes that stack is
+// already running; it is not part of `npm test` or CI, only
+// `npm run test:integration`.
+import test from "node:test";
+import assert from "node:assert/strict";
+import pg from "pg";
+import { execFileSync } from "node:child_process";
+import { S3Client, CreateBucketCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { randomUUID } from "node:crypto";
+import { makePngBuffer } from "./fixtures.js";
+
+const OWNER_URL = process.env.MEDIA_JOB_TEST_OWNER_URL || "postgresql://energy_hour_app:apppw@127.0.0.1:5434/energy_hour";
+const SOURCE_BUCKET = "the-energy-hour-admin-test-job";
+const TARGET_BUCKET = "the-energy-hour-media-test-job";
+
+function s3Client() {
+  return new S3Client({
+    region: "us-east-1",
+    endpoint: "http://127.0.0.1:8791",
+    forcePathStyle: true,
+    credentials: { accessKeyId: "local-storage", secretAccessKey: "local-storage-only" }
+  });
+}
+
+function makeWavFile() {
+  // Real audio, not a synthetic fixture buffer: processAudio runs it
+  // through the real ffmpeg (see ffmpeg.js), which a hand-built WAV header
+  // alone would not exercise meaningfully.
+  const path = `/tmp/media-job-it-${randomUUID()}.wav`;
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", path]);
+  return path;
+}
+
+async function seedTrack(owner, s3, { submitted }) {
+  const id = randomUUID();
+  await owner.query(
+    "INSERT INTO energy_hour.track(id,title,slug,status,submitted_at) VALUES($1,$2,$3,'uploaded',$4)",
+    [id, `Integration ${id}`, `integration-${id}`, submitted ? new Date() : null]
+  );
+
+  const { readFileSync } = await import("node:fs");
+  const audioPath = makeWavFile();
+  const audioKey = `uploads/${id}/audio.wav`;
+  await s3.send(new PutObjectCommand({ Bucket: SOURCE_BUCKET, Key: audioKey, Body: readFileSync(audioPath), ContentType: "audio/wav" }));
+  await owner.query(
+    "INSERT INTO energy_hour.track_upload(id,track_id,kind,object_key,content_type,state) VALUES($1,$2,'audio',$3,'audio/wav','validated')",
+    [randomUUID(), id, audioKey]
+  );
+  await owner.query("UPDATE energy_hour.track SET duration_seconds=1, audio_object_key=$1 WHERE id=$2", [audioKey, id]);
+
+  const coverKey = `uploads/${id}/cover.png`;
+  await s3.send(new PutObjectCommand({ Bucket: SOURCE_BUCKET, Key: coverKey, Body: makePngBuffer(600, 600), ContentType: "image/png" }));
+  await owner.query(
+    "INSERT INTO energy_hour.track_upload(id,track_id,kind,object_key,content_type,state) VALUES($1,$2,'cover',$3,'image/png','validated')",
+    [randomUUID(), id, coverKey]
+  );
+
+  return id;
+}
+
+test("run() only processes submitted tracks, and derives the thumbnail from the uploaded cover", async () => {
+  const owner = new pg.Pool({ connectionString: OWNER_URL, ssl: false });
+  const s3 = s3Client();
+  await s3.send(new CreateBucketCommand({ Bucket: SOURCE_BUCKET })).catch(() => {});
+  await s3.send(new CreateBucketCommand({ Bucket: TARGET_BUCKET })).catch(() => {});
+
+  let submittedId, notSubmittedId;
+  try {
+    submittedId = await seedTrack(owner, s3, { submitted: true });
+    notSubmittedId = await seedTrack(owner, s3, { submitted: false });
+
+    process.env.MEDIA_JOB_DATABASE_URL = "postgresql://energy_hour_media_job_app:mediajobpw@127.0.0.1:5434/energy_hour";
+    process.env.MEDIA_JOB_DATABASE_SSL = "off";
+    process.env.MEDIA_JOB_S3_REGION = "us-east-1";
+    process.env.MEDIA_JOB_S3_ENDPOINT = "http://127.0.0.1:8791";
+    process.env.MEDIA_JOB_S3_ACCESS_KEY = "local-storage";
+    process.env.MEDIA_JOB_S3_SECRET_KEY = "local-storage-only";
+    process.env.MEDIA_JOB_SOURCE_BUCKET = SOURCE_BUCKET;
+    process.env.MEDIA_JOB_TARGET_BUCKET = TARGET_BUCKET;
+    process.env.MEDIA_JOB_PUBLIC_BASE_URL = "https://media.the-energy-hour.com";
+
+    const { run } = await import("../src/handler.js");
+    await run();
+
+    const { rows } = await owner.query(
+      "SELECT id,status,thumbnail_object_key,cover_object_key FROM energy_hour.track WHERE id = ANY($1)",
+      [[submittedId, notSubmittedId]]
+    );
+    const submitted = rows.find((row) => row.id === submittedId);
+    const notSubmitted = rows.find((row) => row.id === notSubmittedId);
+
+    assert.equal(notSubmitted.status, "uploaded", "a track without submitted_at must not be touched by run()");
+    assert.equal(notSubmitted.thumbnail_object_key, null);
+
+    assert.ok(["ready", "published"].includes(submitted.status), `expected submitted track to be processed, got ${submitted.status}`);
+    // No separate 'thumbnail' upload exists for this track at all - the
+    // only possible source for this key is the uploaded cover.
+    assert.ok(submitted.thumbnail_object_key, "thumbnail must be derived from the uploaded cover");
+    assert.ok(submitted.cover_object_key);
+    assert.notEqual(submitted.thumbnail_object_key, submitted.cover_object_key);
+  } finally {
+    for (const id of [submittedId, notSubmittedId].filter(Boolean)) {
+      await owner.query("DELETE FROM energy_hour.track WHERE id=$1", [id]);
+    }
+    await owner.end();
+  }
+});

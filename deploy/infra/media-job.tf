@@ -9,8 +9,13 @@
 # equivalent, CI-driven precedent for the zip-based admin function).
 
 variable "media_job_schedule" {
-  type    = string
-  default = "*/10 * * * *"
+  type = string
+  # Was every 10 minutes; a submitted track is already visible in its
+  # "bearbetning pågår" state the instant it's published (see
+  # admin/src/handler.js's publishTrackEntry), so this only controls how
+  # long it takes to actually become playable - 2 minutes is a reasonable
+  # balance against not running the container needlessly often.
+  default = "*/2 * * * *"
 }
 
 resource "scaleway_registry_namespace" "media_job" {
@@ -116,6 +121,22 @@ resource "scaleway_secret_version" "media_job_s3_secret_key" {
   data      = scaleway_iam_api_key.media_job.secret_key
 }
 
+# Reuses the same Scaleway TEM project/key as admin (var.admin_tem_*), just
+# as its own secret so media-job's Job definition can reference it
+# independently of admin's Function - see sendFailureEmail() in
+# media-job/src/handler.js. Notifies the single owner (var.admin_email)
+# when a track fails processing after it is already publicly visible in
+# its "bearbetning pågår" state.
+resource "scaleway_secret" "media_job_tem_secret_key" {
+  name       = "the-energy-hour-media-job-tem-secret-key"
+  project_id = scaleway_account_project.site.id
+}
+
+resource "scaleway_secret_version" "media_job_tem_secret_key" {
+  secret_id = scaleway_secret.media_job_tem_secret_key.id
+  data      = var.admin_tem_secret_key
+}
+
 resource "scaleway_job_definition" "media_job" {
   name                   = "the-energy-hour-media-job"
   project_id             = scaleway_account_project.site.id
@@ -127,10 +148,14 @@ resource "scaleway_job_definition" "media_job" {
   timeout                = "900s"
 
   env = {
-    MEDIA_JOB_S3_REGION     = var.region
-    MEDIA_JOB_S3_ENDPOINT   = "https://s3.${var.region}.scw.cloud"
-    MEDIA_JOB_SOURCE_BUCKET = scaleway_object_bucket.admin_uploads.name
-    MEDIA_JOB_TARGET_BUCKET = scaleway_object_bucket.media.name
+    MEDIA_JOB_S3_REGION      = var.region
+    MEDIA_JOB_S3_ENDPOINT    = "https://s3.${var.region}.scw.cloud"
+    MEDIA_JOB_SOURCE_BUCKET  = scaleway_object_bucket.admin_uploads.name
+    MEDIA_JOB_TARGET_BUCKET  = scaleway_object_bucket.media.name
+    MEDIA_JOB_TEM_PROJECT_ID = var.admin_tem_project_id
+    MEDIA_JOB_TEM_FROM       = var.admin_tem_from
+    MEDIA_JOB_TEM_REGION     = var.region
+    MEDIA_JOB_NOTIFY_EMAIL   = var.admin_email
   }
 
   secret_reference {
@@ -148,6 +173,10 @@ resource "scaleway_job_definition" "media_job" {
   secret_reference {
     secret_id   = scaleway_secret.media_job_s3_secret_key.id
     environment = "MEDIA_JOB_S3_SECRET_KEY"
+  }
+  secret_reference {
+    secret_id   = scaleway_secret.media_job_tem_secret_key.id
+    environment = "MEDIA_JOB_TEM_SECRET_KEY"
   }
 
   cron {

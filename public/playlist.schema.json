@@ -10,6 +10,7 @@
     "properties": {
       "title": { "type": "string", "minLength": 1 },
       "id": { "type": "string", "minLength": 1 },
+      "slug": { "type": "string", "pattern": "^$|^[a-z0-9]+(?:-[a-z0-9]+)*$", "description": "Matches the track's /tracks/<slug>/ URL (see scripts/site-content.js's slugify()); lets src/app.js resolve that path client-side before the dedicated static page exists for a just-published track" },
       "cover": { "type": "string", "pattern": "^$|^https://media\\.the-energy-hour\\.com/[0-9A-Za-z_-]+-cover-[0-9a-f]{8}\\.(jpg|png|webp)$", "description": "Large cover image, self-hosted alongside the audio (written by scripts/upload-images.py or media-job)" },
       "thumbnail": { "type": "string", "pattern": "^$|^https://media\\.the-energy-hour\\.com/[0-9A-Za-z_-]+-thumbnail-[0-9a-f]{8}\\.(jpg|png|webp)$", "description": "Track-list thumbnail, self-hosted alongside the audio (written by scripts/upload-images.py or media-job)" },
       "teaser": { "type": "string", "description": "Short text shown below the title" },

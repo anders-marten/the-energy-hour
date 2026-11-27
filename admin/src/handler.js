@@ -1,12 +1,23 @@
 import pg from "pg";
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
-  MAX_BODY_BYTES, constantTimeEqual, createSession, verifySession, validateTrack, randomChallengeCode, challengeHash,
-  ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer, assertValidUtf8Text
+  MAX_BODY_BYTES, constantTimeEqual, createSession, verifySession, validateTrackUpdate, randomChallengeCode, challengeHash,
+  ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer
 } from "./service.js";
+
+// playlist.json is now written by two independent processes - this,
+// synchronously from "Publicera" and any later edit, and media-job's
+// regular publish pass once processing finishes (see docs/TRACK_UPLOAD_PLAN.md,
+// "Publicering"). PLAYLIST_LOCK_KEY must be the exact same constant in both
+// (media-job/src/handler.js) so they serialize against each other instead
+// of racing on the same object. Picked far outside hashtext()'s 32-bit
+// range so it can never collide with media-job's per-track advisory locks
+// (pg_advisory_lock(hashtext(track_id))).
+const PLAYLIST_KEY = "playlist.json";
+const PLAYLIST_LOCK_KEY = 1000000000000;
 
 const adminHtml = readFileSync(new URL("../public/admin.html", import.meta.url), "utf8");
 
@@ -175,52 +186,232 @@ async function listTracks() {
   return json(200, { tracks: rows });
 }
 
-async function createTrack(event) {
+// The body is intentionally ignored: a track starts as nothing but a
+// server-generated id, so the admin UI can begin uploading audio the
+// instant a file is picked, before any metadata exists. Title and
+// everything else is filled in afterwards via PATCH /api/tracks/:id - see
+// docs/TRACK_UPLOAD_PLAN.md, "Uploadflödet".
+async function createTrack() {
+  const id = randomUUID();
+  await getPool().query("INSERT INTO energy_hour.track(id,status) VALUES ($1,'draft')", [id]);
+  await getPool().query(
+    "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'create-track',$2)",
+    [randomUUID(), id]
+  );
+  return json(201, { track: { id, status: "draft" } });
+}
+
+async function updateTrack(event, trackId) {
   const bytes = decodeBody(event);
   if (bytes.length > MAX_BODY_BYTES) return json(413, { error: "Request too large." });
   let input;
   try { input = JSON.parse(bytes.toString("utf8")); } catch { return json(400, { error: "Invalid JSON." }); }
-  let track;
-  try { track = validateTrack(input); } catch (error) { return json(400, { error: error.message }); }
+  let patch;
+  try { patch = validateTrackUpdate(input); } catch (error) { return json(400, { error: error.message }); }
 
   const client = await getPool().connect();
+  let submittedAt;
   try {
     await client.query("BEGIN");
-    await client.query(
-      `INSERT INTO energy_hour.track(id,title,slug,teaser,story,lyrics,credits,featured,status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft')`,
-      [track.id, track.title, track.slug, track.teaser, track.story, track.lyrics, track.credits, track.featured]
-    );
-    await client.query(
-      `INSERT INTO energy_hour.track_release(track_id,release_type,release_date,label,isrc,barcode)
-       VALUES ($1,$2,$3,$4,$5,$6)
-       ON CONFLICT(track_id) DO UPDATE SET release_type=EXCLUDED.release_type,release_date=EXCLUDED.release_date,label=EXCLUDED.label,isrc=EXCLUDED.isrc,barcode=EXCLUDED.barcode`,
-      [track.id, track.release.type || null, track.release.date || null, track.release.label || null, track.release.isrc || null, track.release.barcode || null]
-    );
-    for (const [platform, url] of Object.entries(input.links || {})) {
-      if (!url) continue;
-      try {
-        const parsed = new URL(url);
-        if (!["http:", "https:"].test(parsed.protocol)) continue;
-      } catch { continue; }
+    const { rows } = await client.query("SELECT submitted_at FROM energy_hour.track WHERE id=$1 FOR UPDATE", [trackId]);
+    if (!rows.length) { await client.query("ROLLBACK"); return json(404, { error: "Track not found." }); }
+    submittedAt = rows[0].submitted_at;
+    // The slug is part of the track's public URL and the lyrics file's key
+    // (lyrics/<slug>.txt) - changing it after the track already went live
+    // would silently break a bookmarked/shared link, so renaming is only
+    // allowed before the first "Publicera".
+    if (patch.title !== undefined && submittedAt) {
+      await client.query("ROLLBACK");
+      return json(409, { error: "Titeln kan inte ändras efter publicering." });
+    }
+
+    const columns = ["title", "slug", "teaser", "story", "lyrics", "credits", "featured"];
+    const sets = columns.filter((column) => patch[column] !== undefined);
+    if (sets.length) {
+      const assignments = sets.map((column, index) => `${column}=$${index + 2}`).join(",");
+      await client.query(`UPDATE energy_hour.track SET ${assignments}, updated_at=now() WHERE id=$1`, [trackId, ...sets.map((column) => patch[column])]);
+    }
+    if (patch.release) {
       await client.query(
-        "INSERT INTO energy_hour.track_link(track_id,platform,url) VALUES($1,$2,$3)",
-        [track.id, platform, url]
+        `INSERT INTO energy_hour.track_release(track_id,release_type,release_date,label,isrc,barcode)
+         VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT(track_id) DO UPDATE SET release_type=EXCLUDED.release_type,release_date=EXCLUDED.release_date,label=EXCLUDED.label,isrc=EXCLUDED.isrc,barcode=EXCLUDED.barcode`,
+        [trackId, patch.release.type || null, patch.release.date || null, patch.release.label || null, patch.release.isrc || null, patch.release.barcode || null]
       );
     }
+    if (patch.links) {
+      await client.query("DELETE FROM energy_hour.track_link WHERE track_id=$1", [trackId]);
+      for (const [platform, url] of Object.entries(patch.links)) {
+        if (!url) continue;
+        let parsed;
+        try { parsed = new URL(url); } catch { continue; }
+        if (!["http:", "https:"].includes(parsed.protocol)) continue;
+        await client.query("INSERT INTO energy_hour.track_link(track_id,platform,url) VALUES($1,$2,$3)", [trackId, platform, url]);
+      }
+    }
     await client.query(
-      "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'create-track',$2)",
-      [randomUUID(), track.id]
+      "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'update-track',$2)",
+      [randomUUID(), trackId]
     );
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
-    if (String(error?.code) === "23505") return json(409, { error: "Track ID or slug already exists." });
+    if (String(error?.code) === "23505") return json(409, { error: "Slug finns redan." });
     throw error;
   } finally {
     client.release();
   }
-  return json(201, { track: { id: track.id, title: track.title, slug: track.slug, status: "draft" } });
+
+  // Once live, re-publish on every edit so a story/teaser/lyrics/credits fix
+  // shows up immediately instead of waiting for media-job's next pass
+  // (which only ever looks at tracks it hasn't published yet - see
+  // publishReadyTracks in media-job/src/handler.js).
+  if (submittedAt) await publishTrackEntry(trackId);
+
+  const { rows } = await getPool().query(
+    "SELECT id,title,slug,teaser,story,lyrics,credits,featured,status,submitted_at FROM energy_hour.track WHERE id=$1",
+    [trackId]
+  );
+  return json(200, { track: rows[0] });
+}
+
+async function deleteTrack(trackId) {
+  const { rows: trackRows } = await getPool().query("SELECT submitted_at FROM energy_hour.track WHERE id=$1", [trackId]);
+  if (!trackRows.length) return json(404, { error: "Track not found." });
+  if (trackRows[0].submitted_at) return json(409, { error: "Låten är redan publicerad och kan inte avbrytas här." });
+
+  const { rows: uploadRows } = await getPool().query("SELECT object_key FROM energy_hour.track_upload WHERE track_id=$1", [trackId]);
+  await getPool().query("DELETE FROM energy_hour.track WHERE id=$1", [trackId]);
+  if (uploadRows.length) {
+    try {
+      await getS3().send(new DeleteObjectsCommand({
+        Bucket: required("ADMIN_UPLOAD_BUCKET"),
+        Delete: { Objects: uploadRows.map((row) => ({ Key: row.object_key })) }
+      }));
+    } catch (error) {
+      // Best effort: the DB row (source of truth) is already gone; an
+      // orphaned upload object is harmless and eventually swept by the
+      // bucket's abort-incomplete-multipart lifecycle rule at worst.
+      console.error(`Could not delete upload objects for track ${trackId}`, error);
+    }
+  }
+  await getPool().query(
+    "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'delete-track',$2)",
+    [randomUUID(), trackId]
+  );
+  return json(200, { ok: true });
+}
+
+async function fetchCurrentPlaylist(bucket) {
+  try {
+    const object = await getS3().send(new GetObjectCommand({ Bucket: bucket, Key: PLAYLIST_KEY }));
+    const bytes = await streamToBuffer(object.Body);
+    const tracks = JSON.parse(bytes.toString("utf8"));
+    return Array.isArray(tracks) ? tracks : [];
+  } catch (error) {
+    if (error.name === "NoSuchKey" || error.Code === "NoSuchKey") return [];
+    throw error;
+  }
+}
+
+// Writes (or refreshes) this track's entry in the public playlist.json,
+// merged on top of whatever media-job has already published for it, so an
+// edit made here never wipes out the real audio/cover/thumbnail/duration
+// once processing has completed - it only ever touches the fields this
+// function actually knows about. Before processing, that merge is a no-op
+// (nothing published yet) and the result is deliberately a minimal entry
+// with no audio/cover/thumbnail: those only exist once media-job has
+// actually produced them (see docs/TRACK_UPLOAD_PLAN.md, "Publicering" and
+// "Förhandsgranskning"). The app already treats a missing `audio` field as
+// "still processing" (see src/app.js's usesAudio()).
+async function publishTrackEntry(trackId) {
+  const bucket = required("ADMIN_MEDIA_BUCKET");
+  const { rows } = await getPool().query(
+    `SELECT t.*,
+       coalesce((SELECT json_object_agg(platform,url) FROM energy_hour.track_link l WHERE l.track_id=t.id),'{}'::json) AS links,
+       r.release_type,r.release_date,r.label,r.isrc,r.barcode
+     FROM energy_hour.track t
+     LEFT JOIN energy_hour.track_release r ON r.track_id=t.id
+     WHERE t.id=$1`,
+    [trackId]
+  );
+  const row = rows[0];
+  if (!row || !row.title || !row.slug) throw new Error("Låten saknar titel och kan inte publiceras.");
+
+  const mediaPublicBase = process.env.ADMIN_MEDIA_PUBLIC_BASE_URL || "https://media.the-energy-hour.com";
+  let lyricsUrl;
+  if (row.lyrics) {
+    await getS3().send(new PutObjectCommand({
+      Bucket: bucket,
+      Key: `lyrics/${row.slug}.txt`,
+      Body: row.lyrics,
+      ContentType: "text/plain; charset=utf-8",
+      CacheControl: "no-cache"
+    }));
+    lyricsUrl = `${mediaPublicBase}/lyrics/${row.slug}.txt`;
+  }
+
+  const lockClient = await getPool().connect();
+  try {
+    await lockClient.query("SELECT pg_advisory_lock($1)", [PLAYLIST_LOCK_KEY]);
+    const tracks = await fetchCurrentPlaylist(bucket);
+    const byId = new Map(tracks.map((entry) => [entry.id, entry]));
+    const existing = byId.get(trackId) || {};
+    byId.set(trackId, {
+      ...existing,
+      id: row.id,
+      title: row.title,
+      slug: row.slug,
+      teaser: row.teaser || "",
+      story: row.story || "",
+      credits: row.credits || "",
+      featured: row.featured === true,
+      lyrics: lyricsUrl || existing.lyrics || "",
+      release: {
+        type: row.release_type || undefined,
+        date: row.release_date || undefined,
+        label: row.label || undefined,
+        isrc: row.isrc || undefined,
+        barcode: row.barcode || undefined
+      },
+      links: row.links && Object.keys(row.links).length ? row.links : existing.links || {}
+    });
+    await getS3().send(new PutObjectCommand({
+      Bucket: bucket,
+      Key: PLAYLIST_KEY,
+      Body: JSON.stringify([...byId.values()], null, 2) + "\n",
+      ContentType: "application/json; charset=utf-8",
+      CacheControl: "no-cache"
+    }));
+  } finally {
+    await lockClient.query("SELECT pg_advisory_unlock($1)", [PLAYLIST_LOCK_KEY]).catch(() => {});
+    lockClient.release();
+  }
+}
+
+async function submitTrack(trackId) {
+  const { rows } = await getPool().query(
+    "SELECT title, slug, audio_object_key, submitted_at FROM energy_hour.track WHERE id=$1",
+    [trackId]
+  );
+  const track = rows[0];
+  if (!track) return json(404, { error: "Track not found." });
+  if (!track.title || !track.slug) return json(409, { error: "Låten saknar en titel." });
+  if (!track.audio_object_key) return json(409, { error: "Ljudfilen är inte uppladdad och validerad än." });
+
+  if (!track.submitted_at) {
+    await getPool().query("UPDATE energy_hour.track SET submitted_at=now(), updated_at=now() WHERE id=$1", [trackId]);
+    await getPool().query(
+      "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'submit-track',$2)",
+      [randomUUID(), trackId]
+    );
+  }
+  // Idempotent by design (see docs/TRACK_UPLOAD_PLAN.md, "Publicering"): a
+  // retry after a timeout just re-runs the same merge-and-write.
+  await publishTrackEntry(trackId);
+
+  const siteBaseUrl = process.env.ADMIN_SITE_BASE_URL || "https://the-energy-hour.com";
+  return json(200, { ok: true, url: `${siteBaseUrl}/tracks/${encodeURIComponent(track.slug)}/` });
 }
 
 async function uploadUrl(event, trackId) {
@@ -229,12 +420,13 @@ async function uploadUrl(event, trackId) {
   try { input = JSON.parse(bytes.toString("utf8")); } catch { return json(400, { error: "Invalid JSON." }); }
   const kind = String(input.kind || "");
   const contentType = String(input.contentType || "");
-  if (!["audio","cover","thumbnail","lyrics"].includes(kind)) return json(400, { error: "Invalid upload kind." });
+  // thumbnail and lyrics are not user-facing uploads anymore: the thumbnail
+  // is always derived from the cover by media-job, and lyrics are saved as
+  // plain text via PATCH /api/tracks/:id (see validateTrackUpdate).
+  if (!["audio","cover"].includes(kind)) return json(400, { error: "Invalid upload kind." });
   const limits = {
     audio: ["audio/wav","audio/aiff","audio/x-aiff","audio/mpeg","audio/mp4","audio/x-m4a"],
-    cover: ["image/jpeg","image/png","image/webp"],
-    thumbnail: ["image/jpeg","image/png","image/webp"],
-    lyrics: ["text/plain"]
+    cover: ["image/jpeg","image/png","image/webp"]
   };
   if (!limits[kind].includes(contentType)) return json(415, { error: "Unsupported content type." });
 
@@ -242,7 +434,7 @@ async function uploadUrl(event, trackId) {
   if (!rowCount) return json(404, { error: "Track not found." });
 
   const uploadId = randomUUID();
-  const extension = contentType === "audio/mpeg" ? "mp3" : contentType === "audio/mp4" || contentType === "audio/x-m4a" ? "m4a" : contentType === "text/plain" ? "txt" : contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : kind === "audio" ? "wav" : "jpg";
+  const extension = contentType === "audio/mpeg" ? "mp3" : contentType === "audio/mp4" || contentType === "audio/x-m4a" ? "m4a" : contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : kind === "audio" ? "wav" : "jpg";
   const objectKey = `uploads/${trackId}/${uploadId}.${extension}`;
   await getPool().query(
     `INSERT INTO energy_hour.track_upload(id,track_id,kind,object_key,content_type,state)
@@ -322,10 +514,8 @@ async function validateUpload(trackId, uploadId) {
     let dimensions = null;
     if (upload.kind === "audio") {
       ({ durationSeconds } = await validateAudioBuffer(buffer));
-    } else if (upload.kind === "cover" || upload.kind === "thumbnail") {
+    } else if (upload.kind === "cover") {
       dimensions = validateImageBuffer(buffer);
-    } else if (upload.kind === "lyrics") {
-      assertValidUtf8Text(buffer);
     }
 
     const client = await getPool().connect();
@@ -343,11 +533,6 @@ async function validateUpload(trackId, uploadId) {
       } else if (upload.kind === "cover") {
         await client.query(
           "UPDATE energy_hour.track SET cover_object_key=$1, updated_at=now() WHERE id=$2",
-          [upload.object_key, trackId]
-        );
-      } else if (upload.kind === "thumbnail") {
-        await client.query(
-          "UPDATE energy_hour.track SET thumbnail_object_key=$1, updated_at=now() WHERE id=$2",
           [upload.object_key, trackId]
         );
       }
@@ -386,7 +571,12 @@ export async function handle(event = {}) {
   if (!session) return json(401, { error: "Sign in required." });
   if (method === "GET" && path === "/api/session") return json(200, { ok: true, email: session.email });
   if (method === "GET" && path === "/api/tracks") return listTracks();
-  if (method === "POST" && path === "/api/tracks") return createTrack(event);
+  if (method === "POST" && path === "/api/tracks") return createTrack();
+  const trackMatch = path.match(/^\/api\/tracks\/([^/]+)$/);
+  if (method === "PATCH" && trackMatch) return updateTrack(event, trackMatch[1]);
+  if (method === "DELETE" && trackMatch) return deleteTrack(trackMatch[1]);
+  const submitMatch = path.match(/^\/api\/tracks\/([^/]+)\/submit$/);
+  if (method === "POST" && submitMatch) return submitTrack(submitMatch[1]);
   const uploadMatch = path.match(/^\/api\/tracks\/([^/]+)\/upload-url$/);
   if (method === "POST" && uploadMatch) return uploadUrl(event, uploadMatch[1]);
   const uploadedMatch = path.match(/^\/api\/tracks\/([^/]+)\/uploaded$/);

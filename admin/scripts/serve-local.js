@@ -11,6 +11,9 @@ process.env.ADMIN_S3_ENDPOINT ||= "http://127.0.0.1:8791";
 process.env.ADMIN_S3_ACCESS_KEY ||= "local-storage";
 process.env.ADMIN_S3_SECRET_KEY ||= "local-storage-only";
 process.env.ADMIN_UPLOAD_BUCKET ||= "the-energy-hour-admin-local";
+process.env.ADMIN_MEDIA_BUCKET ||= "the-energy-hour-media-local";
+process.env.ADMIN_MEDIA_PUBLIC_BASE_URL ||= "http://127.0.0.1:8791/the-energy-hour-media-local";
+process.env.ADMIN_SITE_BASE_URL ||= "http://127.0.0.1:4174";
 process.env.ADMIN_SESSION_SECRET ||= "local-dev-session-secret";
 process.env.ADMIN_EMAIL ||= "admin@example.com";
 process.env.ADMIN_PASSPHRASE ||= "local-dev-passphrase";
@@ -32,6 +35,11 @@ async function ensureBucket() {
     credentials: { accessKeyId: process.env.ADMIN_S3_ACCESS_KEY, secretAccessKey: process.env.ADMIN_S3_SECRET_KEY }
   });
   await s3.send(new CreateBucketCommand({ Bucket: process.env.ADMIN_UPLOAD_BUCKET })).catch(() => {});
+  // "Publicera" (submit) writes directly to the media bucket (playlist.json
+  // and lyrics/<slug>.txt) from the admin backend itself - a server-to-S3
+  // call, not a browser fetch, so unlike the uploads bucket this one needs
+  // no CORS rule, locally or in deploy/infra/media.tf.
+  await s3.send(new CreateBucketCommand({ Bucket: process.env.ADMIN_MEDIA_BUCKET })).catch(() => {});
   // The admin UI puts the file straight to this bucket's presigned URL,
   // which is cross-origin from the admin UI's own http://127.0.0.1:4174
   // (deploy/infra/admin.tf has the production equivalent, scoped to
