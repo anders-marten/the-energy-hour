@@ -123,8 +123,10 @@ resource "scaleway_function" "admin" {
   http_option  = "redirected"
   min_scale    = 0
   max_scale    = 2
-  memory_limit = 256
-  timeout      = 10
+  # Raised from 256/10 so /validate can download and parse a full audio or
+  # image upload (sha256 + duration/dimension probing) within one invocation.
+  memory_limit = 512
+  timeout      = 30
 
   environment_variables = {
     ADMIN_S3_REGION     = var.region

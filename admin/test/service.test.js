@@ -1,6 +1,61 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateTrack, createSession, verifySession, randomChallengeCode, challengeHash, constantTimeEqual } from "../src/service.js";
+import zlib from "node:zlib";
+import {
+  validateTrack, createSession, verifySession, randomChallengeCode, challengeHash, constantTimeEqual,
+  sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer, assertValidUtf8Text, ValidationError
+} from "../src/service.js";
+
+function makeWavBuffer(durationSeconds, sampleRate = 8000) {
+  const numSamples = Math.round(durationSeconds * sampleRate);
+  const dataSize = numSamples * 2; // 16-bit mono PCM
+  const buffer = Buffer.alloc(44 + dataSize);
+  buffer.write("RIFF", 0);
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write("WAVE", 8);
+  buffer.write("fmt ", 12);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20); // PCM
+  buffer.writeUInt16LE(1, 22); // mono
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write("data", 36);
+  buffer.writeUInt32LE(dataSize, 40);
+  return buffer;
+}
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (const byte of buffer) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length, 0);
+  const typeAndData = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(typeAndData), 0);
+  return Buffer.concat([length, typeAndData, crc]);
+}
+
+function makePngBuffer(width, height) {
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 0; // color type: grayscale
+  const rawScanlines = Buffer.alloc((width + 1) * height, 0);
+  const idatData = zlib.deflateSync(rawScanlines);
+  return Buffer.concat([signature, pngChunk("IHDR", ihdr), pngChunk("IDAT", idatData), pngChunk("IEND", Buffer.alloc(0))]);
+}
+
 
 test("validates track metadata", () => {
   const track = validateTrack({
@@ -27,4 +82,38 @@ test("challenge codes are six digits and hashes compare", () => {
   for (let i = 0; i < 20; i++) assert.match(randomChallengeCode(), /^\d{6}$/);
   assert.equal(constantTimeEqual(challengeHash("123456"), challengeHash("123456")), true);
   assert.equal(constantTimeEqual(challengeHash("123456"), challengeHash("654321")), false);
+});
+
+test("sha256Hex hashes consistently", () => {
+  assert.equal(sha256Hex(Buffer.from("hello")), sha256Hex(Buffer.from("hello")));
+  assert.notEqual(sha256Hex(Buffer.from("hello")), sha256Hex(Buffer.from("world")));
+});
+
+test("rejects empty and oversized uploads", () => {
+  assert.throws(() => assertUploadSize("cover", 0), ValidationError);
+  assert.throws(() => assertUploadSize("cover", 21 * 1024 * 1024), ValidationError);
+  assert.doesNotThrow(() => assertUploadSize("cover", 1024));
+});
+
+test("validates real audio and rejects non-audio content", async () => {
+  const wav = makeWavBuffer(2.5);
+  const { durationSeconds } = await validateAudioBuffer(wav);
+  assert.equal(durationSeconds, 2.5);
+  await assert.rejects(validateAudioBuffer(Buffer.from("not an audio file at all")), ValidationError);
+});
+
+test("validates real images and rejects non-image content", () => {
+  const dimensions = validateImageBuffer(makePngBuffer(100, 80));
+  assert.equal(dimensions.width, 100);
+  assert.equal(dimensions.height, 80);
+  assert.throws(() => validateImageBuffer(Buffer.from("not an image")), ValidationError);
+});
+
+test("rejects images below the minimum dimension", () => {
+  assert.throws(() => validateImageBuffer(makePngBuffer(10, 10)), ValidationError);
+});
+
+test("accepts valid UTF-8 lyrics and rejects invalid byte sequences", () => {
+  assert.doesNotThrow(() => assertValidUtf8Text(Buffer.from("Hej då, värld! 日本語", "utf8")));
+  assert.throws(() => assertValidUtf8Text(Buffer.from([0xff, 0xfe, 0xfd])), ValidationError);
 });

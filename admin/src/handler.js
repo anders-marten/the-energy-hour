@@ -1,9 +1,12 @@
 import pg from "pg";
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { MAX_BODY_BYTES, constantTimeEqual, createSession, verifySession, validateTrack, randomChallengeCode, challengeHash } from "./service.js";
+import {
+  MAX_BODY_BYTES, constantTimeEqual, createSession, verifySession, validateTrack, randomChallengeCode, challengeHash,
+  ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer, assertValidUtf8Text
+} from "./service.js";
 
 const adminHtml = readFileSync(new URL("../public/admin.html", import.meta.url), "utf8");
 
@@ -265,6 +268,100 @@ async function markUploaded(event, trackId) {
   return json(200, { ok: true });
 }
 
+async function streamToBuffer(body) {
+  const bytes = await body.transformToByteArray();
+  return Buffer.from(bytes);
+}
+
+async function failUpload(trackId, uploadId, reason) {
+  await getPool().query(
+    `UPDATE energy_hour.track_upload SET state='failed', failure_reason=$1, updated_at=now() WHERE id=$2`,
+    [reason, uploadId]
+  );
+  await getPool().query(
+    "UPDATE energy_hour.track SET status='failed', updated_at=now() WHERE id=$1",
+    [trackId]
+  );
+  await getPool().query(
+    "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'validate-upload-failed',$2)",
+    [randomUUID(), trackId]
+  );
+}
+
+async function validateUpload(trackId, uploadId) {
+  if (!/^[0-9a-f-]{36}$/i.test(uploadId)) return json(400, { error: "Invalid upload ID." });
+  const { rows } = await getPool().query(
+    "SELECT id, kind, object_key, state FROM energy_hour.track_upload WHERE id=$1 AND track_id=$2",
+    [uploadId, trackId]
+  );
+  const upload = rows[0];
+  if (!upload) return json(404, { error: "Upload not found." });
+  if (upload.state === "validated") return json(200, { ok: true, state: "validated" });
+  if (upload.state !== "uploaded") return json(409, { error: "Upload is not ready to validate." });
+
+  const bucket = required("ADMIN_UPLOAD_BUCKET");
+  try {
+    const head = await getS3().send(new HeadObjectCommand({ Bucket: bucket, Key: upload.object_key }));
+    assertUploadSize(upload.kind, head.ContentLength);
+
+    const object = await getS3().send(new GetObjectCommand({ Bucket: bucket, Key: upload.object_key }));
+    const buffer = await streamToBuffer(object.Body);
+    const sha256 = sha256Hex(buffer);
+
+    let durationSeconds = null;
+    let dimensions = null;
+    if (upload.kind === "audio") {
+      ({ durationSeconds } = await validateAudioBuffer(buffer));
+    } else if (upload.kind === "cover" || upload.kind === "thumbnail") {
+      dimensions = validateImageBuffer(buffer);
+    } else if (upload.kind === "lyrics") {
+      assertValidUtf8Text(buffer);
+    }
+
+    const client = await getPool().connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `UPDATE energy_hour.track_upload SET state='validated', byte_size=$1, sha256=$2, updated_at=now() WHERE id=$3`,
+        [head.ContentLength, sha256, uploadId]
+      );
+      if (upload.kind === "audio") {
+        await client.query(
+          "UPDATE energy_hour.track SET audio_object_key=$1, duration_seconds=$2, updated_at=now() WHERE id=$3",
+          [upload.object_key, durationSeconds, trackId]
+        );
+      } else if (upload.kind === "cover") {
+        await client.query(
+          "UPDATE energy_hour.track SET cover_object_key=$1, updated_at=now() WHERE id=$2",
+          [upload.object_key, trackId]
+        );
+      } else if (upload.kind === "thumbnail") {
+        await client.query(
+          "UPDATE energy_hour.track SET thumbnail_object_key=$1, updated_at=now() WHERE id=$2",
+          [upload.object_key, trackId]
+        );
+      }
+      await client.query(
+        "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'validate-upload',$2)",
+        [randomUUID(), trackId]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    return json(200, { ok: true, state: "validated", byteSize: head.ContentLength, sha256, durationSeconds, dimensions });
+  } catch (error) {
+    const reason = error instanceof ValidationError ? error.message : "Filen kunde inte valideras.";
+    if (!(error instanceof ValidationError)) console.error("Upload validation error", error);
+    await failUpload(trackId, uploadId, reason);
+    return json(422, { error: reason });
+  }
+}
+
 export async function handle(event = {}) {
   const method = String(event.httpMethod || "GET").toUpperCase();
   const path = String(event.path || "/").replace(/\/+$/, "") || "/";
@@ -284,6 +381,8 @@ export async function handle(event = {}) {
   if (method === "POST" && uploadMatch) return uploadUrl(event, uploadMatch[1]);
   const uploadedMatch = path.match(/^\/api\/tracks\/([^/]+)\/uploaded$/);
   if (method === "POST" && uploadedMatch) return markUploaded(event, uploadedMatch[1]);
+  const validateMatch = path.match(/^\/api\/tracks\/([^/]+)\/uploads\/([^/]+)\/validate$/);
+  if (method === "POST" && validateMatch) return validateUpload(validateMatch[1], validateMatch[2]);
   if (method === "GET" && path === "/") return json(200, { ok: true, ui: "/admin" });
   return json(404, { error: "Not found." });
 }

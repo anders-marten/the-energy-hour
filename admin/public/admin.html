@@ -134,7 +134,14 @@
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ uploadId: data.uploadId })
         });
-        message.textContent = "Uppladdningen är klar.";
+        message.textContent = "Uppladdningen är klar. Validerar...";
+        message.className = "";
+        const validated = await api(`/api/tracks/${encodeURIComponent(trackId)}/uploads/${encodeURIComponent(data.uploadId)}/validate`, {
+          method: "POST", headers: { "Content-Type": "application/json" }
+        });
+        message.textContent = validated.durationSeconds
+          ? `Filen är validerad (${Math.round(validated.durationSeconds)} s).`
+          : "Filen är validerad.";
         message.className = "";
       } catch (error) { message.textContent = error.message; message.className = "error"; }
     });

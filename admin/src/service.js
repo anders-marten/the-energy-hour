@@ -1,6 +1,24 @@
 import { createHash, randomBytes, timingSafeEqual, createHmac } from "node:crypto";
+import { parseBuffer } from "music-metadata";
+import { imageSize } from "image-size";
 
 export const MAX_BODY_BYTES = 64 * 1024;
+
+// Max audio size is still "fastställa innan implementation" in docs/TRACK_UPLOAD_PLAN.md;
+// these are conservative placeholders until a final limit is decided.
+export const MAX_UPLOAD_BYTES = {
+  audio: 200 * 1024 * 1024,
+  cover: 20 * 1024 * 1024,
+  thumbnail: 5 * 1024 * 1024,
+  lyrics: 200 * 1024
+};
+
+const MIN_AUDIO_DURATION_SECONDS = 1;
+const MAX_AUDIO_DURATION_SECONDS = 3 * 60 * 60;
+const MIN_IMAGE_DIMENSION = 64;
+const SUPPORTED_IMAGE_TYPES = ["jpg", "png", "webp"];
+
+export class ValidationError extends Error {}
 
 function sha(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -51,6 +69,58 @@ export function validateTrack(input) {
     featured: input.featured === true,
     release
   };
+}
+
+export function sha256Hex(buffer) {
+  return createHash("sha256").update(buffer).digest("hex");
+}
+
+export function assertUploadSize(kind, byteSize) {
+  if (!byteSize || byteSize <= 0) throw new ValidationError("Filen är tom.");
+  const limit = MAX_UPLOAD_BYTES[kind];
+  if (limit && byteSize > limit) throw new ValidationError("Filen är för stor.");
+}
+
+// Sniffs the real container/codec from the bytes (not the client-declared
+// content type) so a mislabeled or corrupt file is rejected. Also rejects
+// anything carrying a video track, since only audio uploads are accepted.
+export async function validateAudioBuffer(buffer) {
+  let metadata;
+  try {
+    metadata = await parseBuffer(buffer);
+  } catch {
+    throw new ValidationError("Ljudfilen kunde inte läsas.");
+  }
+  const { format } = metadata;
+  if (!format.hasAudio) throw new ValidationError("Filen innehåller inget ljud.");
+  if (format.hasVideo) throw new ValidationError("Video accepteras inte som ljudfil.");
+  const duration = format.duration;
+  if (!Number.isFinite(duration) || duration < MIN_AUDIO_DURATION_SECONDS || duration > MAX_AUDIO_DURATION_SECONDS) {
+    throw new ValidationError("Ljudfilens längd kunde inte fastställas eller är orimlig.");
+  }
+  return { durationSeconds: duration };
+}
+
+export function validateImageBuffer(buffer) {
+  let dimensions;
+  try {
+    dimensions = imageSize(buffer);
+  } catch {
+    throw new ValidationError("Bildfilen kunde inte läsas.");
+  }
+  if (!SUPPORTED_IMAGE_TYPES.includes(dimensions.type)) throw new ValidationError("Bildformatet stöds inte.");
+  if (!dimensions.width || !dimensions.height || dimensions.width < MIN_IMAGE_DIMENSION || dimensions.height < MIN_IMAGE_DIMENSION) {
+    throw new ValidationError("Bilden är för liten eller saknar giltiga dimensioner.");
+  }
+  return { width: dimensions.width, height: dimensions.height };
+}
+
+export function assertValidUtf8Text(buffer) {
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    throw new ValidationError("Lyricsfilen är inte giltig UTF-8-text.");
+  }
 }
 
 export function randomChallengeCode() {
