@@ -35,11 +35,11 @@
         "type": "object",
         "additionalProperties": true,
         "properties": {
-          "soundcloud": { "type": "string", "format": "uri" },
-          "spotify": { "type": "string", "format": "uri" },
-          "appleMusic": { "type": "string", "format": "uri" },
-          "tidal": { "type": "string", "format": "uri" },
-          "musicbrainz": { "type": "string", "format": "uri" }
+          "soundcloud": { "type": "string", "pattern": "^$|^https?://.+" },
+          "spotify": { "type": "string", "pattern": "^$|^https?://.+" },
+          "appleMusic": { "type": "string", "pattern": "^$|^https?://.+" },
+          "tidal": { "type": "string", "pattern": "^$|^https?://.+" },
+          "musicbrainz": { "type": "string", "pattern": "^$|^https?://.+" }
         }
       }
     }

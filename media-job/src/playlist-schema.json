@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "/playlist.schema.json",
+  "title": "The Energy Hour track presentation model",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["title", "id"],
+    "additionalProperties": true,
+    "properties": {
+      "title": { "type": "string", "minLength": 1 },
+      "id": { "type": "string", "minLength": 1 },
+      "cover": { "type": "string", "pattern": "^$|^https://media\\.the-energy-hour\\.com/[0-9A-Za-z_-]+-cover-[0-9a-f]{8}\\.(jpg|png|webp)$", "description": "Large cover image, self-hosted alongside the audio (written by scripts/upload-images.py or media-job)" },
+      "thumbnail": { "type": "string", "pattern": "^$|^https://media\\.the-energy-hour\\.com/[0-9A-Za-z_-]+-thumbnail-[0-9a-f]{8}\\.(jpg|png|webp)$", "description": "Track-list thumbnail, self-hosted alongside the audio (written by scripts/upload-images.py or media-job)" },
+      "teaser": { "type": "string", "description": "Short text shown below the title" },
+      "story": { "type": "string", "description": "Discover Story tab text" },
+      "lyrics": { "type": "string", "pattern": "^$|^https://media\\.the-energy-hour\\.com/lyrics/.+\\.txt$", "description": "Plain-text lyrics file, self-hosted alongside the audio, or an empty string when lyrics are unavailable" },
+      "credits": { "type": "string", "description": "Verified writing credit shown under Info; empty when unknown" },
+      "audio": { "type": "string", "pattern": "^https://media\\.the-energy-hour\\.com/[0-9A-Za-z_-]+-[0-9a-f]{8}\\.(m4a|mp3)$", "description": "Self-hosted audio file (written by scripts/upload-audio.py or media-job)" },
+      "duration": { "type": "number", "minimum": 0, "description": "Audio length in seconds" },
+      "release": {
+        "type": "object",
+        "description": "Release facts shown under Info (as registered in MusicBrainz)",
+        "additionalProperties": false,
+        "properties": {
+          "type": { "type": "string", "enum": ["Single", "EP", "Album"] },
+          "date": { "type": "string", "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$" },
+          "label": { "type": "string" },
+          "isrc": { "type": "string", "pattern": "^[A-Z]{2}[A-Z0-9]{3}\\d{7}$" },
+          "barcode": { "type": "string", "pattern": "^\\d{8,14}$" }
+        }
+      },
+      "featured": { "type": "boolean", "description": "Mark the track shown in the feature position" },
+      "links": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "soundcloud": { "type": "string", "pattern": "^$|^https?://.+" },
+          "spotify": { "type": "string", "pattern": "^$|^https?://.+" },
+          "appleMusic": { "type": "string", "pattern": "^$|^https?://.+" },
+          "tidal": { "type": "string", "pattern": "^$|^https?://.+" },
+          "musicbrainz": { "type": "string", "pattern": "^$|^https?://.+" }
+        }
+      }
+    }
+  }
+}

@@ -360,9 +360,13 @@ GitHub Actions-körning behövs. De SEO-genererade statiska sidorna
 (`index.html`, `dist/tracks/<slug>/`) uppdateras fortfarande bara vid nästa
 vanliga sajtbygge/driftsättning.
 
-Publikationen ska vara körbar om och om igen: om publiceringen misslyckas
-ska låten inte markeras som publicerad (låten stannar i `ready` och plockas
-upp igen av nästa körning).
+Publikationen ska vara körbar om och om igen: om publiceringen misslyckas av
+tillfälliga skäl (till exempel ett nätverksfel) markeras inte låten som
+publicerad - den stannar i `ready` och plockas upp igen av nästa körning.
+Misslyckas valideringen mot `playlist.schema.json` i stället markeras låten
+`failed` med en `failure_reason` (ett datafel löser sig inte av sig själv),
+och den tidigare publicerade posten i `playlist.json` (om någon) lämnas
+orörd.
 
 Det finns ännu ingen låsning runt `playlist.json`-objektet: både `media-job`
 och `scripts/publish-playlist-data.py` gör en enkel läs-ändra-skriv. Säkert

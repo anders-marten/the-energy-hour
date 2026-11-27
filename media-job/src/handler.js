@@ -8,6 +8,7 @@ import { planAudioAction, buildMediaObjectKey, durationsMatch, isMoovFirst, buil
 import { renderAudio, probeDurationSeconds } from "./ffmpeg.js";
 import { renderImage } from "./images.js";
 import { generateFallbackCover } from "./fallback-cover.js";
+import { validatePlaylistEntry } from "./playlist-validation.js";
 
 const BATCH_SIZE = Number(process.env.MEDIA_JOB_BATCH_SIZE || 5);
 const MEDIA_PUBLIC_BASE = process.env.MEDIA_JOB_PUBLIC_BASE_URL || "https://media.the-energy-hour.com";
@@ -233,8 +234,21 @@ async function publishReadyTracks(pool, s3, targetBucket) {
   const tracks = await fetchCurrentPlaylist(s3, targetBucket);
   const byId = new Map(tracks.map((entry) => [entry.id, entry]));
   const results = [];
+  const failedIds = [];
 
   for (const row of rows) {
+    const entry = buildPlaylistEntry(row, MEDIA_PUBLIC_BASE);
+    const validationErrors = validatePlaylistEntry(entry);
+    if (validationErrors.length) {
+      // Per docs/TRACK_UPLOAD_PLAN.md: "Validering mot playlist.schema.json
+      // innan något publiceras." A validation error is a data problem, not a
+      // transient one, so the track is marked 'failed' (not retried as-is
+      // by the next cron tick) rather than just skipped.
+      console.error(`Playlist entry for track ${row.id} failed schema validation`, validationErrors);
+      failedIds.push({ id: row.id, reason: `Ogiltig metadata: ${validationErrors.join("; ")}` });
+      results.push({ id: row.id, ok: false, reason: "Ogiltig metadata, se failure_reason." });
+      continue;
+    }
     try {
       if (row.lyrics) {
         await s3.send(new PutObjectCommand({
@@ -245,12 +259,23 @@ async function publishReadyTracks(pool, s3, targetBucket) {
           CacheControl: "no-cache"
         }));
       }
-      byId.set(row.id, buildPlaylistEntry(row, MEDIA_PUBLIC_BASE));
+      byId.set(row.id, entry);
       results.push({ id: row.id, ok: true, published: true });
     } catch (error) {
       console.error(`Publishing failed for track ${row.id}`, error);
       results.push({ id: row.id, ok: false, reason: "Publiceringen misslyckades." });
     }
+  }
+
+  for (const failed of failedIds) {
+    await pool.query(
+      "UPDATE energy_hour.track SET status='failed', failure_reason=$1, updated_at=now() WHERE id=$2",
+      [failed.reason, failed.id]
+    );
+    await pool.query(
+      "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'publish-track-failed',$2)",
+      [randomUUID(), failed.id]
+    );
   }
 
   const publishedIds = results.filter((result) => result.ok).map((result) => result.id);

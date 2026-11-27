@@ -235,13 +235,12 @@ Siffrorna är uppskattningar. Kontrollera Scaleways och AWS aktuella prislistor 
 
 **Mål:** Att lägga upp en ny låt, med ljud, omslag, texter och releasefakta, ska inte kräva terminal och Git.
 
-**Klart (november 2026):** ett skyddat adminläge med e-post-MFA, presignerade uppladdningar, server-side validering (`admin/`) och en Scaleway Serverless Job (`media-job/`) som AAC-kodar ljudet, normaliserar bilder (eller genererar ett enkelt omslag om inget laddats upp), och **publicerar automatiskt** - skriver den uppdaterade `playlist.json` och eventuella texter till media-bucketen så fort en låt är klar, utan separat admin-åtgärd. Sajten bygger inte om sig: spelaren hämtar `playlist.json` och texter direkt från media-bucketen vid varje sidladdning (`src/app.js`), så en ny eller ändrad låt syns direkt. Legacy-katalogen (`scripts/legacy-playlist/`, `scripts/legacy-covers/`) publiceras på samma sätt, fast manuellt, med `scripts/publish-playlist-data.py` / `scripts/upload-images.py`, tills adminläget äger hela katalogen.
+**Klart (november 2026):** ett skyddat adminläge med e-post-MFA, presignerade uppladdningar, server-side validering (`admin/`) och en Scaleway Serverless Job (`media-job/`) som AAC-kodar ljudet, normaliserar bilder (eller genererar ett enkelt omslag om inget laddats upp), validerar den färdiga posten mot `playlist.schema.json`, och **publicerar automatiskt** - skriver den uppdaterade `playlist.json` och eventuella texter till media-bucketen så fort en låt är klar, utan separat admin-åtgärd. En låt som inte klarar valideringen markeras `failed` i stället för att skriva en trasig post, och den tidigare publicerade versionen (om någon) rörs inte. Sajten bygger inte om sig: spelaren hämtar `playlist.json` och texter direkt från media-bucketen vid varje sidladdning (`src/app.js`), så en ny eller ändrad låt syns direkt. Legacy-katalogen (`scripts/legacy-playlist/`, `scripts/legacy-covers/`) publiceras på samma sätt, fast manuellt, med `scripts/publish-playlist-data.py` / `scripts/upload-images.py`, tills adminläget äger hela katalogen.
 
 Kvar att göra:
 
 - Adminläget skriver direkt till PostgreSQL-datamodellen enligt `docs/TRACK_UPLOAD_PLAN.md`, i stället för att en operatör underhåller `scripts/legacy-playlist/` för hand.
 - Samtidighetsskydd för playlist.json i bucketen (just nu en enkel läs-ändra-skriv utan låsning - se [Lagring](#lagring)).
-- Validering mot `playlist.schema.json` innan något publiceras.
 - Generativ AI-genererat omslag i stället för textplaceholdern, se [issue #1](https://github.com/anders-marten/the-energy-hour/issues/1).
 
 ### 2. Lyssnarsiffror
