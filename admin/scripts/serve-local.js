@@ -1,8 +1,69 @@
-import { readFileSync } from "node:fs";
-import http from "node:http";
+// Local dev server: wraps src/handler.js's handle() in real HTTP, so the
+// admin UI at http://127.0.0.1:4174 works end to end against
+// compose.local.yaml (run scripts/migrate-local.sh first). Sets the same
+// fixed local credentials migrate-local.sh and compose.local.yaml use, so
+// `npm run serve` works with no manual setup - only override an env var if
+// you need something different.
+process.env.ADMIN_DATABASE_URL ||= "postgresql://energy_hour_app:apppw@127.0.0.1:5434/energy_hour";
+process.env.ADMIN_DATABASE_SSL ||= "off";
+process.env.ADMIN_S3_REGION ||= "us-east-1";
+process.env.ADMIN_S3_ENDPOINT ||= "http://127.0.0.1:8791";
+process.env.ADMIN_S3_ACCESS_KEY ||= "local-storage";
+process.env.ADMIN_S3_SECRET_KEY ||= "local-storage-only";
+process.env.ADMIN_UPLOAD_BUCKET ||= "the-energy-hour-admin-local";
+process.env.ADMIN_SESSION_SECRET ||= "local-dev-session-secret";
+process.env.ADMIN_EMAIL ||= "admin@example.com";
+process.env.ADMIN_PASSPHRASE ||= "local-dev-passphrase";
+process.env.ADMIN_LOCAL_DEV ||= "1";
+// ADMIN_TEM_SECRET_KEY is intentionally left unset: src/handler.js's
+// sendEmail() logs the sign-in code to this console instead of sending a
+// real email when it is missing, which is only possible locally - the
+// production secret is always set via Terraform.
 
-const html = readFileSync(new URL("../public/admin.html", import.meta.url), "utf8");
-http.createServer((req, res) => {
-  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-  res.end(html);
-}).listen(4174, "127.0.0.1", () => console.log("http://127.0.0.1:4174"));
+import http from "node:http";
+import { S3Client, CreateBucketCommand } from "@aws-sdk/client-s3";
+import { handle } from "../src/handler.js";
+
+async function ensureBucket() {
+  const s3 = new S3Client({
+    region: process.env.ADMIN_S3_REGION,
+    endpoint: process.env.ADMIN_S3_ENDPOINT,
+    forcePathStyle: true,
+    credentials: { accessKeyId: process.env.ADMIN_S3_ACCESS_KEY, secretAccessKey: process.env.ADMIN_S3_SECRET_KEY }
+  });
+  await s3.send(new CreateBucketCommand({ Bucket: process.env.ADMIN_UPLOAD_BUCKET })).catch(() => {});
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+async function main() {
+  await ensureBucket();
+
+  http.createServer(async (req, res) => {
+    try {
+      const body = await readBody(req);
+      const result = await handle({
+        httpMethod: req.method,
+        path: req.url.split("?")[0],
+        headers: req.headers,
+        body: body.toString("utf8"),
+        isBase64Encoded: false
+      });
+      res.writeHead(result.statusCode, result.headers || {});
+      res.end(result.body || "");
+    } catch (error) {
+      console.error("Request failed:", error);
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Internal error." }));
+    }
+  }).listen(4174, "127.0.0.1", () => console.log("http://127.0.0.1:4174"));
+}
+
+main();

@@ -74,6 +74,13 @@ function auth(event) {
 }
 
 async function sendEmail(email, code) {
+  // Locally, serve-local.js never sets this secret (only production has it,
+  // via Terraform), so the sign-in code is just logged for the operator to
+  // read instead of actually being emailed.
+  if (!process.env.ADMIN_TEM_SECRET_KEY) {
+    console.log(`[local dev] sign-in code for ${email}: ${code}`);
+    return;
+  }
   const projectId = required("ADMIN_TEM_PROJECT_ID");
   const secret = required("ADMIN_TEM_SECRET_KEY");
   const from = required("ADMIN_TEM_FROM");
@@ -149,8 +156,11 @@ async function loginVerify(event) {
 
   await getPool().query("UPDATE energy_hour.admin_login_challenge SET consumed_at=now() WHERE id=$1", [id]);
   const session = createSession(required("ADMIN_SESSION_SECRET"), String(process.env.ADMIN_EMAIL || "").trim().toLowerCase());
+  // Secure requires HTTPS; serve-local.js runs over plain HTTP, so browsers
+  // would otherwise refuse to store the cookie there.
+  const secure = process.env.ADMIN_LOCAL_DEV ? "" : " Secure;";
   return json(200, { ok: true }, {
-    "Set-Cookie": `the_energy_hour_admin=${encodeURIComponent(session)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800`
+    "Set-Cookie": `the_energy_hour_admin=${encodeURIComponent(session)};${secure} HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`
   });
 }
 
