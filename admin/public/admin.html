@@ -140,6 +140,13 @@
     // validateTrackUpdate).
     let currentTrackId = null;
     let audioValidated = false;
+    // The title value last CONFIRMED saved server-side (null until a PATCH
+    // for "title" has actually succeeded). Publish must be gated on this,
+    // not just on titleInput having non-empty text - otherwise a failed
+    // autosave (e.g. a slug collision with another track) leaves the UI
+    // looking publish-ready while the server still has no title at all,
+    // and /submit later fails with "Låten saknar en titel.".
+    let titleConfirmedValue = null;
 
     function setMessage(text, isError = false) {
       message.textContent = text;
@@ -174,12 +181,14 @@
     tabLyrics.addEventListener("click", () => selectTab("lyrics"));
 
     function updatePublishButton() {
-      publishButton.disabled = !(currentTrackId && audioValidated && titleInput.value.trim());
+      publishButton.disabled = !(currentTrackId && audioValidated
+        && titleInput.value.trim() && titleInput.value === titleConfirmedValue);
     }
 
     function resetForm() {
       currentTrackId = null;
       audioValidated = false;
+      titleConfirmedValue = null;
       audioDropLabel.textContent = AUDIO_DROP_DEFAULT;
       audioFileInput.value = "";
       audioProgress.hidden = true;
@@ -264,20 +273,31 @@
         // a different audio file to an already-titled draft never
         // overwrites a title the user already set. Falls back to leaving
         // it blank (same as before) if the filename has no usable stem.
+        let titleSaveFailed = false;
         if (!titleInput.value.trim()) {
           const suggestedTitle = titleFromFilename(file.name);
           if (suggestedTitle) {
             titleInput.value = suggestedTitle;
-            await autosaveField("title", suggestedTitle);
+            if (await autosaveField("title", suggestedTitle)) {
+              titleConfirmedValue = suggestedTitle;
+            } else {
+              titleSaveFailed = true;
+            }
           }
         }
         titleInput.focus();
         titleInput.select();
+        updatePublishButton();
+        // If the auto-suggested title failed to save (e.g. it collides with
+        // another track's slug), autosaveField() has already shown the real
+        // error - don't overwrite it with a false "allt klart" message. The
+        // title text stays in the field so the user can edit it and retry
+        // via the blur-triggered autosave below.
+        if (titleSaveFailed) return;
         const titleHint = titleInput.value.trim() ? "Titel föreslagen från filnamnet - redigera vid behov." : "Skriv en titel för att kunna publicera.";
         setMessage(validated.durationSeconds
           ? `Ljudfilen är validerad (${Math.round(validated.durationSeconds)} s). ${titleHint}`
           : `Ljudfilen är validerad. ${titleHint}`);
-        updatePublishButton();
       } catch (error) {
         setMessage(error.message, true);
       }
@@ -315,18 +335,32 @@
     wireDropzone(coverDrop, coverFileInput, handleCoverFile);
 
     async function autosaveField(key, value) {
-      if (!currentTrackId) return;
+      if (!currentTrackId) return false;
       try {
         await api(`/api/tracks/${encodeURIComponent(currentTrackId)}`, {
           method: "PATCH", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ [key]: value })
         });
+        return true;
       } catch (error) {
         setMessage(error.message, true);
+        return false;
       }
     }
     titleInput.addEventListener("input", updatePublishButton);
-    titleInput.addEventListener("blur", () => autosaveField("title", titleInput.value));
+    titleInput.addEventListener("blur", async () => {
+      const value = titleInput.value;
+      if (await autosaveField("title", value)) {
+        titleConfirmedValue = value;
+        // Replace a lingering error (e.g. "Slug finns redan." from a
+        // previous attempt) now that the retry actually succeeded -
+        // otherwise the old error stays on screen even though publish
+        // just became available again, which is exactly the confusing
+        // state that led to this fix in the first place.
+        setMessage("Titeln är sparad.");
+      }
+      updatePublishButton();
+    });
     teaserInput.addEventListener("blur", () => autosaveField("teaser", teaserInput.value));
     storyInput.addEventListener("blur", () => autosaveField("story", storyInput.value));
     creditsInput.addEventListener("blur", () => autosaveField("credits", creditsInput.value));
