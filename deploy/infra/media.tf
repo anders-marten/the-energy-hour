@@ -65,6 +65,18 @@ resource "scaleway_object_bucket_policy" "media" {
         Action    = ["s3:GetObject"]
         Effect    = "Allow"
         Resource  = ["${var.media_bucket_name}/*"]
+      },
+      {
+        # Least-privilege: the media job only writes new, content-hashed
+        # objects, per "Hemligheter som miljövariabler" / separate-identity
+        # principle in docs/TRACK_UPLOAD_PLAN.md (see deploy/infra/media-job.tf).
+        Sid = "MediaJobPublish"
+        Principal = {
+          SCW = "application_id:${scaleway_iam_application.media_job.id}"
+        }
+        Action   = ["s3:PutObject", "s3:GetObject"]
+        Effect   = "Allow"
+        Resource = ["${var.media_bucket_name}/*"]
       }
     ]
   })

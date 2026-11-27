@@ -96,16 +96,28 @@ resource "scaleway_object_bucket_policy" "admin_uploads" {
   policy = jsonencode({
     Id      = "the-energy-hour-admin-upload-objects"
     Version = "2023-04-17"
-    Statement = [{
-      Sid       = "AdminUploadObjects"
-      Effect    = "Allow"
-      Principal = { SCW = "application_id:${scaleway_iam_application.admin.id}" }
-      Action    = ["s3:*"]
-      Resource  = [var.admin_upload_bucket_name, "${var.admin_upload_bucket_name}/uploads/*"]
-    }]
+    Statement = [
+      {
+        Sid       = "AdminUploadObjects"
+        Effect    = "Allow"
+        Principal = { SCW = "application_id:${scaleway_iam_application.admin.id}" }
+        Action    = ["s3:*"]
+        Resource  = [var.admin_upload_bucket_name, "${var.admin_upload_bucket_name}/uploads/*"]
+      },
+      {
+        # Read-only: the media job only downloads already-validated uploads,
+        # it never writes to this bucket (see deploy/infra/media-job.tf).
+        Sid       = "MediaJobReadUploads"
+        Effect    = "Allow"
+        Principal = { SCW = "application_id:${scaleway_iam_application.media_job.id}" }
+        Action    = ["s3:GetObject"]
+        Resource  = ["${var.admin_upload_bucket_name}/uploads/*"]
+      }
+    ]
   })
   depends_on = [scaleway_object_bucket_acl.admin_uploads]
 }
+
 
 resource "scaleway_function_namespace" "admin" {
   name        = "the-energy-hour-admin"

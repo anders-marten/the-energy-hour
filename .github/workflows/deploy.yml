@@ -98,6 +98,25 @@ jobs:
       - run: npm test
         working-directory: admin
 
+  # No deploy counterpart: the image is built and pushed manually with
+  # media-job/scripts/build-and-push.sh (see deploy/infra/media-job.tf).
+  media-job-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: media-job/package-lock.json
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm ci
+        working-directory: media-job
+      - run: npm test
+        working-directory: media-job
+      - run: npm run test:integration
+        working-directory: media-job
+
   # Migrates the database, then uploads new code to the existing function.
   # OpenTofu owns the function's settings and secrets and the database roles.
   # The production environment only releases its secrets to the main branch.
