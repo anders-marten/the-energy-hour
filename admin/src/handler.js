@@ -211,53 +211,75 @@ async function updateTrack(event, trackId) {
 
   const client = await getPool().connect();
   let submittedAt;
+  // A derived slug (the admin UI never sends an explicit one - see
+  // validateTrackUpdate) can collide with another track that happens to
+  // share a title, or a filename-derived one repeated for a different song
+  // entirely - nothing unusual about that from the user's point of view,
+  // and not worth a technical "slug already exists" error. So a collision
+  // on a derived slug is resolved automatically here by appending "-2",
+  // "-3", ... until a free one is found, rather than surfaced to the user
+  // at all. An explicit slug (API callers only; no such field in the admin
+  // UI) still fails loudly - silently renaming something the caller asked
+  // for by name could be surprising.
+  const baseSlug = patch.slug;
+  const slugAutoDedupe = patch.slug !== undefined && !patch.slugExplicit;
+  const maxSlugAttempts = slugAutoDedupe ? 50 : 1;
   try {
-    await client.query("BEGIN");
-    const { rows } = await client.query("SELECT submitted_at FROM energy_hour.track WHERE id=$1 FOR UPDATE", [trackId]);
-    if (!rows.length) { await client.query("ROLLBACK"); return json(404, { error: "Track not found." }); }
-    submittedAt = rows[0].submitted_at;
-    // The slug is part of the track's public URL and the lyrics file's key
-    // (lyrics/<slug>.txt) - changing it after the track already went live
-    // would silently break a bookmarked/shared link, so renaming is only
-    // allowed before the first "Publicera".
-    if (patch.title !== undefined && submittedAt) {
-      await client.query("ROLLBACK");
-      return json(409, { error: "Titeln kan inte ändras efter publicering." });
-    }
+    for (let attempt = 1; attempt <= maxSlugAttempts; attempt++) {
+      try {
+        await client.query("BEGIN");
+        const { rows } = await client.query("SELECT submitted_at FROM energy_hour.track WHERE id=$1 FOR UPDATE", [trackId]);
+        if (!rows.length) { await client.query("ROLLBACK"); return json(404, { error: "Track not found." }); }
+        submittedAt = rows[0].submitted_at;
+        // The slug is part of the track's public URL and the lyrics file's key
+        // (lyrics/<slug>.txt) - changing it after the track already went live
+        // would silently break a bookmarked/shared link, so renaming is only
+        // allowed before the first "Publicera".
+        if (patch.title !== undefined && submittedAt) {
+          await client.query("ROLLBACK");
+          return json(409, { error: "Titeln kan inte ändras efter publicering." });
+        }
 
-    const columns = ["title", "slug", "teaser", "story", "lyrics", "credits", "featured"];
-    const sets = columns.filter((column) => patch[column] !== undefined);
-    if (sets.length) {
-      const assignments = sets.map((column, index) => `${column}=$${index + 2}`).join(",");
-      await client.query(`UPDATE energy_hour.track SET ${assignments}, updated_at=now() WHERE id=$1`, [trackId, ...sets.map((column) => patch[column])]);
-    }
-    if (patch.release) {
-      await client.query(
-        `INSERT INTO energy_hour.track_release(track_id,release_type,release_date,label,isrc,barcode)
-         VALUES ($1,$2,$3,$4,$5,$6)
-         ON CONFLICT(track_id) DO UPDATE SET release_type=EXCLUDED.release_type,release_date=EXCLUDED.release_date,label=EXCLUDED.label,isrc=EXCLUDED.isrc,barcode=EXCLUDED.barcode`,
-        [trackId, patch.release.type || null, patch.release.date || null, patch.release.label || null, patch.release.isrc || null, patch.release.barcode || null]
-      );
-    }
-    if (patch.links) {
-      await client.query("DELETE FROM energy_hour.track_link WHERE track_id=$1", [trackId]);
-      for (const [platform, url] of Object.entries(patch.links)) {
-        if (!url) continue;
-        let parsed;
-        try { parsed = new URL(url); } catch { continue; }
-        if (!["http:", "https:"].includes(parsed.protocol)) continue;
-        await client.query("INSERT INTO energy_hour.track_link(track_id,platform,url) VALUES($1,$2,$3)", [trackId, platform, url]);
+        const columns = ["title", "slug", "teaser", "story", "lyrics", "credits", "featured"];
+        const sets = columns.filter((column) => patch[column] !== undefined);
+        if (sets.length) {
+          const assignments = sets.map((column, index) => `${column}=$${index + 2}`).join(",");
+          await client.query(`UPDATE energy_hour.track SET ${assignments}, updated_at=now() WHERE id=$1`, [trackId, ...sets.map((column) => patch[column])]);
+        }
+        if (patch.release) {
+          await client.query(
+            `INSERT INTO energy_hour.track_release(track_id,release_type,release_date,label,isrc,barcode)
+             VALUES ($1,$2,$3,$4,$5,$6)
+             ON CONFLICT(track_id) DO UPDATE SET release_type=EXCLUDED.release_type,release_date=EXCLUDED.release_date,label=EXCLUDED.label,isrc=EXCLUDED.isrc,barcode=EXCLUDED.barcode`,
+            [trackId, patch.release.type || null, patch.release.date || null, patch.release.label || null, patch.release.isrc || null, patch.release.barcode || null]
+          );
+        }
+        if (patch.links) {
+          await client.query("DELETE FROM energy_hour.track_link WHERE track_id=$1", [trackId]);
+          for (const [platform, url] of Object.entries(patch.links)) {
+            if (!url) continue;
+            let parsed;
+            try { parsed = new URL(url); } catch { continue; }
+            if (!["http:", "https:"].includes(parsed.protocol)) continue;
+            await client.query("INSERT INTO energy_hour.track_link(track_id,platform,url) VALUES($1,$2,$3)", [trackId, platform, url]);
+          }
+        }
+        await client.query(
+          "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'update-track',$2)",
+          [randomUUID(), trackId]
+        );
+        await client.query("COMMIT");
+        break;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        if (String(error?.code) === "23505" && slugAutoDedupe && attempt < maxSlugAttempts) {
+          patch.slug = `${baseSlug}-${attempt + 1}`;
+          continue;
+        }
+        if (String(error?.code) === "23505") return json(409, { error: "Slug finns redan." });
+        throw error;
       }
     }
-    await client.query(
-      "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'update-track',$2)",
-      [randomUUID(), trackId]
-    );
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    if (String(error?.code) === "23505") return json(409, { error: "Slug finns redan." });
-    throw error;
   } finally {
     client.release();
   }

@@ -75,11 +75,16 @@ test("rejects invalid metadata", () => {
 test("derives slug from the title when no explicit slug is given", () => {
   const patch = validateTrackUpdate({ title: "Rock & Roll Night!" });
   assert.equal(patch.slug, "rock-and-roll-night");
+  // handler.js's updateTrack only auto-dedupes a slug conflict (appends
+  // "-2", "-3", ...) when it was derived here rather than requested by
+  // name - this flag is how it tells the two cases apart.
+  assert.equal(patch.slugExplicit, false);
 });
 
 test("still accepts an explicit slug override", () => {
   const patch = validateTrackUpdate({ title: "Rock & Roll Night!", slug: "custom-slug" });
   assert.equal(patch.slug, "custom-slug");
+  assert.equal(patch.slugExplicit, true);
 });
 
 test("a patch only returns the fields actually present (partial update)", () => {

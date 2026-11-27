@@ -85,9 +85,17 @@ export function validateTrackUpdate(input) {
     // the repo's root scripts/), since the site computes each track's
     // /tracks/<slug>/ URL from its title the same way, independently of
     // what is stored here.
-    const slug = String(input?.slug || "").trim() || slugify(title);
+    const explicitSlug = String(input?.slug || "").trim();
+    const slug = explicitSlug || slugify(title);
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 200) throw new Error("Ogiltig slug.");
     result.slug = slug;
+    // Two tracks can easily end up with the same derived slug (same title,
+    // or a filename-derived title repeated for a different song - nothing
+    // unusual about that from the user's point of view). A slug collision
+    // is only resolved automatically (see handler.js's updateTrack) when it
+    // was derived here rather than explicitly requested by the caller, so
+    // an explicit slug still fails loudly instead of silently renaming it.
+    result.slugExplicit = Boolean(explicitSlug);
   }
   if (input?.teaser !== undefined) result.teaser = String(input.teaser || "").trim();
   if (input?.story !== undefined) result.story = String(input.story || "").trim();
