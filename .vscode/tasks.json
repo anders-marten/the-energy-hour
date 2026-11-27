@@ -1,0 +1,15 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "admin: serve-local",
+			"type": "shell",
+			"command": "node scripts/serve-local.js",
+			"isBackground": true,
+			"group": "none",
+			"options": {
+				"cwd": "${workspaceFolder}/admin"
+			}
+		}
+	]
+}

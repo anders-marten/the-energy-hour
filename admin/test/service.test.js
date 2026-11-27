@@ -71,6 +71,33 @@ test("rejects invalid track data", () => {
   assert.throws(() => validateTrack({ id: "bad id", slug: "bad slug", title: "Test" }));
 });
 
+test("derives id and slug from the title when not given (only a title is required)", () => {
+  const track = validateTrack({ title: "Rock & Roll Night!" });
+  assert.equal(track.slug, "rock-and-roll-night");
+  assert.equal(track.id, "rock-and-roll-night");
+});
+
+test("still accepts an explicit id/slug override", () => {
+  const track = validateTrack({ title: "Rock & Roll Night!", id: "custom-id", slug: "custom-slug" });
+  assert.equal(track.id, "custom-id");
+  assert.equal(track.slug, "custom-slug");
+});
+
+test("admin's slugify matches scripts/site-content.js's slugify (the site computes /tracks/<slug>/ from the title the same way)", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const { slugify } = require("../../scripts/site-content.js");
+  const titles = [
+    "Tokyo", "Rock & Roll Night!", "Bow of love (Holiday Edit)", "Mörkrum - Hip hop remix",
+    "  Leading and trailing spaces  ", "Ö Å Ä", ""
+  ];
+  for (const title of titles) {
+    const track = validateTrack({ title: title.trim() || "Fallback Title" });
+    const expected = slugify(title.trim() || "Fallback Title") || track.id;
+    assert.equal(track.slug, expected, `mismatch for title ${JSON.stringify(title)}`);
+  }
+});
+
 test("creates and verifies signed sessions", () => {
   const now = Date.now();
   const session = createSession("secret", "admin@example.com", now);

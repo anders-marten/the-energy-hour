@@ -12,7 +12,6 @@
     textarea { min-height: 100px; }
     button { cursor: pointer; }
     [hidden] { display: none !important; }
-    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     .error { color: #ff9b9b; }
   </style>
 </head>
@@ -34,19 +33,11 @@
 
   <section id="app" hidden>
     <h2>Ny låt</h2>
-    <div class="row">
-      <input id="track-id" placeholder="Låt-ID">
-      <input id="slug" placeholder="slug">
-    </div>
     <input id="title" placeholder="Titel">
     <input id="teaser" placeholder="Teaser">
     <textarea id="story" placeholder="Story"></textarea>
     <textarea id="lyrics" placeholder="Lyrics"></textarea>
     <input id="credits" placeholder="Credits">
-    <div class="row">
-      <input id="release-type" placeholder="Release type">
-      <input id="release-date" placeholder="Release date YYYY-MM-DD">
-    </div>
     <button id="create">Skapa låtdraft</button>
 
     <h3>Filuppladdning</h3>
@@ -57,13 +48,17 @@
       <option value="lyrics">Lyrics-fil</option>
     </select>
     <input id="file" type="file">
-    <button id="upload">Begär uppladdning</button>
+    <button id="upload" disabled>Begär uppladdning</button>
   </section>
 
   <script>
     const message = document.querySelector("#message");
     const login = document.querySelector("#login");
     const app = document.querySelector("#app");
+    const uploadButton = document.querySelector("#upload");
+    // Set after "Skapa låtdraft": id and slug are derived from the title
+    // server-side, so the form itself never asks for them.
+    let currentTrackId = null;
     async function api(path, options = {}) {
       const response = await fetch(path, options);
       const body = await response.text();
@@ -105,38 +100,36 @@
         const data = await api("/api/tracks", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            id: document.querySelector("#track-id").value,
-            slug: document.querySelector("#slug").value,
             title: document.querySelector("#title").value,
             teaser: document.querySelector("#teaser").value,
             story: document.querySelector("#story").value,
             lyrics: document.querySelector("#lyrics").value,
-            credits: document.querySelector("#credits").value,
-            release: { type: document.querySelector("#release-type").value, date: document.querySelector("#release-date").value }
+            credits: document.querySelector("#credits").value
           })
         });
-        message.textContent = `Skapade ${data.track.title}`;
+        currentTrackId = data.track.id;
+        uploadButton.disabled = false;
+        message.textContent = `Skapade "${data.track.title}" (id: ${data.track.id}).`;
         message.className = "";
       } catch (error) { message.textContent = error.message; message.className = "error"; }
     });
-    document.querySelector("#upload").addEventListener("click", async () => {
-      const trackId = document.querySelector("#track-id").value;
+    uploadButton.addEventListener("click", async () => {
       const file = document.querySelector("#file").files[0];
-      if (!trackId || !file) return;
+      if (!currentTrackId || !file) return;
       try {
-        const data = await api(`/api/tracks/${encodeURIComponent(trackId)}/upload-url`, {
+        const data = await api(`/api/tracks/${encodeURIComponent(currentTrackId)}/upload-url`, {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ kind: document.querySelector("#kind").value, contentType: file.type || "application/octet-stream" })
         });
         const put = await fetch(data.url, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
         if (!put.ok) throw new Error("Filen kunde inte laddas upp.");
-        await api(`/api/tracks/${encodeURIComponent(trackId)}/uploaded`, {
+        await api(`/api/tracks/${encodeURIComponent(currentTrackId)}/uploaded`, {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ uploadId: data.uploadId })
         });
         message.textContent = "Uppladdningen är klar. Validerar...";
         message.className = "";
-        const validated = await api(`/api/tracks/${encodeURIComponent(trackId)}/uploads/${encodeURIComponent(data.uploadId)}/validate`, {
+        const validated = await api(`/api/tracks/${encodeURIComponent(currentTrackId)}/uploads/${encodeURIComponent(data.uploadId)}/validate`, {
           method: "POST", headers: { "Content-Type": "application/json" }
         });
         message.textContent = validated.durationSeconds

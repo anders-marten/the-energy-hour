@@ -50,11 +50,30 @@ export function verifySession(secret, token, now = Date.now()) {
   }
 }
 
+// Kept byte-for-byte identical to scripts/site-content.js's slugify() - see
+// the comment in validateTrack() for why it is duplicated rather than
+// imported.
+function slugify(title) {
+  return String(title)
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export function validateTrack(input) {
   const title = String(input?.title || "").trim();
-  const id = String(input?.id || "").trim();
-  const slug = String(input?.slug || "").trim();
   if (!title || title.length > 200) throw new Error("Ogiltig titel.");
+  // Falls back to deriving id/slug from the title, so creating a track only
+  // strictly requires a title. Must match scripts/site-content.js's
+  // slugify() (duplicated here since admin/scripts/package.sh only bundles
+  // admin/src and admin/public, not the repo's root scripts/), since the
+  // site computes each track's /tracks/<slug>/ URL from its title the same
+  // way, independently of what is stored here.
+  const slug = String(input?.slug || "").trim() || slugify(title);
+  const id = String(input?.id || "").trim() || slug;
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("Ogiltigt låt-ID.");
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 200) throw new Error("Ogiltig slug.");
   const release = input.release && typeof input.release === "object" ? input.release : {};
