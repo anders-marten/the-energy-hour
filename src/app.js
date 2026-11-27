@@ -31,7 +31,12 @@ import { loadTrackStats, startListenSession, statsEnabled, trackListening } from
 // origin: publishing a track writes there directly (see media-job/), so
 // the player fetches it fresh on every load instead of needing a site
 // rebuild. Requires the bucket's CORS rule (see deploy/infra/media.tf).
-const MEDIA_BASE = "https://media.the-energy-hour.com";
+// Overridable via VITE_MEDIA_BASE_URL so `npm run dev` can point at the
+// local RustFS bucket admin/scripts/serve-local.js writes to, instead of
+// always reading the real production data - same pattern as
+// MEDIA_JOB_PUBLIC_BASE_URL (media-job) and PLAYLIST_DATA_BASE_URL
+// (scripts/fetch-playlist-data.js). Never set in production.
+const MEDIA_BASE = import.meta.env.VITE_MEDIA_BASE_URL || "https://media.the-energy-hour.com";
 
 /** @type {Track[]} */
 const fallbackPlaylist = [

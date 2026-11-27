@@ -13,7 +13,7 @@ process.env.ADMIN_S3_SECRET_KEY ||= "local-storage-only";
 process.env.ADMIN_UPLOAD_BUCKET ||= "the-energy-hour-admin-local";
 process.env.ADMIN_MEDIA_BUCKET ||= "the-energy-hour-media-local";
 process.env.ADMIN_MEDIA_PUBLIC_BASE_URL ||= "http://127.0.0.1:8791/the-energy-hour-media-local";
-process.env.ADMIN_SITE_BASE_URL ||= "http://127.0.0.1:4174";
+process.env.ADMIN_SITE_BASE_URL ||= "http://127.0.0.1:5173";
 process.env.ADMIN_SESSION_SECRET ||= "local-dev-session-secret";
 process.env.ADMIN_EMAIL ||= "admin@example.com";
 process.env.ADMIN_PASSPHRASE ||= "local-dev-passphrase";
@@ -24,7 +24,7 @@ process.env.ADMIN_LOCAL_DEV ||= "1";
 // production secret is always set via Terraform.
 
 import http from "node:http";
-import { S3Client, CreateBucketCommand, PutBucketCorsCommand } from "@aws-sdk/client-s3";
+import { S3Client, CreateBucketCommand, PutBucketCorsCommand, PutBucketPolicyCommand } from "@aws-sdk/client-s3";
 import { handle } from "../src/handler.js";
 
 async function ensureBucket() {
@@ -37,9 +37,25 @@ async function ensureBucket() {
   await s3.send(new CreateBucketCommand({ Bucket: process.env.ADMIN_UPLOAD_BUCKET })).catch(() => {});
   // "Publicera" (submit) writes directly to the media bucket (playlist.json
   // and lyrics/<slug>.txt) from the admin backend itself - a server-to-S3
-  // call, not a browser fetch, so unlike the uploads bucket this one needs
-  // no CORS rule, locally or in deploy/infra/media.tf.
+  // call, so that write doesn't need CORS. The site itself, though, reads
+  // playlist.json straight from here via a browser fetch (see
+  // VITE_MEDIA_BASE_URL in src/app.js), so it needs the same CORS rule and
+  // public-read policy as the real media bucket (deploy/infra/media.tf) for
+  // local end-to-end testing of "Öppna i appen".
   await s3.send(new CreateBucketCommand({ Bucket: process.env.ADMIN_MEDIA_BUCKET })).catch(() => {});
+  await s3.send(new PutBucketCorsCommand({
+    Bucket: process.env.ADMIN_MEDIA_BUCKET,
+    CORSConfiguration: {
+      CORSRules: [{ AllowedMethods: ["GET", "HEAD"], AllowedOrigins: ["*"], AllowedHeaders: ["*"], MaxAgeSeconds: 3600 }]
+    }
+  })).catch(() => {});
+  await s3.send(new PutBucketPolicyCommand({
+    Bucket: process.env.ADMIN_MEDIA_BUCKET,
+    Policy: JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [{ Effect: "Allow", Principal: "*", Action: "s3:GetObject", Resource: `arn:aws:s3:::${process.env.ADMIN_MEDIA_BUCKET}/*` }]
+    })
+  })).catch(() => {});
   // The admin UI puts the file straight to this bucket's presigned URL,
   // which is cross-origin from the admin UI's own http://127.0.0.1:4174
   // (deploy/infra/admin.tf has the production equivalent, scoped to
