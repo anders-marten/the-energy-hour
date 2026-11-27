@@ -13,7 +13,11 @@ process.env.ADMIN_S3_SECRET_KEY ||= "local-storage-only";
 process.env.ADMIN_UPLOAD_BUCKET ||= "the-energy-hour-admin-local";
 process.env.ADMIN_MEDIA_BUCKET ||= "the-energy-hour-media-local";
 process.env.ADMIN_MEDIA_PUBLIC_BASE_URL ||= "http://127.0.0.1:8791/the-energy-hour-media-local";
-process.env.ADMIN_SITE_BASE_URL ||= "http://127.0.0.1:5173";
+// "localhost", not the literal "127.0.0.1": Vite's dev server (`npx vite`,
+// see the fix for this in README/this file's own comments) only binds to
+// the IPv6/"localhost" loopback by default, not 127.0.0.1, unless started
+// with --host - confirmed the literal IP address gets ERR_CONNECTION_REFUSED.
+process.env.ADMIN_SITE_BASE_URL ||= "http://localhost:5173";
 process.env.ADMIN_SESSION_SECRET ||= "local-dev-session-secret";
 process.env.ADMIN_EMAIL ||= "admin@example.com";
 process.env.ADMIN_PASSPHRASE ||= "local-dev-passphrase";
