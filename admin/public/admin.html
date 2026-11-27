@@ -124,6 +124,16 @@
     const AUDIO_DROP_DEFAULT = audioDropLabel.textContent;
     const COVER_DROP_DEFAULT = coverDropLabel.textContent;
 
+    // Strips the extension and turns dashes/underscores into spaces, so
+    // e.g. "my-song_final.wav" suggests "My song final" - just a starting
+    // point the user can overwrite (see handleAudioFile()), not a
+    // replacement for scripts/site-content.js's slugify().
+    function titleFromFilename(filename) {
+      const withoutExtension = String(filename || "").replace(/\.[^./\\]+$/, "");
+      const spaced = withoutExtension.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+      return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : "";
+    }
+
     // Set once the audio dropzone creates a track (see ensureTrack()): a
     // track is nothing but an id until its first PATCH, so id/slug are
     // never asked for in this form (see admin/src/service.js's
@@ -250,10 +260,23 @@
         audioValidated = true;
         audioDropLabel.textContent = `Ljudfil uppladdad: ${file.name}`;
         metadataSection.hidden = false;
+        // Only suggest a title if the field is still empty, so re-uploading
+        // a different audio file to an already-titled draft never
+        // overwrites a title the user already set. Falls back to leaving
+        // it blank (same as before) if the filename has no usable stem.
+        if (!titleInput.value.trim()) {
+          const suggestedTitle = titleFromFilename(file.name);
+          if (suggestedTitle) {
+            titleInput.value = suggestedTitle;
+            await autosaveField("title", suggestedTitle);
+          }
+        }
         titleInput.focus();
+        titleInput.select();
+        const titleHint = titleInput.value.trim() ? "Titel föreslagen från filnamnet - redigera vid behov." : "Skriv en titel för att kunna publicera.";
         setMessage(validated.durationSeconds
-          ? `Ljudfilen är validerad (${Math.round(validated.durationSeconds)} s). Skriv en titel för att kunna publicera.`
-          : "Ljudfilen är validerad. Skriv en titel för att kunna publicera.");
+          ? `Ljudfilen är validerad (${Math.round(validated.durationSeconds)} s). ${titleHint}`
+          : `Ljudfilen är validerad. ${titleHint}`);
         updatePublishButton();
       } catch (error) {
         setMessage(error.message, true);
