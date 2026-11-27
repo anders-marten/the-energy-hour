@@ -300,7 +300,7 @@ async function publishReadyTracks(pool, s3, targetBucket) {
 
     for (const row of rows) {
       const entry = buildPlaylistEntry(row, MEDIA_PUBLIC_BASE);
-      const validationErrors = validatePlaylistEntry(entry);
+      const validationErrors = validatePlaylistEntry(entry, MEDIA_PUBLIC_BASE);
       if (validationErrors.length) {
         // Per docs/TRACK_UPLOAD_PLAN.md: "Validering mot playlist.schema.json
         // innan något publiceras." A validation error is a data problem, not a

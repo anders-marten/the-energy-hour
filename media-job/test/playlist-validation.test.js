@@ -36,3 +36,20 @@ test("accepts empty-string links (no placeholder has been filled in yet)", () =>
   const errors = validatePlaylistEntry({ ...validEntry, links: { spotify: "", appleMusic: "", tidal: "" } });
   assert.deepEqual(errors, []);
 });
+
+test("validates against a different mediaBase for local testing, without weakening the real domain check", () => {
+  const localBase = "http://127.0.0.1:8791/the-energy-hour-media-local";
+  const localEntry = {
+    ...validEntry,
+    cover: `${localBase}/test-track-cover-aaaaaaaa.jpg`,
+    thumbnail: `${localBase}/test-track-thumbnail-bbbbbbbb.jpg`,
+    audio: `${localBase}/test-track-cccccccc.m4a`
+  };
+  // Valid against the matching base...
+  assert.deepEqual(validatePlaylistEntry(localEntry, localBase), []);
+  // ...but still rejected against the real production base, since the
+  // URLs don't actually point there.
+  assert.ok(validatePlaylistEntry(localEntry).length > 0);
+  // The real production base's own validation must stay unaffected.
+  assert.deepEqual(validatePlaylistEntry(validEntry), []);
+});
