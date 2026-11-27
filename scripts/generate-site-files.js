@@ -1,6 +1,13 @@
 // Runs after `vite build`. Writes into dist/:
-// - tracks/<slug>/index.html: the app with that track selected, plus its own
-//   title, description, canonical URL, Open Graph tags and JSON-LD (with lyrics)
+// - tracks/<slug>/index.html: a minimal, standalone content page (not the
+//   app) - title, description, canonical URL, Open Graph tags, JSON-LD
+//   (with lyrics), the cover, story/lyrics text, and a plain <audio>
+//   element so it is fully readable and playable without any JS, then a
+//   link back to the full app. Kept deliberately separate from the app
+//   shell: no hashed JS/CSS bundle references, so it never goes stale
+//   between deploys and stays simple to regenerate (see "Publicering" in
+//   docs/TRACK_UPLOAD_PLAN.md for why a per-track rebuild step still only
+//   happens at the next real site deploy, for now).
 // - sitemap.xml: the home page and every track page
 // - llms.txt: a Markdown summary of the artist and tracks for AI assistants
 
@@ -11,8 +18,7 @@ const {
   loadTracks,
   artistSchema,
   recordingSchema,
-  renderSchemaScript,
-  replaceGeneratedBlock
+  renderSchemaScript
 } = require("./generate-seo-content");
 const {
   SITE_URL,
@@ -67,9 +73,13 @@ function firstSentence(text) {
   return (match ? match[0] : String(text || "")).trim();
 }
 
-function setMeta(html, pattern, replacement, label) {
-  if (!pattern.test(html)) throw new Error(`Track page template is missing ${label}`);
-  return html.replace(pattern, replacement);
+function paragraphsHtml(text) {
+  return String(text || "")
+    .split(/\n\n+/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map((block) => `<p>${escapeHtml(block).replace(/\n/g, "<br>")}</p>`)
+    .join("\n      ");
 }
 
 function trackPage(track) {
@@ -80,29 +90,64 @@ function trackPage(track) {
   const image = absoluteUrl(track.cover || track.thumbnail) || `${SITE_URL}/images/og-image-2.jpg`;
   const t = escapeHtml(title);
   const d = escapeHtml(description);
+  const schema = renderSchemaScript([artistSchema(), recordingSchema(track, slug, { withLyrics: true })]);
 
-  let html = baseHtml;
-  html = setMeta(html, /<title>[\s\S]*?<\/title>/, `<title>${t}</title>`, "<title>");
-  html = setMeta(html, /<meta name="description"[\s\S]*?\/>/, `<meta name="description" content="${d}" />`, "meta description");
-  html = setMeta(html, /<link rel="canonical"[^>]*>/, `<link rel="canonical" href="${url}" />`, "canonical link");
-  html = setMeta(html, /<meta property="og:title"[^>]*>/, `<meta property="og:title" content="${t}" />`, "og:title");
-  html = setMeta(html, /<meta property="og:description"[\s\S]*?\/>/, `<meta property="og:description" content="${d}" />`, "og:description");
-  html = setMeta(html, /<meta property="og:type"[^>]*>/, `<meta property="og:type" content="music.song" />`, "og:type");
-  html = setMeta(html, /<meta property="og:url"[^>]*>/, `<meta property="og:url" content="${url}" />`, "og:url");
-  html = setMeta(html, /<meta property="og:image"[^>]*>/, `<meta property="og:image" content="${escapeHtml(image)}" />`, "og:image");
-  html = setMeta(html, /<meta name="twitter:title"[^>]*>/, `<meta name="twitter:title" content="${t}" />`, "twitter:title");
-  html = setMeta(html, /<meta name="twitter:description"[\s\S]*?\/>/, `<meta name="twitter:description" content="${d}" />`, "twitter:description");
-  html = setMeta(html, /<meta name="twitter:image"[^>]*>/, `<meta name="twitter:image" content="${escapeHtml(image)}" />`, "twitter:image");
-  // The app reads this to select the track on load.
-  html = setMeta(html, /<link rel="canonical"/, `<meta name="teh-track" content="${escapeHtml(track.id)}" />\n  <link rel="canonical"`, "canonical anchor");
+  // No audio yet means the track is still "bearbetning pågår" (see
+  // src/app.js's usesAudio()) - a legacy-imported or already-processed
+  // track always has one by the time this runs at build time, but this
+  // stays defensive rather than ever emitting a broken <audio> tag.
+  const audioSection = track.audio
+    ? `<audio controls preload="none" src="${escapeHtml(track.audio)}">Din webbläsare saknar stöd för ljuduppspelning. <a href="${escapeHtml(track.audio)}">Ladda ner ljudfilen</a>.</audio>`
+    : `<p class="processing">Den här låten bearbetas fortfarande – kom tillbaka om en liten stund.</p>`;
 
-  // Feature panel shows this track before the app script runs.
-  html = setMeta(html, /<h2 id="teh-feature-title">[\s\S]*?<\/h2>/, `<h2 id="teh-feature-title">${escapeHtml(track.title)}</h2>`, "feature title");
-  html = setMeta(html, /<p id="teh-feature-teaser">[\s\S]*?<\/p>/, `<p id="teh-feature-teaser">${escapeHtml(track.teaser)}</p>`, "feature teaser");
-
-  html = replaceGeneratedBlock(html, "MUSIC_SCHEMA",
-    renderSchemaScript([artistSchema(), recordingSchema(track, slug, { withLyrics: true })]));
-  return html;
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${t}</title>
+  <meta name="description" content="${d}">
+  <link rel="canonical" href="${url}">
+  <link rel="icon" href="/images/favicon.ico" sizes="any">
+  <meta property="og:site_name" content="${escapeHtml(ARTIST_NAME)}">
+  <meta property="og:type" content="music.song">
+  <meta property="og:title" content="${t}">
+  <meta property="og:description" content="${d}">
+  <meta property="og:url" content="${url}">
+  <meta property="og:image" content="${escapeHtml(image)}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="${t}">
+  <meta name="twitter:description" content="${d}">
+  <meta name="twitter:image" content="${escapeHtml(image)}">
+  ${schema}
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; background: #050505; color: #eee; font: 16px/1.5 system-ui, sans-serif; }
+    main { max-width: 640px; margin: 0 auto; padding: 32px 20px 64px; }
+    .cover { display: block; width: 100%; max-width: 320px; height: auto; margin: 0 auto 24px; border-radius: 12px; }
+    h1 { font-size: 1.6rem; margin: 0 0 4px; }
+    .teaser { color: #bbb; margin: 0 0 24px; }
+    audio { width: 100%; margin: 0 0 24px; }
+    .processing { color: #f5c16c; margin: 0 0 24px; }
+    h2 { font-size: 1.1rem; margin: 32px 0 8px; }
+    .credits { color: #999; font-size: 0.9rem; }
+    .back { display: inline-block; margin-top: 32px; color: #7fb0ff; }
+  </style>
+</head>
+<body>
+  <main>
+    ${image ? `<img class="cover" src="${escapeHtml(image)}" alt="" width="480" height="480">` : ""}
+    <h1>${escapeHtml(track.title)}</h1>
+    ${track.teaser ? `<p class="teaser">${escapeHtml(track.teaser)}</p>` : ""}
+    ${audioSection}
+    ${track.story ? `<h2>Story</h2>\n      ${paragraphsHtml(track.story)}` : ""}
+    ${track.lyricsText ? `<h2>Lyrics</h2>\n      ${paragraphsHtml(track.lyricsText)}` : ""}
+    ${track.credits ? `<p class="credits">${escapeHtml(track.credits)}</p>` : ""}
+    <a class="back" href="/">Lyssna i hela appen ↗</a>
+  </main>
+</body>
+</html>
+`;
 }
 
 let written = 0;

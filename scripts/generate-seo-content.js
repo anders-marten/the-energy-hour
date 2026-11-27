@@ -169,7 +169,7 @@ function renderTrackList(tracks) {
   const featuredTitle = escapeHtml(featured.title);
   const featuredTeaser = escapeHtml(featured.teaser);
 
-  const feature = `<div class="mobile-feature" id="teh-feature">
+  const feature = `<div class="mobile-feature">
       <div class="feature-art">
         <div class="feature-player-slot" id="teh-feature-player-slot" aria-label="Player"></div>
       </div>
@@ -217,9 +217,7 @@ function renderTrackList(tracks) {
   return `${feature}
     <div class="desktop-right">
       ${intro}
-      <div id="teh-rows">
       ${rows}
-      </div>
       ${renderAbout()}
       ${renderVersion()}
     </div>`;

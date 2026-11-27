@@ -411,7 +411,13 @@ async function submitTrack(trackId) {
   await publishTrackEntry(trackId);
 
   const siteBaseUrl = process.env.ADMIN_SITE_BASE_URL || "https://the-energy-hour.com";
-  return json(200, { ok: true, url: `${siteBaseUrl}/tracks/${encodeURIComponent(track.slug)}/` });
+  // Not /tracks/<slug>/ - that URL is now a minimal, standalone content
+  // page (see scripts/generate-site-files.js), not the interactive app, so
+  // it would no longer actually open the player. /?track=<id> always does:
+  // src/app.js's resolveInitialTrackIndex() matches it against the
+  // freshly-fetched playlist.json regardless of whether this track's own
+  // build-time page exists yet.
+  return json(200, { ok: true, url: `${siteBaseUrl}/?track=${encodeURIComponent(trackId)}` });
 }
 
 async function uploadUrl(event, trackId) {
