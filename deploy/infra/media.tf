@@ -2,9 +2,11 @@
 # images, and the published playlist.json/lyrics the site fetches directly
 # from here at runtime (see src/app.js) - CORS is required for that.
 # Served from media.the-energy-hour.com through its own Edge Services pipeline.
-# Uploads are manual (scripts/upload-audio.py, scripts/upload-images.py,
-# scripts/publish-playlist-data.py) or via media-job; the GitHub deployer has
-# no access.
+# Audio/image uploads are manual (scripts/upload-audio.py,
+# scripts/upload-images.py); playlist.json and lyrics are published by
+# media-job for every track, including the ones imported from
+# scripts/legacy-playlist/ (see admin/scripts/import-legacy-tracks.js). The
+# GitHub deployer has no access.
 
 variable "media_bucket_name" {
   type    = string

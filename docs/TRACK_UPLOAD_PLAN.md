@@ -368,11 +368,18 @@ Misslyckas valideringen mot `playlist.schema.json` i stället markeras låten
 och den tidigare publicerade posten i `playlist.json` (om någon) lämnas
 orörd.
 
-Det finns ännu ingen låsning runt `playlist.json`-objektet: både `media-job`
-och `scripts/publish-playlist-data.py` gör en enkel läs-ändra-skriv. Säkert
-med en ensam administratör, men behöver skydd (till exempel en
-ETag-villkorad `PUT`) mot samtidiga skrivningar innan fler kan publicera
-samtidigt.
+**Implementerat (november 2026):** alla 64 ursprungliga spår är nu
+PostgreSQL-rader precis som varje spår skapat via admin -
+`admin/scripts/import-legacy-tracks.js` importerade dem en gång från
+`scripts/legacy-playlist/` (som finns kvar som den importens källa, inte
+som en separat publiceringsväg) med status `ready` och deras redan kända
+objektnycklar. `media-job`s vanliga publiceringspass plockade sedan upp
+dem och publicerade dem på exakt samma sätt som alla andra spår.
+
+Det finns ännu ingen låsning runt `playlist.json`-objektet: `media-job` gör
+en enkel läs-ändra-skriv. Säkert med en ensam administratör, men behöver
+skydd (till exempel en ETag-villkorad `PUT`) mot samtidiga skrivningar
+innan fler kan publicera samtidigt.
 
 ## Säkerhet
 
