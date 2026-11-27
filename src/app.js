@@ -141,6 +141,114 @@ function normalizePlaylist(items) {
   })).filter((item) => item.title && item.id);
 }
 
+// The scrollable track list and the feature block are static markup
+// generated at the last real site build (scripts/generate-seo-content.js)
+// - unlike the player itself, they were never updated at runtime, so a
+// track published without a rebuild (see docs/TRACK_UPLOAD_PLAN.md,
+// "Publicering") never actually appeared in the list, only reachable via
+// its direct /tracks/<slug>/ link. #teh-feature and #teh-rows are the
+// same ids the generator now wraps its output in (see renderTrackList()
+// there), so this only touches the track-dependent parts - "About"/the
+// version footer, generated once and never from playlist data, are left
+// untouched. Builds DOM nodes directly (no innerHTML) so untrusted
+// title/teaser text from admin can never be interpreted as markup,
+// matching how the rest of this file already only ever uses textContent.
+function renderFeature(track) {
+  if (!track) return;
+  const titleEl = document.querySelector("#teh-feature-title");
+  const teaserEl = document.querySelector("#teh-feature-teaser");
+  const discoverEl = document.querySelector("#teh-feature-discover");
+  if (titleEl) titleEl.textContent = track.title;
+  if (teaserEl) teaserEl.textContent = track.teaser || "";
+  if (discoverEl) {
+    discoverEl.dataset.discover = track.id;
+    discoverEl.setAttribute("aria-label", "Discover the story of " + track.title);
+    discoverEl.hidden = !(track.story || track.lyrics);
+  }
+}
+
+function buildTrackRow(track) {
+  const row = document.createElement("article");
+  row.className = "row";
+  row.setAttribute("aria-label", track.title);
+
+  const thumb = document.createElement("div");
+  thumb.className = "thumb";
+  const artWrap = document.createElement("div");
+  artWrap.className = "track-art";
+  const art = track.thumbnail || track.cover;
+  if (art) {
+    const img = document.createElement("img");
+    img.src = art;
+    img.alt = "";
+    img.loading = "lazy";
+    artWrap.appendChild(img);
+  } else {
+    const neutral = document.createElement("div");
+    neutral.className = "neutral-thumb";
+    neutral.setAttribute("role", "img");
+    neutral.setAttribute("aria-label", "");
+    artWrap.appendChild(neutral);
+  }
+  thumb.appendChild(artWrap);
+
+  const playButton = document.createElement("button");
+  playButton.className = "track cursor-interaction";
+  playButton.type = "button";
+  playButton.dataset.play = track.id;
+  playButton.setAttribute("aria-label", "Play " + track.title);
+  const playIcon = document.createElement("span");
+  playIcon.setAttribute("aria-hidden", "true");
+  playIcon.textContent = "▶";
+  playButton.appendChild(playIcon);
+  thumb.appendChild(playButton);
+  row.appendChild(thumb);
+
+  const info = document.createElement("div");
+  const name = document.createElement("strong");
+  name.className = "track-name";
+  name.textContent = track.title;
+  info.appendChild(name);
+  if (track.teaser) {
+    const teaserParagraph = document.createElement("p");
+    teaserParagraph.textContent = track.teaser;
+    info.appendChild(teaserParagraph);
+  }
+  row.appendChild(info);
+
+  if (track.story || track.lyrics) {
+    const discoverButton = document.createElement("button");
+    discoverButton.className = "quiet cursor-interaction";
+    discoverButton.type = "button";
+    discoverButton.dataset.discover = track.id;
+    discoverButton.setAttribute("aria-label", "Discover the story of " + track.title);
+    const desktopWording = document.createElement("span");
+    desktopWording.className = "desktop-wording";
+    desktopWording.textContent = "Discover ↗";
+    const mobileWording = document.createElement("span");
+    mobileWording.className = "mobile-wording";
+    mobileWording.textContent = "Discover";
+    discoverButton.append(desktopWording, mobileWording);
+    row.appendChild(discoverButton);
+  }
+
+  const seoCopy = document.createElement("div");
+  seoCopy.className = "track-seo-copy";
+  const link = document.createElement("a");
+  link.href = track.slug ? `/tracks/${track.slug}/` : "#";
+  link.textContent = track.title;
+  seoCopy.appendChild(link);
+  row.appendChild(seoCopy);
+
+  return row;
+}
+
+function renderTrackRows(tracks) {
+  const container = document.querySelector("#teh-rows");
+  if (!container) return;
+  container.replaceChildren(...tracks.map(buildTrackRow));
+}
+
 function getCurrentTrack() {
   return playlist[currentTrackIndex] || null;
 }
@@ -640,6 +748,8 @@ async function loadPlaylist() {
   } catch (error) {
     console.warn("Using fallback playlist.", error);
   }
+  renderFeature(playlist.find((track) => track.featured) || playlist.find((track) => track.cover) || playlist[0]);
+  renderTrackRows(playlist);
   showTrack(resolveInitialTrackIndex(), false);
 }
 
