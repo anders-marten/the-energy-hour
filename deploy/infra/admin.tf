@@ -49,6 +49,20 @@ resource "scaleway_object_bucket" "admin_uploads" {
     abort_incomplete_multipart_upload_days = 1
   }
 
+  # The admin UI's browser puts the file directly to this bucket's presigned
+  # URL, which is cross-origin from the admin UI itself (served from
+  # admin_hostname, not this bucket's endpoint). Without this, the PUT fails
+  # the preflight with "Failed to fetch" before it ever reaches the bucket -
+  # the bucket stays private either way, since the presigned signature (not
+  # CORS) is what authorizes the request, so scoping to admin_hostname here
+  # is just precision, not the security boundary.
+  cors_rule {
+    allowed_methods = ["PUT"]
+    allowed_origins = ["https://${var.admin_hostname}"]
+    allowed_headers = ["*"]
+    max_age_seconds = 3600
+  }
+
   lifecycle {
     prevent_destroy = true
   }

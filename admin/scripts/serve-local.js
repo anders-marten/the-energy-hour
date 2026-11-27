@@ -21,7 +21,7 @@ process.env.ADMIN_LOCAL_DEV ||= "1";
 // production secret is always set via Terraform.
 
 import http from "node:http";
-import { S3Client, CreateBucketCommand } from "@aws-sdk/client-s3";
+import { S3Client, CreateBucketCommand, PutBucketCorsCommand } from "@aws-sdk/client-s3";
 import { handle } from "../src/handler.js";
 
 async function ensureBucket() {
@@ -32,6 +32,17 @@ async function ensureBucket() {
     credentials: { accessKeyId: process.env.ADMIN_S3_ACCESS_KEY, secretAccessKey: process.env.ADMIN_S3_SECRET_KEY }
   });
   await s3.send(new CreateBucketCommand({ Bucket: process.env.ADMIN_UPLOAD_BUCKET })).catch(() => {});
+  // The admin UI puts the file straight to this bucket's presigned URL,
+  // which is cross-origin from the admin UI's own http://127.0.0.1:4174
+  // (deploy/infra/admin.tf has the production equivalent, scoped to
+  // admin_hostname; a wildcard is fine here since this bucket only exists
+  // for local testing).
+  await s3.send(new PutBucketCorsCommand({
+    Bucket: process.env.ADMIN_UPLOAD_BUCKET,
+    CORSConfiguration: {
+      CORSRules: [{ AllowedMethods: ["PUT"], AllowedOrigins: ["*"], AllowedHeaders: ["*"], MaxAgeSeconds: 3600 }]
+    }
+  })).catch(() => {});
 }
 
 function readBody(req) {
