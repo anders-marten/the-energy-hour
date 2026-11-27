@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  planAudioAction, sha256Hex, buildMediaObjectKey, durationsMatch, isMoovFirst, ProcessingError
+  planAudioAction, sha256Hex, buildMediaObjectKey, durationsMatch, isMoovFirst, buildPlaylistEntry, ProcessingError
 } from "../src/service.js";
 
 test("plans encode for lossless sources and remux for compressed sources", () => {
@@ -42,4 +42,29 @@ test("isMoovFirst detects moov/mdat ordering", () => {
   assert.equal(isMoovFirst(Buffer.from("....moov....mdat....")), true);
   assert.equal(isMoovFirst(Buffer.from("....mdat....moov....")), false);
   assert.equal(isMoovFirst(Buffer.from("....mdat....")), false);
+});
+
+test("builds an absolute-URL playlist entry from a track row", () => {
+  const entry = buildPlaylistEntry({
+    id: "t1", title: "Test", slug: "test", teaser: "Teaser", story: "", lyrics: "Lyrics text",
+    credits: "", release_type: "Single", release_date: "2026-01-01", label: null, isrc: null, barcode: null,
+    audio_object_key: "t1-aaaa1111.m4a", cover_object_key: "t1-cover-bbbb2222.jpg", thumbnail_object_key: null,
+    duration_seconds: "123.4", featured: true, links: { spotify: "https://open.spotify.com/x" }
+  }, "https://media.the-energy-hour.com");
+
+  assert.equal(entry.audio, "https://media.the-energy-hour.com/t1-aaaa1111.m4a");
+  assert.equal(entry.cover, "https://media.the-energy-hour.com/t1-cover-bbbb2222.jpg");
+  assert.equal(entry.thumbnail, "");
+  assert.equal(entry.lyrics, "https://media.the-energy-hour.com/lyrics/test.txt");
+  assert.equal(entry.duration, 123.4);
+  assert.equal(entry.release.type, "Single");
+  assert.equal(entry.release.label, undefined);
+  assert.deepEqual(entry.links, { spotify: "https://open.spotify.com/x" });
+});
+
+test("omits the lyrics URL when the track has no lyrics", () => {
+  const entry = buildPlaylistEntry({
+    id: "t1", title: "Test", slug: "test", lyrics: "", duration_seconds: "1", featured: false, links: {}
+  }, "https://media.the-energy-hour.com");
+  assert.equal(entry.lyrics, "");
 });

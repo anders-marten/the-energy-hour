@@ -335,29 +335,40 @@ Status blir `ready` när:
 - Låten har minst omslag eller en godkänd fallback
 - Lyric är giltig om den anges
 
-Admin gränssnitt visar publiceringsförhandsvisningen innan en explicit
-“Publish”-handling.
+**Implementerat (november 2026):** `media-job` genererar ett enkelt
+textplaceholder-omslag (titel på en mörkblå gradient) om inget laddats upp,
+så en låt alltid har ett omslag eller en godkänd fallback. Se
+[issue #1](https://github.com/anders-marten/the-energy-hour/issues/1) för
+att ersätta detta med ett genererat omslag.
+
+Publiceringen sker automatiskt när en låt blir `ready` (se Publicering
+nedan) - det finns ingen separat, explicit “Publish”-handling att invänta.
+Admin gränssnittets förhandsvisning är därför en vy av det som redan är på
+väg att publiceras (eller just publicerats), inte en gate för att komma
+dit.
 
 ### 6. Publicering
 
-Publikationen ska vara körbar om och om igen.
+**Beslut (november 2026):** sajten byggs *inte* om vid publicering. Den är
+dynamisk: spelaren hämtar `playlist.json` och texter direkt från
+media-bucketen vid varje sidladdning (`src/app.js`), inte från sajtens eget
+bygge. Att publicera är därför bara att skriva den uppdaterade
+`playlist.json` (och eventuella texter) till media-bucketen - det är `media
+-job`s sista steg när en låt blir klar (`publishReadyTracks` i
+`media-job/src/handler.js`), ingen separat admin-åtgärd eller
+GitHub Actions-körning behövs. De SEO-genererade statiska sidorna
+(`index.html`, `dist/tracks/<slug>/`) uppdateras fortfarande bara vid nästa
+vanliga sajtbygge/driftsättning.
 
-```text
-ready
-  -> publicera databas-snapshot
-  -> bygg generate-seo-content.js
-  -> bygg Vite
-  -> generera låtsidor och sitemap
-  -> synka objekt till webb-bucket
-  -> töm Edge Services och CloudFront
-  -> markera låten published
-```
+Publikationen ska vara körbar om och om igen: om publiceringen misslyckas
+ska låten inte markeras som publicerad (låten stannar i `ready` och plockas
+upp igen av nästa körning).
 
-Om publiceringen misslyckas ska låten inte markeras som publicerad. Bygget ska
-vara återkörbart utan att skriva över hashade ljud- eller bildobjekt.
-
-GitHub Actions kan köras direkt från admin eller via ett privat webhookjobb.
-Deployern ska inte ha media-bucketens hemligheter.
+Det finns ännu ingen låsning runt `playlist.json`-objektet: både `media-job`
+och `scripts/publish-playlist-data.py` gör en enkel läs-ändra-skriv. Säkert
+med en ensam administratör, men behöver skydd (till exempel en
+ETag-villkorad `PUT`) mot samtidiga skrivningar innan fler kan publicera
+samtidigt.
 
 ## Säkerhet
 

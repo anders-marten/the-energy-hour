@@ -4,11 +4,14 @@ import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { S3Client, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
-import { planAudioAction, buildMediaObjectKey, durationsMatch, isMoovFirst, ProcessingError } from "./service.js";
+import { planAudioAction, buildMediaObjectKey, durationsMatch, isMoovFirst, buildPlaylistEntry, ProcessingError } from "./service.js";
 import { renderAudio, probeDurationSeconds } from "./ffmpeg.js";
 import { renderImage } from "./images.js";
+import { generateFallbackCover } from "./fallback-cover.js";
 
 const BATCH_SIZE = Number(process.env.MEDIA_JOB_BATCH_SIZE || 5);
+const MEDIA_PUBLIC_BASE = process.env.MEDIA_JOB_PUBLIC_BASE_URL || "https://media.the-energy-hour.com";
+const PLAYLIST_KEY = "playlist.json";
 
 function required(name) {
   if (!process.env[name]) throw new Error(`${name} is not set.`);
@@ -60,7 +63,7 @@ async function publishIfMissing(s3, bucket, key, buffer, contentType) {
 
 async function findCandidateTracks(pool) {
   const { rows } = await pool.query(
-    `SELECT id, title, duration_seconds FROM energy_hour.track
+    `SELECT id, title, duration_seconds, cover_object_key, thumbnail_object_key FROM energy_hour.track
      WHERE status = 'uploaded'
        AND EXISTS (
          SELECT 1 FROM energy_hour.track_upload u
@@ -111,6 +114,18 @@ async function processImage(s3, sourceBucket, targetBucket, trackId, upload, kin
   return key;
 }
 
+// Covers are not mandatory for a track to become 'ready' (see
+// docs/TRACK_UPLOAD_PLAN.md step 5): a generated placeholder stands in
+// until a real cover is uploaded or GitHub issue #1 (AI-generated covers)
+// is done.
+async function processFallbackImage(s3, targetBucket, trackId, title, kind) {
+  const source = await generateFallbackCover(title);
+  const rendered = await renderImage(source, kind);
+  const key = buildMediaObjectKey(`${trackId}-${kind}`, rendered.buffer, "jpg");
+  await publishIfMissing(s3, targetBucket, key, rendered.buffer, rendered.contentType);
+  return key;
+}
+
 async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
   const lockClient = await pool.connect();
   const { rows: [{ locked }] } = await lockClient.query("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", [track.id]);
@@ -126,8 +141,20 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
 
     tempDir = await mkdtemp(path.join(tmpdir(), "media-job-"));
     const audioKey = await processAudio(s3, sourceBucket, targetBucket, track.id, uploads.audio, track.title, Number(track.duration_seconds), tempDir);
-    const coverKey = uploads.cover ? await processImage(s3, sourceBucket, targetBucket, track.id, uploads.cover, "cover") : null;
-    const thumbnailKey = uploads.thumbnail ? await processImage(s3, sourceBucket, targetBucket, track.id, uploads.thumbnail, "thumbnail") : null;
+
+    let coverKey = null;
+    if (uploads.cover) {
+      coverKey = await processImage(s3, sourceBucket, targetBucket, track.id, uploads.cover, "cover");
+    } else if (!track.cover_object_key) {
+      coverKey = await processFallbackImage(s3, targetBucket, track.id, track.title, "cover");
+    }
+
+    let thumbnailKey = null;
+    if (uploads.thumbnail) {
+      thumbnailKey = await processImage(s3, sourceBucket, targetBucket, track.id, uploads.thumbnail, "thumbnail");
+    } else if (!track.thumbnail_object_key) {
+      thumbnailKey = await processFallbackImage(s3, targetBucket, track.id, track.title, "thumbnail");
+    }
 
     await lockClient.query("BEGIN");
     await lockClient.query(
@@ -166,6 +193,89 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
   }
 }
 
+async function fetchCurrentPlaylist(s3, bucket) {
+  try {
+    const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: PLAYLIST_KEY }));
+    const bytes = await object.Body.transformToByteArray();
+    const tracks = JSON.parse(Buffer.from(bytes).toString("utf8"));
+    return Array.isArray(tracks) ? tracks : [];
+  } catch (error) {
+    if (error.name === "NoSuchKey" || error.Code === "NoSuchKey") return [];
+    throw error;
+  }
+}
+
+async function loadReadyTrackRows(pool) {
+  const { rows } = await pool.query(`
+    SELECT t.*,
+      coalesce((SELECT json_object_agg(platform,url) FROM energy_hour.track_link l WHERE l.track_id=t.id),'{}'::json) AS links,
+      r.release_type, r.release_date, r.label, r.isrc, r.barcode
+    FROM energy_hour.track t
+    LEFT JOIN energy_hour.track_release r ON r.track_id = t.id
+    WHERE t.status = 'ready'
+    ORDER BY t.created_at ASC
+    LIMIT $1`, [BATCH_SIZE]);
+  return rows;
+}
+
+// Publishing is "efter uppladdning ... automatiskt" (per the plan): no
+// separate site rebuild - the live site fetches playlist.json and lyrics
+// straight from the media bucket at runtime (see src/app.js), so writing
+// the updated file here *is* the publish step. Batches every ready track
+// into a single read-modify-write of playlist.json to minimize the window
+// for a lost update if something else writes concurrently (there is no
+// locking around the object itself yet - see docs/TRACK_UPLOAD_PLAN.md and
+// the README roadmap for multi-writer concurrency).
+async function publishReadyTracks(pool, s3, targetBucket) {
+  const rows = await loadReadyTrackRows(pool);
+  if (!rows.length) return [];
+
+  const tracks = await fetchCurrentPlaylist(s3, targetBucket);
+  const byId = new Map(tracks.map((entry) => [entry.id, entry]));
+  const results = [];
+
+  for (const row of rows) {
+    try {
+      if (row.lyrics) {
+        await s3.send(new PutObjectCommand({
+          Bucket: targetBucket,
+          Key: `lyrics/${row.slug}.txt`,
+          Body: row.lyrics,
+          ContentType: "text/plain; charset=utf-8",
+          CacheControl: "no-cache"
+        }));
+      }
+      byId.set(row.id, buildPlaylistEntry(row, MEDIA_PUBLIC_BASE));
+      results.push({ id: row.id, ok: true, published: true });
+    } catch (error) {
+      console.error(`Publishing failed for track ${row.id}`, error);
+      results.push({ id: row.id, ok: false, reason: "Publiceringen misslyckades." });
+    }
+  }
+
+  const publishedIds = results.filter((result) => result.ok).map((result) => result.id);
+  if (publishedIds.length) {
+    await s3.send(new PutObjectCommand({
+      Bucket: targetBucket,
+      Key: PLAYLIST_KEY,
+      Body: JSON.stringify([...byId.values()], null, 2) + "\n",
+      ContentType: "application/json; charset=utf-8",
+      CacheControl: "no-cache"
+    }));
+    await pool.query(
+      "UPDATE energy_hour.track SET status='published', published_at=now(), updated_at=now() WHERE id = ANY($1)",
+      [publishedIds]
+    );
+    for (const id of publishedIds) {
+      await pool.query(
+        "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'publish-track',$2)",
+        [randomUUID(), id]
+      );
+    }
+  }
+  return results;
+}
+
 // Picks up every track left in 'uploaded' with a validated audio file, one
 // batch per invocation. Scheduled on a cron (see deploy/infra/media-job.tf),
 // so an interrupted run or a track skipped this time is retried next tick -
@@ -181,6 +291,7 @@ export async function run() {
     for (const track of tracks) {
       results.push(await processTrack(pool, s3, sourceBucket, targetBucket, track));
     }
+    results.push(...await publishReadyTracks(pool, s3, targetBucket));
     return results;
   } finally {
     await pool.end();

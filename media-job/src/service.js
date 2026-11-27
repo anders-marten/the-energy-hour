@@ -67,3 +67,38 @@ export function isMoovFirst(buffer) {
   const mdatIndex = searchWindow.indexOf("mdat");
   return moovIndex !== -1 && (mdatIndex === -1 || moovIndex < mdatIndex);
 }
+
+function orUndefined(value) {
+  return value ? value : undefined;
+}
+
+/**
+ * Maps a track row (joined with its release and links, see
+ * admin/src/handler.js's listTracks query) to a public/playlist.schema.json
+ * entry. The site fetches playlist.json and lyrics directly from the media
+ * bucket at runtime (see src/app.js), so every URL here must be absolute.
+ */
+export function buildPlaylistEntry(row, mediaBase) {
+  const mediaUrl = (key) => (key ? `${mediaBase}/${key}` : "");
+  return {
+    title: row.title,
+    id: row.id,
+    cover: mediaUrl(row.cover_object_key),
+    thumbnail: mediaUrl(row.thumbnail_object_key),
+    teaser: row.teaser || "",
+    story: row.story || "",
+    lyrics: row.lyrics ? mediaUrl(`lyrics/${row.slug}.txt`) : "",
+    credits: row.credits || "",
+    release: {
+      type: orUndefined(row.release_type),
+      date: orUndefined(row.release_date),
+      label: orUndefined(row.label),
+      isrc: orUndefined(row.isrc),
+      barcode: orUndefined(row.barcode)
+    },
+    audio: mediaUrl(row.audio_object_key),
+    duration: Number(row.duration_seconds),
+    featured: Boolean(row.featured),
+    links: row.links && typeof row.links === "object" ? row.links : {}
+  };
+}

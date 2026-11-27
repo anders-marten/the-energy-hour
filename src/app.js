@@ -26,6 +26,12 @@
 
 import { loadTrackStats, startListenSession, statsEnabled, trackListening } from "./listening-stats.js";
 
+// playlist.json and lyrics live in the media bucket, not the site's own
+// origin: publishing a track writes there directly (see media-job/), so
+// the player fetches it fresh on every load instead of needing a site
+// rebuild. Requires the bucket's CORS rule (see deploy/infra/media.tf).
+const MEDIA_BASE = "https://media.the-energy-hour.com";
+
 /** @type {Track[]} */
 const fallbackPlaylist = [
   {
@@ -585,7 +591,7 @@ function closeFull() {
 
 async function loadPlaylist() {
   try {
-    const response = await fetch("/playlist.json", { cache: "no-cache" });
+    const response = await fetch(`${MEDIA_BASE}/playlist.json`, { cache: "no-cache" });
     if (!response.ok) throw new Error(`Playlist request failed with ${response.status}`);
     const loaded = normalizePlaylist(await response.json());
     playlist = loaded.length ? loaded : fallbackPlaylist;

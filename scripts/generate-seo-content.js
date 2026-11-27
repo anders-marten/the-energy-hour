@@ -58,11 +58,19 @@ function getLinks(track) {
 
 function getLyricsText(track) {
   const pointer = typeof track.lyrics === "string" ? track.lyrics.trim() : "";
-  if (!pointer.startsWith("/lyrics/")) {
+  if (!pointer) return "";
+
+  let url;
+  try {
+    url = new URL(pointer);
+  } catch {
+    return "";
+  }
+  if (!url.pathname.startsWith("/lyrics/")) {
     return "";
   }
 
-  const lyricsPath = path.resolve(rootDir, "public", pointer.replace(/^\//, ""));
+  const lyricsPath = path.resolve(rootDir, "public", url.pathname.replace(/^\//, ""));
   const publicPrefix = path.resolve(rootDir, "public") + path.sep;
   if (!lyricsPath.startsWith(publicPrefix) || path.extname(lyricsPath) !== ".txt") {
     throw new Error(`Invalid lyrics pointer for ${track.title}: ${pointer}`);

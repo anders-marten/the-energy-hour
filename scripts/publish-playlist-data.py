@@ -2,13 +2,21 @@
 """Publish playlist.json and lyrics to the media bucket.
 
 Reads scripts/legacy-playlist/ (the current manually maintained source -
-eventually this will be replaced by admin's publish step) and uploads it to
-the media bucket at stable keys: playlist.json and lyrics/<file>.txt. Unlike
-audio/cover/thumbnail, these are not content-hash named: they are mutable,
-not immutable, and scripts/fetch-playlist-data.js always pulls the current
-version at build time, so every push overwrites the existing object rather
-than being skipped. Uses the credentials of the active Scaleway CLI profile
-(never printed).
+eventually this will be replaced by admin's publish step) and merges it
+into playlist.json in the media bucket by track id, then uploads any
+referenced lyrics files. Unlike audio/cover/thumbnail, these are not
+content-hash named: they are mutable, not immutable, and
+scripts/fetch-playlist-data.js always pulls the current version at build
+time, so every push overwrites the existing playlist.json object rather
+than being skipped.
+
+The merge (rather than a blind overwrite) matters because media-job
+publishes admin-managed tracks to the same playlist.json - see its
+publishReadyTracks() in media-job/src/handler.js, which this mirrors.
+There is no locking between the two writers yet (fine while there is a
+single admin user - see the README roadmap for later concurrency).
+
+Uses the credentials of the active Scaleway CLI profile (never printed).
 
 Usage:
   scripts/publish-playlist-data.py [--dry-run]
@@ -20,6 +28,7 @@ import os
 import subprocess
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_DIR = ROOT / "scripts" / "legacy-playlist"
@@ -39,9 +48,9 @@ def scw_env():
     return env
 
 
-def aws(env, *args):
-    subprocess.run(["aws", *args, "--endpoint-url", ENDPOINT, "--region", REGION],
-                   env=env, check=True)
+def aws(env, *args, check=True):
+    return subprocess.run(["aws", *args, "--endpoint-url", ENDPOINT, "--region", REGION],
+                          env=env, capture_output=True, text=True, check=check)
 
 
 def public_ok(url, size):
@@ -50,16 +59,42 @@ def public_ok(url, size):
         return response.status == 200 and int(response.headers.get("Content-Length", -1)) == size
 
 
-def upload(env, path, key, content_type, dry_run):
+def fetch_current_playlist():
+    try:
+        with urllib.request.urlopen(f"{PUBLIC_BASE}/playlist.json", timeout=30) as response:
+            tracks = json.loads(response.read())
+            return tracks if isinstance(tracks, list) else []
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return []
+        raise
+
+
+def upload_bytes(env, data, key, content_type, dry_run):
     url = f"{PUBLIC_BASE}/{key}"
     if dry_run:
-        print(f"would put {key}")
+        print(f"would put {key} ({len(data)} bytes)")
         return
-    aws(env, "s3", "cp", str(path), f"s3://{BUCKET}/{key}", "--only-show-errors",
-        "--content-type", content_type, "--cache-control", CACHE_CONTROL)
-    if not public_ok(url, path.stat().st_size):
+    tmp = ROOT / f".tmp-{key.replace('/', '-')}"
+    tmp.write_bytes(data)
+    try:
+        aws(env, "s3", "cp", str(tmp), f"s3://{BUCKET}/{key}", "--only-show-errors",
+            "--content-type", content_type, "--cache-control", CACHE_CONTROL)
+    finally:
+        tmp.unlink(missing_ok=True)
+    if not public_ok(url, len(data)):
         raise RuntimeError(f"public HEAD check failed for {key}")
     print(f"put {url}")
+
+
+def upload_file(env, path, key, content_type, dry_run):
+    upload_bytes(env, path.read_bytes(), key, content_type, dry_run)
+
+
+def lyrics_key(pointer):
+    """Extracts 'lyrics/<file>.txt' from an absolute media bucket URL."""
+    path = urlparse(pointer).path.lstrip("/")
+    return path if path.startswith("lyrics/") and path.endswith(".txt") else None
 
 
 def main():
@@ -67,23 +102,23 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    playlist_path = SOURCE_DIR / "playlist.json"
-    tracks = json.loads(playlist_path.read_text(encoding="utf-8"))
+    legacy_tracks = json.loads((SOURCE_DIR / "playlist.json").read_text(encoding="utf-8"))
+    merged = {track["id"]: track for track in fetch_current_playlist()}
+    merged.update({track["id"]: track for track in legacy_tracks})
 
     env = None if args.dry_run else scw_env()
-    upload(env, playlist_path, "playlist.json", "application/json; charset=utf-8", args.dry_run)
+    playlist_bytes = (json.dumps(list(merged.values()), indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    upload_bytes(env, playlist_bytes, "playlist.json", "application/json; charset=utf-8", args.dry_run)
 
     uploaded = 0
-    for track in tracks:
-        pointer = (track.get("lyrics") or "").strip()
-        if not pointer.startswith("/lyrics/") or not pointer.endswith(".txt"):
+    for track in legacy_tracks:
+        key = lyrics_key((track.get("lyrics") or "").strip())
+        if not key:
             continue
-        key = pointer.lstrip("/")
-        path = SOURCE_DIR / key
-        upload(env, path, key, "text/plain; charset=utf-8", args.dry_run)
+        upload_file(env, SOURCE_DIR / key, key, "text/plain; charset=utf-8", args.dry_run)
         uploaded += 1
 
-    print(f"{'Would publish' if args.dry_run else 'Published'} playlist.json and {uploaded} lyrics files.")
+    print(f"{'Would publish' if args.dry_run else 'Published'} playlist.json ({len(merged)} tracks total) and {uploaded} lyrics files.")
 
 
 if __name__ == "__main__":

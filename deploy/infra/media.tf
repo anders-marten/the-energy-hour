@@ -1,6 +1,10 @@
-# Self-hosted audio for the site's own player.
+# Self-hosted media for the site's own player: audio, cover/thumbnail
+# images, and the published playlist.json/lyrics the site fetches directly
+# from here at runtime (see src/app.js) - CORS is required for that.
 # Served from media.the-energy-hour.com through its own Edge Services pipeline.
-# Uploads are manual (scripts/upload-audio.py); the GitHub deployer has no access.
+# Uploads are manual (scripts/upload-audio.py, scripts/upload-images.py,
+# scripts/publish-playlist-data.py) or via media-job; the GitHub deployer has
+# no access.
 
 variable "media_bucket_name" {
   type    = string
@@ -20,6 +24,15 @@ resource "scaleway_object_bucket" "media" {
 
   versioning {
     enabled = false
+  }
+
+  # Every object here is public read-only data (audio, images, playlist.json,
+  # lyrics), so a single wildcard origin keeps this simple and matches the
+  # bucket policy's unauthenticated AllowPublicObjectRead below.
+  cors_rule {
+    allowed_methods = ["GET", "HEAD"]
+    allowed_origins = ["*"]
+    max_age_seconds = 3600
   }
 
   lifecycle {
