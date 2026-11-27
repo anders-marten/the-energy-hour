@@ -9,3 +9,8 @@ terraform.tfstate
 terraform.tfstate.backup
 .DS_Store
 stats/dist/
+# Fetched by scripts/fetch-playlist-data.js from the media bucket - see
+# scripts/legacy-playlist/ for the current source and
+# scripts/publish-playlist-data.py for publishing.
+/public/playlist.json
+/public/lyrics/

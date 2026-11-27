@@ -21,6 +21,8 @@ npm ci
 npm run dev
 ```
 
+`npm run dev` och `npm run build` hämtar först `playlist.json` och `lyrics/` från media-bucketen (`scripts/fetch-playlist-data.js`) in i `public/`, där de är gitignorerade - de är föränderlig data, inte sajtkod. Se [Spellista och texter](#spellista-och-texter).
+
 Produktionsbygge och förhandsvisning av `dist/`:
 
 ```sh
@@ -43,7 +45,7 @@ En push till `main` bygger och driftsätter sajten automatiskt (se [Infrastruktu
 | Frontend | HTML, CSS och JavaScript utan ramverk | Appkoden finns i `src/app.js`, `src/listening-stats.js` och `src/styles.css`. Inga beroenden i webbläsaren. |
 | Bygge | Vite 7 | Bygger JS och CSS med hash i filnamnet. Inga andra plugins. |
 | Genererat innehåll | Node-skript i `scripts/` | Statisk HTML för låtlistan, sidor per spår, JSON-LD, sitemap och `llms.txt`, för sökmotorer och AI-crawlers. |
-| Data | `public/playlist.json` | En fil med alla spår, beskriven av `public/playlist.schema.json`. Bygget kontrollerar inte filen mot schemat. Sångtexter ligger som textfiler i `public/lyrics/`. |
+| Data | Media-bucketen (`playlist.json`, `lyrics/`) | Hämtas till `public/` vid varje bygge och `npm run dev` (`scripts/fetch-playlist-data.js`), beskrivet av `public/playlist.schema.json`. Bygget kontrollerar inte filen mot schemat. |
 | Ljud | Egen spelare på ett delat `<audio>`-element | AAC/MP3-filer på `media.the-energy-hour.com`. Ingen SoundCloud-widget. |
 | Hosting | Scaleway Object Storage och Edge Services | Två buckets: sajten och ljudfilerna. |
 | Lyssnarsiffror | Scaleway Serverless Function (Node 24) och PostgreSQL 16 | Koden ligger i `stats/`, data i databasen `energy_hour` på den delade instansen `ungap-live-db`. Se [Lyssnarsiffror](#lyssnarsiffror). |
@@ -59,12 +61,12 @@ index.html                  Sidans skal; låtlistan m.m. genereras in i den
 src/app.js                  Spelare, Discover, gester och spellistelogik
 src/listening-stats.js      Lyssningshändelser och hämtning av lyssnarsiffror
 src/styles.css              All stil: smal layout under 900 px, två kolumner från 900 px
-public/playlist.json        Spåren: titel, texter, länkar, ljudfil, release
+public/playlist.json        Spåren: titel, texter, länkar, ljudfil, release (hämtad från media-bucketen, gitignorerad)
 public/playlist.schema.json Schema för spellistan
-public/lyrics/              Sångtexter som UTF-8-text
+public/lyrics/              Sångtexter som UTF-8-text (hämtad från media-bucketen, gitignorerad)
 public/images/              Logotyper och appikoner (omslag och tumnaglar ligger i media-bucketen)
 public/manifest.webmanifest Webbappens namn och ikoner
-scripts/                    Generatorer (Node) och ljudverktyg (Python)
+scripts/                    Generatorer (Node), ljudverktyg (Python) och scripts/legacy-*/ (källan för spellista, texter, omslag innan adminläget kan publicera dem)
 stats/                      Serverless-funktionen för lyssnarsiffror, migreringar och tester
 deploy/infra/               OpenTofu för Scaleway (stats.tf för lyssnarsiffrorna)
 .github/workflows/          Deploy
@@ -201,11 +203,11 @@ Driftsatt 26 november 2026. Siffrorna visas under Info i Discover som "Plays: to
 | Data | Var | Storlek (nov 2026) |
 | --- | --- | --- |
 | Ljud, 64 spår | Bucket `the-energy-hour-media` | ca 433 MB |
-| Sajten (HTML, JS, CSS, bilder, texter) | Bucket `ungap-the-energy-hour-prod` | under 10 MB, mest bilder |
-| Spellista och texter | Git (`public/`) | under 1 MB |
+| Sajten (HTML, JS, CSS) | Bucket `ungap-the-energy-hour-prod` | under 1 MB |
+| Spellista, texter, omslag och tumnaglar | Bucket `the-energy-hour-media` | under 10 MB, mest bilder |
 | Lyssnarsiffror | Tabellen `energy_hour.listening_daily` på `ungap-live-db` | en rad per spår och dag, några kB per år |
 
-Spellistan och texterna versionshanteras i Git och är därmed säkerhetskopierade. Lyssnarsiffrorna ingår i instansens dagliga backup, som sparas i 7 dagar. Ljudfilerna, omslagen och tumnaglarna finns bara i media-bucketen (versionshantering avstängd); de ursprungliga omslagsbilderna finns även i `scripts/legacy-covers/` i Git och ljudets masterfiler lokalt hos Anders. Se [Kända brister](#kända-brister-och-teknisk-skuld).
+Ljudet, spellistan, texterna, omslagen och tumnaglarna finns bara i media-bucketen (versionshantering avstängd). Källan som i dag används för att publicera dem till bucketen (`scripts/legacy-playlist/`, `scripts/legacy-covers/`) ligger i Git tills adminläget kan skriva dit direkt, och ljudets masterfiler finns lokalt hos Anders. Lyssnarsiffrorna ingår i instansens dagliga backup, som sparas i 7 dagar. Se [Kända brister](#kända-brister-och-teknisk-skuld).
 
 ### Skalbarhet
 
@@ -233,10 +235,12 @@ Siffrorna är uppskattningar. Kontrollera Scaleways och AWS aktuella prislistor 
 
 **Mål:** Att lägga upp en ny låt, med ljud, omslag, texter och releasefakta, ska inte kräva terminal och Git.
 
-- Ett skyddat adminläge med inloggning, till exempel via magic link eller en extern identitetstjänst.
-- Uppladdning direkt till bucketen med tidsbegränsade presignerade URL:er, så att ingen hemlighet behövs i webbläsaren.
-- Kodning till AAC i molnet, till exempel Scaleway Serverless Jobs med ffmpeg, i stället för `encode-audio.py` lokalt.
-- Spellistan flyttas från `public/playlist.json` i Git till en datakälla som adminläget kan skriva till: en JSON-fil i bucketen till att börja med, eventuellt en databas senare. Ett ombygge av de statiska sidorna (SEO, låtsidor, sitemap) körs efter varje ändring.
+**Klart (november 2026):** ett skyddat adminläge med e-post-MFA, presignerade uppladdningar, server-side validering (`admin/`) och molnbaserad AAC-kodning/bildnormalisering via en Scaleway Serverless Job (`media-job/`). Spellistan och texterna hämtas numera från media-bucketen vid varje bygge (`scripts/fetch-playlist-data.js`) i stället för att ligga i Git, men adminläget kan ännu inte skriva dit direkt - `scripts/legacy-playlist/` och `scripts/legacy-covers/` är den nuvarande, Git-versionerade källan som publiceras manuellt med `scripts/publish-playlist-data.py` / `scripts/upload-images.py`.
+
+Kvar att göra:
+
+- Adminläget skriver direkt till spellistan i bucketen (och till PostgreSQL-datamodellen enligt `docs/TRACK_UPLOAD_PLAN.md`) i stället för `scripts/legacy-playlist/`.
+- Ett ombygge av de statiska sidorna (SEO, låtsidor, sitemap) körs automatiskt efter varje publicering.
 - Validering mot `playlist.schema.json` innan något publiceras.
 
 ### 2. Lyssnarsiffror
@@ -262,7 +266,7 @@ Kvar att göra:
 
 Det här är sådant som är värt att åtgärda, ungefär i prioritetsordning:
 
-- **Ingen säkerhetskopia av ljudet eller bilderna i molnet.** Versionshantering är avstängd på media-bucketen. Ett felaktigt `--delete` eller en felaktig uppladdning går inte att ångra. Aktivera versionshantering eller replikera till en andra plats.
+- **Ingen säkerhetskopia av ljudet, bilderna, spellistan eller texterna i molnet.** Versionshantering är avstängd på media-bucketen. Ett felaktigt `--delete` eller en felaktig uppladdning går inte att ångra. Aktivera versionshantering eller replikera till en andra plats.
 - **Spellistan kontrolleras inte mot schemat.** Ett fel i `playlist.json` märks först på sajten. Lägg till validering i `npm run build`.
 - **Inga automatiska tester av sajten.** Stats-funktionen har enhetstester och databastester, men gester och uppspelning har testats manuellt. Ett litet Playwright-test i WebKit och mobil storlek (spela, pausa, spola, öppna och stänga Discover, dra omslaget) skulle fånga många av de fel som hittades den här omgången.
 - **CDK-stacken för CloudFront och DNS.** Den får inte driftsättas igen och inte tas bort (se nedan). Flytta posterna till OpenTofu eller ta bort CloudFront när det går.

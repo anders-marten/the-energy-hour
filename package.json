@@ -3,8 +3,11 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
+    "fetch:data": "node scripts/fetch-playlist-data.js",
+    "predev": "npm run fetch:data",
     "generate:seo": "node scripts/generate-seo-content.js",
     "dev": "vite",
+    "prebuild": "npm run fetch:data",
     "build": "npm run generate:seo && vite build && npm run generate:site",
     "preview": "vite preview",
     "generate:site": "node scripts/generate-site-files.js"
