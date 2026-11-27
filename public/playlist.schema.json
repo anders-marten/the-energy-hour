@@ -10,8 +10,8 @@
     "properties": {
       "title": { "type": "string", "minLength": 1 },
       "id": { "type": "string", "minLength": 1 },
-      "cover": { "type": "string", "description": "Large cover image path" },
-      "thumbnail": { "type": "string", "description": "Track-list thumbnail path" },
+      "cover": { "type": "string", "pattern": "^$|^https://media\\.the-energy-hour\\.com/[0-9]+-cover-[0-9a-f]{8}\\.(jpg|png|webp)$", "description": "Large cover image, self-hosted alongside the audio (written by scripts/upload-images.py)" },
+      "thumbnail": { "type": "string", "pattern": "^$|^https://media\\.the-energy-hour\\.com/[0-9]+-thumbnail-[0-9a-f]{8}\\.(jpg|png|webp)$", "description": "Track-list thumbnail, self-hosted alongside the audio (written by scripts/upload-images.py)" },
       "teaser": { "type": "string", "description": "Short text shown below the title" },
       "story": { "type": "string", "description": "Discover Story tab text" },
       "lyrics": { "type": "string", "pattern": "^$|^/lyrics/.+\\.txt$", "description": "Pointer to the plain-text lyrics file, or an empty string when lyrics are unavailable" },

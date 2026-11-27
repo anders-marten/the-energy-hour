@@ -50,7 +50,7 @@ En push till `main` bygger och driftsätter sajten automatiskt (se [Infrastruktu
 | DNS och apex | AWS Route 53 och AWS CloudFront | CloudFront ligger framför Scaleway för att apexdomänen ska fungera. |
 | Infrastruktur som kod | OpenTofu (`deploy/infra`) | Scaleway-resurserna, inklusive stats-funktionen och dess databas. CloudFront och DNS ligger i en äldre CDK-stack. |
 | CI/CD | GitHub Actions (`.github/workflows/deploy.yml`) | Testar och driftsätter stats-funktionen, bygger sajten, synkar till bucketen och tömmer båda CDN-cacharna. |
-| Ljudverktyg | Python (`scripts/encode-audio.py`, `scripts/upload-audio.py`) | Kodar masterfiler och laddar upp dem manuellt. |
+| Ljudverktyg | Python (`scripts/encode-audio.py`, `scripts/upload-audio.py`, `scripts/upload-images.py`) | Kodar masterfiler och laddar upp ljud, omslag och tumnaglar manuellt. |
 
 ## Projektstruktur
 
@@ -62,7 +62,7 @@ src/styles.css              All stil: smal layout under 900 px, två kolumner fr
 public/playlist.json        Spåren: titel, texter, länkar, ljudfil, release
 public/playlist.schema.json Schema för spellistan
 public/lyrics/              Sångtexter som UTF-8-text
-public/images/              Omslag, tumnaglar, logotyper och appikoner
+public/images/              Logotyper och appikoner (omslag och tumnaglar ligger i media-bucketen)
 public/manifest.webmanifest Webbappens namn och ikoner
 scripts/                    Generatorer (Node) och ljudverktyg (Python)
 stats/                      Serverless-funktionen för lyssnarsiffror, migreringar och tester
@@ -149,7 +149,7 @@ En push till `main` kör `.github/workflows/deploy.yml` med tre jobb i ordning:
 4. Edge Services-cachen töms.
 5. CloudFront-cachen töms (`/*`) via en IAM-roll som bara får göra invalideringar på den här distributionen (GitHub OIDC, bara från `main`).
 
-Ljudfilerna ingår inte i deployen. De kodas med `scripts/encode-audio.py` och laddas upp manuellt med `scripts/upload-audio.py`, eftersom GitHub-deployern inte har åtkomst till media-bucketen.
+Ljudfilerna ingår inte i deployen. De kodas med `scripts/encode-audio.py` och laddas upp manuellt med `scripts/upload-audio.py`, eftersom GitHub-deployern inte har åtkomst till media-bucketen. Omslag och tumnaglar laddas upp på samma sätt med `scripts/upload-images.py` och ligger i media-bucketen tillsammans med ljudet, inte i sajtens egen bucket.
 
 Scaleway CLI är låst till en version med kontrollerad SHA-256 (`SCW_CLI_VERSION` och `SCW_CLI_SHA256` i workflowet). Byt båda tillsammans vid uppgradering.
 
@@ -205,7 +205,7 @@ Driftsatt 26 november 2026. Siffrorna visas under Info i Discover som "Plays: to
 | Spellista och texter | Git (`public/`) | under 1 MB |
 | Lyssnarsiffror | Tabellen `energy_hour.listening_daily` på `ungap-live-db` | en rad per spår och dag, några kB per år |
 
-Spellistan och texterna versionshanteras i Git och är därmed säkerhetskopierade. Lyssnarsiffrorna ingår i instansens dagliga backup, som sparas i 7 dagar. Ljudfilerna finns bara i media-bucketen (versionshantering avstängd) och i Anders lokala masterfiler. Se [Kända brister](#kända-brister-och-teknisk-skuld).
+Spellistan och texterna versionshanteras i Git och är därmed säkerhetskopierade. Lyssnarsiffrorna ingår i instansens dagliga backup, som sparas i 7 dagar. Ljudfilerna, omslagen och tumnaglarna finns bara i media-bucketen (versionshantering avstängd); de ursprungliga omslagsbilderna finns även i `scripts/legacy-covers/` i Git och ljudets masterfiler lokalt hos Anders. Se [Kända brister](#kända-brister-och-teknisk-skuld).
 
 ### Skalbarhet
 
@@ -262,7 +262,7 @@ Kvar att göra:
 
 Det här är sådant som är värt att åtgärda, ungefär i prioritetsordning:
 
-- **Ingen säkerhetskopia av ljudet i molnet.** Versionshantering är avstängd på media-bucketen. Ett felaktigt `--delete` eller en felaktig uppladdning går inte att ångra. Aktivera versionshantering eller replikera till en andra plats.
+- **Ingen säkerhetskopia av ljudet eller bilderna i molnet.** Versionshantering är avstängd på media-bucketen. Ett felaktigt `--delete` eller en felaktig uppladdning går inte att ångra. Aktivera versionshantering eller replikera till en andra plats.
 - **Spellistan kontrolleras inte mot schemat.** Ett fel i `playlist.json` märks först på sajten. Lägg till validering i `npm run build`.
 - **Inga automatiska tester av sajten.** Stats-funktionen har enhetstester och databastester, men gester och uppspelning har testats manuellt. Ett litet Playwright-test i WebKit och mobil storlek (spela, pausa, spola, öppna och stänga Discover, dra omslaget) skulle fånga många av de fel som hittades den här omgången.
 - **CDK-stacken för CloudFront och DNS.** Den får inte driftsättas igen och inte tas bort (se nedan). Flytta posterna till OpenTofu eller ta bort CloudFront när det går.
