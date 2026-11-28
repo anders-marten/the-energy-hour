@@ -80,8 +80,8 @@ async function main() {
           `INSERT INTO energy_hour.track
              (id, title, slug, teaser, story, lyrics, credits, duration_seconds,
               cover_object_key, thumbnail_object_key, audio_object_key,
-              status, featured, published_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'ready',$12,now())
+              status, featured, published_at, submitted_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'ready',$12,now(),now())
            ON CONFLICT (id) DO NOTHING`,
           [
             track.id, track.title, slug, track.teaser || null, track.story || null,
