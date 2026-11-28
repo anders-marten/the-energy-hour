@@ -4,7 +4,8 @@ import zlib from "node:zlib";
 import { readFile } from "node:fs/promises";
 import {
   validateTrackUpdate, createSession, verifySession, randomChallengeCode, challengeHash, constantTimeEqual,
-  sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer, assertValidUtf8Text, ValidationError
+  sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer, assertValidUtf8Text, ValidationError,
+  securityHeaders, loginThrottled, LOGIN_FAILURE_LIMIT
 } from "../src/service.js";
 
 function makeWavBuffer(durationSeconds, sampleRate = 8000) {
@@ -196,4 +197,24 @@ test("admin delete supports published tracks and removes playlist/media objects"
   assert.ok(source.includes("lyrics/${track.slug}.txt"));
   assert.ok(source.includes("tracks/${track.slug}/index.html"));
   assert.match(source, /cleanupErrors/);
+});
+
+test("securityHeaders pins CORS to the admin origin and locks down framing and indexing", () => {
+  const headers = securityHeaders({ adminOrigin: "https://admin.example.com", s3Endpoint: "https://s3.fr-par.scw.cloud" });
+  assert.equal(headers["Access-Control-Allow-Origin"], "https://admin.example.com");
+  assert.equal(headers["X-Frame-Options"], "DENY");
+  assert.equal(headers["X-Content-Type-Options"], "nosniff");
+  assert.match(headers["X-Robots-Tag"], /noindex/);
+  assert.match(headers["Strict-Transport-Security"], /max-age=31536000/);
+  const csp = headers["Content-Security-Policy"];
+  assert.match(csp, /frame-ancestors 'none'/);
+  // Presigned PUT uploads go straight to the S3 endpoint.
+  assert.match(csp, /connect-src 'self' https:\/\/s3\.fr-par\.scw\.cloud/);
+  assert.match(csp, /img-src [^;]*https:\/\/media\.the-energy-hour\.com/);
+});
+
+test("loginThrottled trips at the failure limit", () => {
+  assert.equal(loginThrottled(0), false);
+  assert.equal(loginThrottled(LOGIN_FAILURE_LIMIT - 1), false);
+  assert.equal(loginThrottled(LOGIN_FAILURE_LIMIT), true);
 });

@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
   <title>The Energy Hour — Admin</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
@@ -40,6 +41,9 @@
     .library-actions { display: flex; gap: 12px; margin-bottom: 12px; }
     .library-actions button { flex: 1; }
     #back-to-library { background: #333; }
+    label { display: block; margin-top: 8px; color: #ccc; font-size: 0.9rem; }
+    input::placeholder, textarea::placeholder { color: #999; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -48,12 +52,15 @@
 
   <section id="login">
     <h2>Logga in</h2>
-    <input id="email" type="email" placeholder="E-post" autocomplete="username">
-    <input id="passphrase" type="password" placeholder="Passphrase" autocomplete="current-password">
+    <label for="email">E-post</label>
+    <input id="email" type="email" autocomplete="username">
+    <label for="passphrase">Passphrase</label>
+    <input id="passphrase" type="password" autocomplete="current-password">
     <button id="start">Skicka kod</button>
     <div id="verify" hidden>
       <input id="challenge" type="hidden">
-      <input id="code" inputmode="numeric" pattern="[0-9]{6}" placeholder="6-siffrig kod">
+      <label for="code">6-siffrig kod från mejlet</label>
+      <input id="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code">
       <button id="finish">Verifiera</button>
     </div>
   </section>
@@ -63,6 +70,7 @@
       <h2>Publicerade låtar och utkast</h2>
       <div class="library-actions">
         <button id="new-track" type="button">Ny låt</button>
+        <button id="logout" type="button">Logga ut</button>
       </div>
       <div id="track-list"></div>
     </div>
@@ -84,9 +92,12 @@
       </div>
 
       <div id="metadata" hidden>
+        <label for="title" class="sr-only">Titel</label>
         <input id="title" placeholder="Titel (obligatorisk)">
+        <label for="teaser" class="sr-only">Teaser</label>
         <input id="teaser" placeholder="Teaser">
-        <textarea id="story" placeholder="Story"></textarea>
+        <textarea id="story" placeholder="Story" aria-label="Story"></textarea>
+        <label for="credits" class="sr-only">Credits</label>
         <input id="credits" placeholder="Credits">
 
         <div id="cover-drop" class="dropzone" tabindex="0" role="button" aria-label="Välj eller släpp en omslagsbild">
@@ -99,7 +110,7 @@
     </div>
 
       <div id="panel-lyrics" role="tabpanel" hidden>
-        <textarea id="lyrics" placeholder="Sångtext"></textarea>
+        <textarea id="lyrics" placeholder="Sångtext" aria-label="Sångtext"></textarea>
         <button id="lyrics-file-button" type="button">Bläddra till TXT-fil</button>
         <input id="lyrics-file" type="file" accept=".txt,text/plain" hidden>
       </div>
@@ -610,6 +621,11 @@
         app.hidden = false;
         resetForm();
       } catch (error) { setMessage(error.message, true); }
+    });
+
+    document.querySelector("#logout").addEventListener("click", async () => {
+      try { await api("/api/logout", { method: "POST" }); } catch {}
+      location.reload();
     });
 
     session();

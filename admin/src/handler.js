@@ -5,7 +5,8 @@ import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand, Delete
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   MAX_BODY_BYTES, constantTimeEqual, createSession, verifySession, validateTrackUpdate, randomChallengeCode, challengeHash,
-  ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer
+  ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer,
+  securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES
 } from "./service.js";
 
 // playlist.json is now written by two independent processes - this,
@@ -31,10 +32,17 @@ function decodeBody(event) {
   return event.isBase64Encoded ? Buffer.from(body, "base64") : Buffer.from(body);
 }
 
+function baseHeaders() {
+  return securityHeaders({
+    adminOrigin: process.env.ADMIN_ORIGIN || "https://admin.the-energy-hour.com",
+    s3Endpoint: process.env.ADMIN_S3_ENDPOINT
+  });
+}
+
 function json(statusCode, body, extra = {}) {
   return {
     statusCode,
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...extra },
+    headers: { ...baseHeaders(), "Content-Type": "application/json", "Cache-Control": "no-store", ...extra },
     body: body === undefined ? "" : JSON.stringify(body)
   };
 }
@@ -121,7 +129,18 @@ async function loginStart(event) {
   const email = String(input.email || "").trim().toLowerCase();
   const passphrase = String(input.passphrase || "");
   const allowedEmail = String(process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+
+  const { rows: [{ failures }] } = await getPool().query(
+    `SELECT count(*)::int AS failures FROM energy_hour.admin_audit
+      WHERE action='login-denied' AND created_at > now() - make_interval(mins => $1)`,
+    [LOGIN_FAILURE_WINDOW_MINUTES]
+  );
+  if (loginThrottled(failures)) {
+    return json(429, { error: "Too many attempts. Try again later." }, { "Retry-After": String(LOGIN_FAILURE_WINDOW_MINUTES * 60) });
+  }
+
   if (!allowedEmail || !constantTimeEqual(email, allowedEmail) || !constantTimeEqual(passphrase, required("ADMIN_PASSPHRASE"))) {
+    await getPool().query("INSERT INTO energy_hour.admin_audit(id,action) VALUES($1,'login-denied')", [randomUUID()]);
     return json(401, { error: "Sign-in denied." });
   }
 
@@ -641,11 +660,28 @@ async function validateUpload(trackId, uploadId) {
 }
 
 export async function handle(event = {}) {
-  const method = String(event.httpMethod || "GET").toUpperCase();
+  const response = await route(event);
+  // HEAD gets the same status and headers as GET, without a body.
+  if (String(event.httpMethod || "GET").toUpperCase() === "HEAD") return { ...response, body: "" };
+  return response;
+}
+
+async function route(event) {
+  const rawMethod = String(event.httpMethod || "GET").toUpperCase();
+  const method = rawMethod === "HEAD" ? "GET" : rawMethod;
   const path = String(event.path || "/").replace(/\/+$/, "") || "/";
   if (method === "GET" && path === "/health") return json(200, { ok: true });
   if (method === "GET" && (path === "/" || path === "/admin")) {
-    return { statusCode: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }, body: adminHtml };
+    return { statusCode: 200, headers: { ...baseHeaders(), "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }, body: adminHtml };
+  }
+  if (method === "GET" && path === "/robots.txt") {
+    return { statusCode: 200, headers: { ...baseHeaders(), "Content-Type": "text/plain; charset=utf-8" }, body: "User-agent: *\nDisallow: /\n" };
+  }
+  if (method === "POST" && path === "/api/logout") {
+    const secure = process.env.ADMIN_LOCAL_DEV ? "" : " Secure;";
+    return json(200, { ok: true }, {
+      "Set-Cookie": `the_energy_hour_admin=;${secure} HttpOnly; SameSite=Strict; Path=/; Max-Age=0`
+    });
   }
   if (method === "POST" && path === "/api/login/start") return loginStart(event);
   if (method === "POST" && path === "/api/login/verify") return loginVerify(event);

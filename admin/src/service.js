@@ -22,6 +22,52 @@ const SUPPORTED_IMAGE_TYPES = ["jpg", "png", "webp"];
 
 export class ValidationError extends Error {}
 
+// Failed passphrase attempts allowed across all clients in a rolling window
+// before /api/login/start answers 429. Counted in admin_audit, not in
+// memory, so it holds across function instances and cannot be dodged by
+// spoofing X-Forwarded-For. There is a single admin, so a global limit is
+// fine: at worst an attacker delays the real sign-in by one window.
+export const LOGIN_FAILURE_LIMIT = 10;
+export const LOGIN_FAILURE_WINDOW_MINUTES = 15;
+
+export function loginThrottled(recentFailures) {
+  return Number(recentFailures) >= LOGIN_FAILURE_LIMIT;
+}
+
+/**
+ * Headers for every admin response. Scaleway Functions add a wildcard
+ * Access-Control-Allow-Origin by default; the admin UI and API share one
+ * origin and need no CORS, so it is pinned to the admin's own origin.
+ * script-src/style-src keep 'unsafe-inline' because admin.html is a single
+ * file with an inline <script> and <style>.
+ */
+export function securityHeaders({ adminOrigin, s3Endpoint, mediaOrigin = "https://media.the-energy-hour.com" }) {
+  const s3Origin = s3Endpoint ? new URL(s3Endpoint).origin : "";
+  const csp = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' blob: data: ${mediaOrigin}`,
+    `media-src 'self' blob: ${mediaOrigin}`,
+    `connect-src 'self'${s3Origin ? ` ${s3Origin}` : ""}`,
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'"
+  ].join("; ");
+  return {
+    "Access-Control-Allow-Origin": adminOrigin,
+    Vary: "Origin",
+    "Content-Security-Policy": csp,
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "X-Robots-Tag": "noindex, nofollow"
+  };
+}
+
 function sha(value) {
   return createHash("sha256").update(value).digest("hex");
 }
