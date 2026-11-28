@@ -147,6 +147,12 @@ resource "scaleway_job_definition" "media_job" {
   local_storage_capacity = 5000
   timeout                = "900s"
 
+  # Scaleway's default, stated explicitly: without it every plan wants to
+  # remove the retry_policy block the API returns. A failed run is not retried.
+  retry_policy {
+    max_retries = 0
+  }
+
   env = {
     MEDIA_JOB_S3_REGION      = var.region
     MEDIA_JOB_S3_ENDPOINT    = "https://s3.${var.region}.scw.cloud"

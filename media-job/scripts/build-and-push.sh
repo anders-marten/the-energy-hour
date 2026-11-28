@@ -14,6 +14,7 @@ IMAGE="$ENDPOINT/the-energy-hour-media-job:latest"
 SECRET_KEY="${SCW_SECRET_KEY:?Set SCW_SECRET_KEY to the Scaleway API secret key used for registry login.}"
 echo "$SECRET_KEY" | docker login "$ENDPOINT" -u nologin --password-stdin
 
-docker build -t "$IMAGE" .
+# Serverless Jobs run on amd64; without this an Apple Silicon Mac builds arm64.
+docker build --platform linux/amd64 -t "$IMAGE" .
 docker push "$IMAGE"
 echo "Pushed $IMAGE"

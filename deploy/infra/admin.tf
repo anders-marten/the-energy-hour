@@ -111,6 +111,23 @@ resource "scaleway_object_bucket_policy" "admin_uploads" {
     Id      = "the-energy-hour-admin-upload-objects"
     Version = "2023-04-17"
     Statement = [
+      # A bucket policy shuts out every principal it does not name, the
+      # Organization owner included. Without these two, OpenTofu itself can no
+      # longer read or manage the bucket (same pattern as media.tf and storage.tf).
+      {
+        Sid       = "AllowExistingOwner"
+        Effect    = "Allow"
+        Principal = { SCW = "user_id:81771095-0368-4a5f-9482-8e446e12fcb7" }
+        Action    = ["s3:*"]
+        Resource  = [var.admin_upload_bucket_name, "${var.admin_upload_bucket_name}/*"]
+      },
+      {
+        Sid       = "AllowExistingCliApplication"
+        Effect    = "Allow"
+        Principal = { SCW = "application_id:d3ac0ade-b166-4bda-a00e-e30872c98635" }
+        Action    = ["s3:*"]
+        Resource  = [var.admin_upload_bucket_name, "${var.admin_upload_bucket_name}/*"]
+      },
       {
         Sid       = "AdminUploadObjects"
         Effect    = "Allow"
