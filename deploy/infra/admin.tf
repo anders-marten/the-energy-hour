@@ -179,6 +179,7 @@ resource "scaleway_function" "admin" {
     # "AdminPublishStub" in deploy/infra/media.tf for the write grant.
     ADMIN_MEDIA_BUCKET          = scaleway_object_bucket.media.name
     ADMIN_MEDIA_PUBLIC_BASE_URL = "https://${var.media_domain}"
+    ADMIN_SITE_BUCKET           = scaleway_object_bucket.site.name
     # Hardcoded to match the existing precedent in stats.tf's
     # STATS_ALLOWED_ORIGINS - there is no separate site-domain variable.
     ADMIN_SITE_BASE_URL = "https://the-energy-hour.com"

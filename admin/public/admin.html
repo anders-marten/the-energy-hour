@@ -27,6 +27,19 @@
     #cancel { background: #3a2222; }
     #publish-result { word-break: break-all; }
     .cover-preview { max-width: 160px; display: block; margin: 10px auto 0; border-radius: 8px; }
+    #track-list { display: grid; gap: 10px; }
+    .track-card { display: grid; grid-template-columns: 72px 1fr auto; gap: 12px; align-items: center; border: 1px solid #444; border-radius: 10px; padding: 10px; }
+    .track-card img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; background: #222; }
+    .track-card-main { min-width: 0; }
+    .track-card-main strong, .track-card-main span { display: block; }
+    .track-card-main span { color: #aaa; font-size: 0.9rem; }
+    .track-card button { width: auto; margin: 0; }
+    .track-card-actions { display: flex; gap: 8px; }
+    .track-card-actions button { width: auto; }
+    .danger { background: #552222; border: 1px solid #884444; color: #fff; }
+    .library-actions { display: flex; gap: 12px; margin-bottom: 12px; }
+    .library-actions button { flex: 1; }
+    #back-to-library { background: #333; }
   </style>
 </head>
 <body>
@@ -46,12 +59,24 @@
   </section>
 
   <section id="app" hidden>
-    <div class="tabs" role="tablist">
-      <button id="tab-upload" type="button" role="tab" aria-selected="true">Uppladdning</button>
-      <button id="tab-lyrics" type="button" role="tab" aria-selected="false">Lyrics</button>
+    <div id="track-library">
+      <h2>Publicerade låtar och utkast</h2>
+      <div class="library-actions">
+        <button id="new-track" type="button">Ny låt</button>
+      </div>
+      <div id="track-list"></div>
     </div>
 
-    <div id="panel-upload" role="tabpanel">
+    <div id="track-editor" hidden>
+      <div class="library-actions">
+        <button id="back-to-library" type="button">Till låtlistan</button>
+      </div>
+      <div class="tabs" role="tablist">
+        <button id="tab-upload" type="button" role="tab" aria-selected="true">Uppladdning</button>
+        <button id="tab-lyrics" type="button" role="tab" aria-selected="false">Lyrics</button>
+      </div>
+
+      <div id="panel-upload" role="tabpanel">
       <div id="audio-drop" class="dropzone" tabindex="0" role="button" aria-label="Välj eller släpp en ljudfil">
         <p id="audio-drop-label">Släpp en ljudfil här, eller klicka för att välja en</p>
         <input id="audio-file" type="file" accept="audio/*">
@@ -73,23 +98,30 @@
       </div>
     </div>
 
-    <div id="panel-lyrics" role="tabpanel" hidden>
-      <textarea id="lyrics" placeholder="Sångtext"></textarea>
-      <button id="lyrics-file-button" type="button">Bläddra till TXT-fil</button>
-      <input id="lyrics-file" type="file" accept=".txt,text/plain" hidden>
-    </div>
+      <div id="panel-lyrics" role="tabpanel" hidden>
+        <textarea id="lyrics" placeholder="Sångtext"></textarea>
+        <button id="lyrics-file-button" type="button">Bläddra till TXT-fil</button>
+        <input id="lyrics-file" type="file" accept=".txt,text/plain" hidden>
+      </div>
 
-    <div class="actions">
-      <button id="publish" disabled>Publicera</button>
-      <button id="cancel">Avbryt</button>
+      <div class="actions">
+        <button id="publish" disabled>Publicera</button>
+        <button id="cancel">Avbryt</button>
+        <button id="delete-track" class="danger" hidden>Ta bort permanent</button>
+      </div>
+      <p id="publish-result" hidden></p>
     </div>
-    <p id="publish-result" hidden></p>
   </section>
 
   <script>
     const message = document.querySelector("#message");
     const login = document.querySelector("#login");
     const app = document.querySelector("#app");
+    const trackLibrary = document.querySelector("#track-library");
+    const trackEditor = document.querySelector("#track-editor");
+    const trackList = document.querySelector("#track-list");
+    const newTrackButton = document.querySelector("#new-track");
+    const backToLibraryButton = document.querySelector("#back-to-library");
 
     const tabUpload = document.querySelector("#tab-upload");
     const tabLyrics = document.querySelector("#tab-lyrics");
@@ -120,6 +152,7 @@
     const publishButton = document.querySelector("#publish");
     const cancelButton = document.querySelector("#cancel");
     const publishResult = document.querySelector("#publish-result");
+    const deleteTrackButton = document.querySelector("#delete-track");
 
     const AUDIO_DROP_DEFAULT = audioDropLabel.textContent;
     const COVER_DROP_DEFAULT = coverDropLabel.textContent;
@@ -140,6 +173,7 @@
     // validateTrackUpdate).
     let currentTrackId = null;
     let audioValidated = false;
+    let selectedTrackPublished = false;
     // The title value last CONFIRMED saved server-side (null until a PATCH
     // for "title" has actually succeeded). Publish must be gated on this,
     // not just on titleInput having non-empty text - otherwise a failed
@@ -167,7 +201,110 @@
         await api("/api/session");
         login.hidden = true;
         app.hidden = false;
+        await loadTracks();
       } catch {}
+    }
+
+    async function loadTracks() {
+      try {
+        const data = await api("/api/tracks");
+        trackList.replaceChildren();
+        if (!data.tracks.length) {
+          const empty = document.createElement("p");
+          empty.textContent = "Inga låtar ännu.";
+          trackList.append(empty);
+          return;
+        }
+        for (const track of data.tracks) {
+          const card = document.createElement("article");
+          card.className = "track-card";
+
+          const art = document.createElement("div");
+          art.style.width = "72px";
+          art.style.height = "72px";
+          art.style.borderRadius = "8px";
+          art.style.background = "#222";
+          if (track.cover_object_key) {
+            const image = document.createElement("img");
+            image.src = `https://media.the-energy-hour.com/${track.cover_object_key}`;
+            image.alt = "";
+            art.replaceChildren(image);
+          }
+
+          const main = document.createElement("div");
+          main.className = "track-card-main";
+          const title = document.createElement("strong");
+          title.textContent = track.title || "Namnlös låt";
+          const details = document.createElement("span");
+          details.textContent = trackStatus(track);
+          main.append(title, details);
+
+          const edit = document.createElement("button");
+          edit.type = "button";
+          edit.textContent = "Öppna";
+          edit.addEventListener("click", () => openTrack(track));
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "danger";
+          remove.textContent = "Ta bort";
+          remove.addEventListener("click", () => deleteTrack(track.id, track.title || "Namnlös låt"));
+
+          const actions = document.createElement("div");
+          actions.className = "track-card-actions";
+          actions.append(edit, remove);
+          card.append(art, main, actions);
+          trackList.append(card);
+        }
+      } catch (error) {
+        setMessage(error.message, true);
+      }
+    }
+
+    function trackStatus(track) {
+      if (track.submitted_at) return "Publicerad";
+      if (track.status === "processing") return "Bearbetas";
+      if (track.status === "ready") return "Redo";
+      if (track.status === "failed") return "Misslyckades";
+      if (track.status === "uploaded") return "Uppladdad";
+      return "Utkast";
+    }
+
+    async function openTrack(track) {
+      currentTrackId = track.id;
+      const submitted = Boolean(track.submitted_at);
+      selectedTrackPublished = submitted;
+      audioValidated = submitted || Boolean(track.audio_object_key);
+      titleConfirmedValue = track.title || null;
+
+      titleInput.value = track.title || "";
+      teaserInput.value = track.teaser || "";
+      storyInput.value = track.story || "";
+      creditsInput.value = track.credits || "";
+      lyricsInput.value = track.lyrics || "";
+      metadataSection.hidden = false;
+
+      titleInput.disabled = submitted;
+      audioDrop.hidden = submitted;
+      coverDrop.hidden = submitted;
+      tabUpload.hidden = false;
+      publishButton.hidden = submitted;
+      publishResult.hidden = true;
+      cancelButton.textContent = submitted ? "Till låtlistan" : "Avbryt";
+      deleteTrackButton.hidden = false;
+
+      if (track.cover_object_key) {
+        coverPreview.src = `https://media.the-energy-hour.com/${track.cover_object_key}`;
+        coverPreview.hidden = false;
+      } else {
+        coverPreview.hidden = true;
+        coverPreview.removeAttribute("src");
+      }
+
+      trackLibrary.hidden = true;
+      trackEditor.hidden = false;
+      selectTab("upload");
+      setMessage(submitted ? "Publicerad låt - titeln och slugen är låsta." : "Redigerar utkast.");
+      updatePublishButton();
     }
 
     function selectTab(tab) {
@@ -188,7 +325,15 @@
     function resetForm() {
       currentTrackId = null;
       audioValidated = false;
+      selectedTrackPublished = false;
       titleConfirmedValue = null;
+      titleInput.disabled = false;
+      audioDrop.hidden = false;
+      coverDrop.hidden = false;
+      tabUpload.hidden = false;
+      publishButton.hidden = false;
+      cancelButton.textContent = "Avbryt";
+      deleteTrackButton.hidden = true;
       audioDropLabel.textContent = AUDIO_DROP_DEFAULT;
       audioFileInput.value = "";
       audioProgress.hidden = true;
@@ -205,6 +350,9 @@
       publishResult.hidden = true;
       selectTab("upload");
       updatePublishButton();
+      trackEditor.hidden = true;
+      trackLibrary.hidden = false;
+      loadTracks();
     }
 
     async function ensureTrack() {
@@ -392,8 +540,45 @@
       }
     });
 
+    newTrackButton.addEventListener("click", () => {
+      resetForm();
+      trackLibrary.hidden = true;
+      trackEditor.hidden = false;
+      setMessage("Skapa en ny låt genom att välja ljudfil.");
+    });
+
+    backToLibraryButton.addEventListener("click", () => {
+      resetForm();
+    });
+
+    async function deleteTrack(trackId, title) {
+      if (!confirm(`Ta bort "${title}" permanent? Detta kan inte ångras.`)) return;
+      const typedTitle = prompt(`Skriv exakt "${title}" för att bekräfta borttagningen.`);
+      if (typedTitle !== title) {
+        setMessage("Borttagningen avbröts - titeln matchade inte.", true);
+        return;
+      }
+      try {
+        const data = await api(`/api/tracks/${encodeURIComponent(trackId)}`, { method: "DELETE" });
+        resetForm();
+        if (data.cleanupErrors && data.cleanupErrors.length) {
+          setMessage(`Låten raderades, men viss objektstädning misslyckades: ${data.cleanupErrors.join("; ")}`, true);
+        } else {
+          setMessage("Låten och dess publicerade data togs bort permanent.");
+        }
+      } catch (error) {
+        setMessage(error.message, true);
+      }
+    }
+
+    deleteTrackButton.addEventListener("click", () => {
+      const title = titleInput.value || "Namnlös låt";
+      if (currentTrackId) deleteTrack(currentTrackId, title);
+    });
+
     cancelButton.addEventListener("click", async () => {
       if (!currentTrackId) { resetForm(); return; }
+      if (selectedTrackPublished) { resetForm(); return; }
       if (!confirm("Avbryt och ta bort det här utkastet?")) return;
       try {
         await api(`/api/tracks/${encodeURIComponent(currentTrackId)}`, { method: "DELETE" });

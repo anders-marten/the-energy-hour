@@ -60,6 +60,15 @@ resource "scaleway_object_bucket_policy" "site" {
         Resource = [var.bucket_name, "${var.bucket_name}/*"]
       },
       {
+        Sid = "AllowAdminTrackPageDelete"
+        Principal = {
+          SCW = "application_id:${scaleway_iam_application.admin.id}"
+        }
+        Action   = ["s3:DeleteObject"]
+        Effect   = "Allow"
+        Resource = ["${var.bucket_name}/tracks/*"]
+      },
+      {
         Sid       = "AllowPublicObjectRead"
         Principal = "*"
         Action    = ["s3:GetObject"]

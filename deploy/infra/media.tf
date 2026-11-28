@@ -98,8 +98,7 @@ resource "scaleway_object_bucket_policy" "media" {
         # (and the lyrics file) the instant a track is submitted, before
         # media-job ever processes it - see admin/src/handler.js's
         # publishTrackEntry() and docs/TRACK_UPLOAD_PLAN.md, "Publicering".
-        # Scoped to just these two paths, not the whole bucket: admin never
-        # writes audio/cover/thumbnail objects, only media-job does.
+        # Scoped to just these write paths, not audio/cover/thumbnail objects.
         Sid = "AdminPublishStub"
         Principal = {
           SCW = "application_id:${scaleway_iam_application.admin.id}"
@@ -107,6 +106,18 @@ resource "scaleway_object_bucket_policy" "media" {
         Action   = ["s3:PutObject", "s3:GetObject"]
         Effect   = "Allow"
         Resource = ["${var.media_bucket_name}/playlist.json", "${var.media_bucket_name}/lyrics/*"]
+      },
+      {
+        # Hard delete: media-job names processed audio/cover/thumbnail objects
+        # <track-id>-<8-char-hash>.<ext>. Keep delete separate from write access
+        # and outside the separate website bucket.
+        Sid = "AdminDeletePublishedMedia"
+        Principal = {
+          SCW = "application_id:${scaleway_iam_application.admin.id}"
+        }
+        Action   = ["s3:DeleteObject"]
+        Effect   = "Allow"
+        Resource = ["${var.media_bucket_name}/*-*.*"]
       }
     ]
   })

@@ -6,7 +6,7 @@
 # run, so no Terraform change is needed afterwards.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-cd "$ROOT/media-job"
+cd "$ROOT"
 
 ENDPOINT="$(python3 "$ROOT/deploy/tofu.py" output -raw media_job_registry_endpoint)"
 IMAGE="$ENDPOINT/the-energy-hour-media-job:latest"
@@ -15,6 +15,6 @@ SECRET_KEY="${SCW_SECRET_KEY:?Set SCW_SECRET_KEY to the Scaleway API secret key 
 echo "$SECRET_KEY" | docker login "$ENDPOINT" -u nologin --password-stdin
 
 # Serverless Jobs run on amd64; without this an Apple Silicon Mac builds arm64.
-docker build --platform linux/amd64 -t "$IMAGE" .
+docker build --platform linux/amd64 -f media-job/Dockerfile -t "$IMAGE" .
 docker push "$IMAGE"
 echo "Pushed $IMAGE"

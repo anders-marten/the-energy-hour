@@ -298,12 +298,38 @@ async function updateTrack(event, trackId) {
 }
 
 async function deleteTrack(trackId) {
-  const { rows: trackRows } = await getPool().query("SELECT submitted_at FROM energy_hour.track WHERE id=$1", [trackId]);
+  const { rows: trackRows } = await getPool().query(`
+    SELECT id,title,slug,submitted_at,audio_object_key,cover_object_key,thumbnail_object_key
+    FROM energy_hour.track
+    WHERE id=$1
+  `, [trackId]);
   if (!trackRows.length) return json(404, { error: "Track not found." });
-  if (trackRows[0].submitted_at) return json(409, { error: "Låten är redan publicerad och kan inte avbrytas här." });
+  const track = trackRows[0];
 
   const { rows: uploadRows } = await getPool().query("SELECT object_key FROM energy_hour.track_upload WHERE track_id=$1", [trackId]);
-  await getPool().query("DELETE FROM energy_hour.track WHERE id=$1", [trackId]);
+
+  if (track.submitted_at) {
+    const bucket = required("ADMIN_MEDIA_BUCKET");
+    const lockClient = await getPool().connect();
+    try {
+      await lockClient.query("SELECT pg_advisory_lock($1)", [PLAYLIST_LOCK_KEY]);
+      const tracks = await fetchCurrentPlaylist(bucket);
+      const remaining = tracks.filter((entry) => entry.id !== trackId);
+      await getS3().send(new PutObjectCommand({
+        Bucket: bucket,
+        Key: PLAYLIST_KEY,
+        Body: JSON.stringify(remaining, null, 2) + "\n",
+        ContentType: "application/json; charset=utf-8",
+        CacheControl: "no-cache"
+      }));
+    } finally {
+      await lockClient.query("SELECT pg_advisory_unlock($1)", [PLAYLIST_LOCK_KEY]).catch(() => {});
+      lockClient.release();
+    }
+  }
+
+  const cleanupErrors = [];
+
   if (uploadRows.length) {
     try {
       await getS3().send(new DeleteObjectsCommand({
@@ -311,17 +337,46 @@ async function deleteTrack(trackId) {
         Delete: { Objects: uploadRows.map((row) => ({ Key: row.object_key })) }
       }));
     } catch (error) {
-      // Best effort: the DB row (source of truth) is already gone; an
-      // orphaned upload object is harmless and eventually swept by the
-      // bucket's abort-incomplete-multipart lifecycle rule at worst.
-      console.error(`Could not delete upload objects for track ${trackId}`, error);
+      cleanupErrors.push(`upload: ${error.message}`);
     }
   }
+
+  if (track.submitted_at) {
+    const mediaKeys = [
+      track.audio_object_key,
+      track.cover_object_key,
+      track.thumbnail_object_key,
+      track.slug ? `lyrics/${track.slug}.txt` : null
+    ].filter((key, index, keys) => key && keys.indexOf(key) === index);
+    if (mediaKeys.length) {
+      try {
+        await getS3().send(new DeleteObjectsCommand({
+          Bucket: required("ADMIN_MEDIA_BUCKET"),
+          Delete: { Objects: mediaKeys.map((Key) => ({ Key })) }
+        }));
+      } catch (error) {
+        cleanupErrors.push(`media: ${error.message}`);
+      }
+    }
+  }
+
+  if (process.env.ADMIN_SITE_BUCKET && track.slug) {
+    try {
+      await getS3().send(new DeleteObjectsCommand({
+        Bucket: process.env.ADMIN_SITE_BUCKET,
+        Delete: { Objects: [{ Key: `tracks/${track.slug}/index.html` }] }
+      }));
+    } catch (error) {
+      cleanupErrors.push(`site: ${error.message}`);
+    }
+  }
+
+  await getPool().query("DELETE FROM energy_hour.track WHERE id=$1", [trackId]);
   await getPool().query(
     "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'delete-track',$2)",
     [randomUUID(), trackId]
   );
-  return json(200, { ok: true });
+  return json(200, { ok: true, cleanupErrors });
 }
 
 async function fetchCurrentPlaylist(bucket) {

@@ -484,6 +484,20 @@ publika uppladdningar i den befintliga bucketen.
 - CDN-cache och tidigare låtreferenser fungerar som förväntat
 - Publicerad låt kan återpubliceras och rullas tillbaka via objektversioner
 
+### Adminbibliotek, redigering och borttagning
+
+- Adminvyn listar alla låtar och låter administratören välja en låt till redigeringsläget.
+- Publicerade låtar kan redigeras via befintliga metadatafält. Titel och slug är
+  låsta efter första publicering eftersom de är en del av permanenta länkar.
+- Textändringar på publicerade låtar uppdaterar både lyrics-objektet och
+  `playlist.json` direkt.
+- Borttagning är en hard delete: databasraden, länkar, releaseinformation,
+  originaluploads, bearbetad media, lyrics och publik låtdata tas bort.
+- UI:t kräver två bekräftelser och att låtens titel skrivs exakt innan en
+  borttagning körs.
+- Objektstädning rapporterar partiella fel utan att låtsas att alla externa
+  objekt raderades korrekt.
+
 ## Leveransordning
 
 1. Datamodell, migrationsplan och auditlogg

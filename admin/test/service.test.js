@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import zlib from "node:zlib";
+import { readFile } from "node:fs/promises";
 import {
   validateTrackUpdate, createSession, verifySession, randomChallengeCode, challengeHash, constantTimeEqual,
   sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer, assertValidUtf8Text, ValidationError
@@ -152,4 +153,47 @@ test("rejects images below the minimum dimension", () => {
 test("accepts valid UTF-8 lyrics and rejects invalid byte sequences", () => {
   assert.doesNotThrow(() => assertValidUtf8Text(Buffer.from("Hej då, värld! 日本語", "utf8")));
   assert.throws(() => assertValidUtf8Text(Buffer.from([0xff, 0xfe, 0xfd])), ValidationError);
+});
+
+test("shared track-page renderer accepts explicit slug and lyrics data", async () => {
+  const { trackPage } = await import("../src/track-page.js");
+  const html = trackPage({
+    title: "Test Track",
+    teaser: "A teaser",
+    story: "A story",
+    lyricsText: "",
+    credits: "",
+    cover: "",
+    thumbnail: "",
+    audio: "",
+    duration: 125,
+    release: null,
+    links: {}
+  }, { slug: "test-track", lyricsText: "First line\n\nSecond line" });
+
+  assert.match(html, /<link rel="canonical" href="https:\/\/the-energy-hour\.com\/tracks\/test-track\/">/);
+  assert.match(html, /<h1>Test Track<\/h1>/);
+  assert.match(html, /<h2>Lyrics<\/h2>/);
+  assert.match(html, /First line/);
+});
+
+test("admin HTML includes track library and published-track editing controls", async () => {
+  const html = await readFile(new URL("../public/admin.html", import.meta.url), "utf8");
+  assert.match(html, /id="track-library"/);
+  assert.match(html, /id="track-list"/);
+  assert.match(html, /id="new-track"/);
+  assert.match(html, /id="back-to-library"/);
+  assert.match(html, /async function loadTracks/);
+  assert.match(html, /async function openTrack/);
+  assert.match(html, /id="delete-track"/);
+  assert.match(html, /Skriv exakt/);
+});
+
+test("admin delete supports published tracks and removes playlist/media objects", async () => {
+  const source = await readFile(new URL("../src/handler.js", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /publicerad och kan inte avbrytas här/);
+  assert.match(source, /tracks\.filter\(\(entry\) => entry\.id !== trackId\)/);
+  assert.ok(source.includes("lyrics/${track.slug}.txt"));
+  assert.ok(source.includes("tracks/${track.slug}/index.html"));
+  assert.match(source, /cleanupErrors/);
 });
