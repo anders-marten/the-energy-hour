@@ -48,7 +48,7 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
 }
 #teh-design .thumb { position:relative; aspect-ratio:1; }
 #teh-design .thumb img, #teh-design .neutral-thumb { border-radius:6px; }
-#teh-design .track-art { width:56px; height:56px; overflow:hidden; border-radius:6px; background:#17151b; }
+#teh-design .track-art { width:100%; height:100%; overflow:hidden; border-radius:6px; background:#17151b; }
 #teh-design .thumb .track { position:absolute; inset:0; display:grid; place-items:center; width:100%; min-height:0; padding:0; }
 /* Play, loading and pause all share one look: no button shape, just the
    sign in the accent colour on a dimmed cover. The cover dims more for the
