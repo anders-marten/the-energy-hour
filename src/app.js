@@ -416,6 +416,7 @@ function updatePlayerUi() {
     setPlayIcon(featureAudioToggle.querySelector("span"), isPlaying);
     featureAudioToggle.setAttribute("aria-label", (isPlaying ? "Pause " : "Play ") + track.title);
     featureAudio.classList.toggle("is-loading", playPending && !isPlaying);
+    featureAudioToggle.classList.toggle("is-loading", playPending && !isPlaying);
   }
   if (!track) {
     playerBar.hidden = true;
@@ -439,6 +440,7 @@ function updatePlayerUi() {
     const button = document.querySelector("#" + id);
     button.disabled = !usesAudio(track);
     setPlayIcon(button, isPlaying);
+    button.classList.toggle("is-loading", playPending && !isPlaying);
     button.setAttribute("aria-label", (isPlaying ? "Pause " : "Play ") + track.title);
   }
 
@@ -457,6 +459,7 @@ function updatePlayerUi() {
     const active = discoverTrack.id === track.id && isPlaying;
     const sheetPlay = document.querySelector("#teh-play");
     setPlayIcon(sheetPlay, active);
+    sheetPlay.classList.toggle("is-loading", discoverTrack.id === track.id && playPending && !isPlaying);
     sheetPlay.setAttribute("aria-label", active ? "Pause " + discoverTrack.title : "Play " + discoverTrack.title);
   }
 }
