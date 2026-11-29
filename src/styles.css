@@ -290,6 +290,10 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
     #teh-design .mobile-feature .feature-art,
     #teh-design .mobile-feature .feature-player-slot,
     #teh-design .mobile-feature .feature-audio { display:contents; }
+    /* Until app.js has the playlist and mounts the player (with its cover)
+       into the slot, the empty slot holds the cover window's place, so the
+       title and the track list don't jump down when it arrives. */
+    #teh-design .mobile-feature .feature-player-slot:empty { display:block; grid-column:1; grid-row:1 / -1; height:calc((100cqw - 32px) * 2 / 3); aspect-ratio:auto; border-radius:10px; background:#17151b; }
     /* The cover window is 2/3 of the square cover's height, with the image
        centred in it, and stays at the top while the track list scrolls
        under it. Dragging down on it opens it up to full height (--expand,
