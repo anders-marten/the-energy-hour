@@ -16,8 +16,16 @@
 // fetched from whatever absolute media.the-energy-hour.com URL each track
 // points at (the same URL the browser itself fetches at runtime - see
 // src/app.js - just resolved here too, for the SEO-generated static HTML).
+//
+// It also writes public/content-version.txt: a SHA-256 over the playlist
+// and every lyrics file, served with the site. The scheduled run in
+// .github/workflows/deploy.yml calls this script with --fingerprint (which
+// only prints that hash, writing nothing) and rebuilds the site when the
+// published data no longer matches what the live site was built from, so
+// track pages, sitemap.xml and llms.txt follow admin edits on their own.
 const fs = require("fs");
 const path = require("path");
+const { createHash } = require("crypto");
 
 const DATA_BASE_URL = process.env.PLAYLIST_DATA_BASE_URL || "https://s3.fr-par.scw.cloud/the-energy-hour-media";
 const publicDir = path.join(__dirname, "..", "public");
@@ -28,30 +36,45 @@ async function fetchText(url) {
   return response.text();
 }
 
-async function main() {
+// The playlist and its lyrics files, exactly as the build uses them.
+async function collect() {
   const playlistText = await fetchText(`${DATA_BASE_URL}/playlist.json`);
   const tracks = JSON.parse(playlistText);
   if (!Array.isArray(tracks)) throw new Error("playlist.json must contain an array.");
-
-  fs.writeFileSync(path.join(publicDir, "playlist.json"), playlistText);
-
-  const lyricsDir = path.join(publicDir, "lyrics");
-  fs.rmSync(lyricsDir, { recursive: true, force: true });
-  fs.mkdirSync(lyricsDir, { recursive: true });
-
-  let fetched = 0;
+  const lyrics = [];
   for (const track of tracks) {
     const pointer = typeof track.lyrics === "string" ? track.lyrics.trim() : "";
     if (!pointer) continue;
     let url;
     try { url = new URL(pointer); } catch { continue; }
     if (!url.pathname.startsWith("/lyrics/") || path.extname(url.pathname) !== ".txt") continue;
-    const text = await fetchText(pointer);
-    fs.writeFileSync(path.join(publicDir, url.pathname.replace(/^\//, "")), text);
-    fetched++;
+    lyrics.push({ file: url.pathname.replace(/^\//, ""), text: await fetchText(pointer) });
+  }
+  return { playlistText, tracks, lyrics };
+}
+
+function fingerprint({ playlistText, lyrics }) {
+  const hash = createHash("sha256").update(playlistText);
+  for (const { file, text } of lyrics) hash.update(`\0${file}\0${text}`);
+  return hash.digest("hex");
+}
+
+async function main() {
+  const data = await collect();
+  const version = fingerprint(data);
+  if (process.argv.includes("--fingerprint")) {
+    console.log(version);
+    return;
   }
 
-  console.log(`Fetched playlist.json (${tracks.length} tracks) and ${fetched} lyrics files from ${DATA_BASE_URL}`);
+  fs.writeFileSync(path.join(publicDir, "playlist.json"), data.playlistText);
+  const lyricsDir = path.join(publicDir, "lyrics");
+  fs.rmSync(lyricsDir, { recursive: true, force: true });
+  fs.mkdirSync(lyricsDir, { recursive: true });
+  for (const { file, text } of data.lyrics) fs.writeFileSync(path.join(publicDir, file), text);
+  fs.writeFileSync(path.join(publicDir, "content-version.txt"), `${version}\n`);
+
+  console.log(`Fetched playlist.json (${data.tracks.length} tracks) and ${data.lyrics.length} lyrics files from ${DATA_BASE_URL} (content ${version.slice(0, 12)})`);
 }
 
 main().catch((error) => {

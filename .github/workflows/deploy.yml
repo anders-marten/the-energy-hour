@@ -5,13 +5,23 @@ on:
     branches:
       - main
   workflow_dispatch:
+  # Track pages, sitemap.xml and llms.txt are built from the published
+  # playlist and lyrics, which change in admin without any push. Every 10
+  # minutes the site-check job compares them with what the live site was
+  # built from, and only then is the site rebuilt; tests and the functions
+  # are left alone on these runs (no code changed).
+  schedule:
+    - cron: "*/10 * * * *"
 
 permissions:
   contents: read
   id-token: write
 
+# Scheduled refreshes queue separately from pushes, so a waiting push run
+# (with its function deploys) is never replaced by a refresh. The site
+# upload itself is serialized across both by the deploy job's own group.
 concurrency:
-  group: the-energy-hour-production
+  group: the-energy-hour-production-${{ github.event_name == 'schedule' && 'refresh' || 'release' }}
   cancel-in-progress: false
 
 env:
@@ -22,8 +32,36 @@ env:
   STATS_URL: https://stats.the-energy-hour.com
 
 jobs:
+  site-check:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'schedule'
+      - uses: actions/setup-node@v4
+        if: github.event_name == 'schedule'
+        with:
+          node-version: 24
+      - name: Compare published data with the live site
+        id: compare
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          published=$(node scripts/fetch-playlist-data.js --fingerprint)
+          live=$(curl -fsS https://the-energy-hour.com/content-version.txt || echo none)
+          echo "published: $published"
+          echo "live:      $live"
+          if [ "$published" = "$live" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   # Unit tests, and the SQL against a throwaway PostgreSQL 16, on every push.
   stats-test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -85,6 +123,7 @@ jobs:
           fi
 
   admin-test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -101,6 +140,7 @@ jobs:
   # No deploy counterpart: the image is built and pushed manually with
   # media-job/scripts/build-and-push.sh (see deploy/infra/media-job.tf).
   media-job-test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -195,7 +235,7 @@ jobs:
 
   admin-deploy:
     needs: admin-test
-    if: vars.ADMIN_FUNCTION_ID != ''
+    if: github.event_name != 'schedule' && vars.ADMIN_FUNCTION_ID != ''
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -232,11 +272,19 @@ jobs:
           scw function function deploy "$ADMIN_FUNCTION_ID" -o json | jq -r .status
 
   # The site deploys after the function, so a new player never talks to old
-  # function code. It is skipped if the stats tests or deploy fail.
+  # function code. It is skipped if the stats tests or deploy fail. On the
+  # scheduled runs it deploys only when site-check found new published data.
   deploy:
-    needs: [stats-test, stats-deploy, admin-test, admin-deploy]
-    if: always() && needs.stats-test.result == 'success' && (needs.stats-deploy.result == 'success' || needs.stats-deploy.result == 'skipped') && (needs.admin-deploy.result == 'success' || needs.admin-deploy.result == 'skipped')
+    needs: [site-check, stats-test, stats-deploy, admin-test, admin-deploy]
+    if: >-
+      always() && (
+        (github.event_name == 'schedule' && needs.site-check.outputs.changed == 'true') ||
+        (github.event_name != 'schedule' && needs.stats-test.result == 'success' && (needs.stats-deploy.result == 'success' || needs.stats-deploy.result == 'skipped') && (needs.admin-deploy.result == 'success' || needs.admin-deploy.result == 'skipped'))
+      )
     runs-on: ubuntu-latest
+    concurrency:
+      group: the-energy-hour-site
+      cancel-in-progress: false
 
     steps:
       - uses: actions/checkout@v4
