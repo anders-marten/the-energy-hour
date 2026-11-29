@@ -12,7 +12,7 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
   color: #f8f5ef;
   background: #111014;
   font: 16px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --accent: #ff987e;
+  --accent: #ffa733;
   --muted: #c1bbc4;
   --rule: #39343e;
 }

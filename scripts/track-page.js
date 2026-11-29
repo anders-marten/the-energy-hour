@@ -209,13 +209,13 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
     .track-card[rel="next"] { flex-direction: row-reverse; text-align: right; }
     .track-card img, .track-card .no-art { flex: 0 0 56px; width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: #26222d; }
     .track-card > span { min-width: 0; }
-    .track-card small { display: block; color: #ff987e; font-size: 0.8rem; }
+    .track-card small { display: block; color: #ffa733; font-size: 0.8rem; }
     .track-card strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     @media (max-width: 420px) { .tracks { grid-template-columns: 1fr; } .track-card[rel="next"] { flex-direction: row; text-align: left; } }
-    .open-app { display: block; margin: 0 0 12px; padding: 14px 20px; border-radius: 16px; background: #ff987e; color: #1b1110; text-align: center; text-decoration: none; }
+    .open-app { display: block; margin: 0 0 12px; padding: 14px 20px; border-radius: 16px; background: #ffa733; color: #1b1110; text-align: center; text-decoration: none; }
     .open-app strong { display: block; font-size: 1.05rem; }
     .open-app small { display: block; font-size: 0.85rem; opacity: 0.8; }
-    .open-app:hover { background: #ffad98; }
+    .open-app:hover { background: #ffb95c; }
   </style>
 </head>
 <body>

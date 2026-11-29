@@ -381,7 +381,7 @@ function drawWave(progress) {
     const end = Math.max(start + 1, Math.min(currentEnergy.length, Math.ceil((bar + 1) * perBar)));
     for (let i = start; i < end; i += 1) sum += currentEnergy[i];
     const barHeight = Math.max(2, (sum / (end - start) / 255) * height);
-    context.fillStyle = bar < played ? "#ff987e" : "rgba(248, 245, 239, 0.35)";
+    context.fillStyle = bar < played ? "#ffa733" : "rgba(248, 245, 239, 0.35)";
     context.beginPath();
     context.roundRect(bar * (WAVE_BAR + WAVE_GAP), (height - barHeight) / 2, WAVE_BAR, barHeight, 1);
     context.fill();
