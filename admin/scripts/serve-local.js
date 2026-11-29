@@ -96,7 +96,7 @@ async function main() {
         isBase64Encoded: false
       });
       res.writeHead(result.statusCode, result.headers || {});
-      res.end(result.body || "");
+      res.end(result.isBase64Encoded ? Buffer.from(result.body || "", "base64") : (result.body || ""));
     } catch (error) {
       console.error("Request failed:", error);
       res.writeHead(500, { "Content-Type": "application/json" });

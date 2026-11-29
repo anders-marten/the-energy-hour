@@ -22,6 +22,18 @@ const PLAYLIST_LOCK_KEY = 1000000000000;
 
 const adminHtml = readFileSync(new URL("../public/admin.html", import.meta.url), "utf8");
 
+// What makes the admin installable as a web app (iPhone home screen,
+// Chrome's "Install"): the manifest and the admin's own icons (the app's
+// heart with the colours swapped). Public like admin.html itself, and
+// read once like it.
+const STATIC_FILES = new Map([
+  ["/manifest.webmanifest", { type: "application/manifest+json", file: "manifest.webmanifest" }],
+  ["/icons/icon-32.png", { type: "image/png", file: "icons/icon-32.png" }],
+  ["/icons/icon-180.png", { type: "image/png", file: "icons/icon-180.png" }],
+  ["/icons/icon-192.png", { type: "image/png", file: "icons/icon-192.png" }],
+  ["/icons/icon-512.png", { type: "image/png", file: "icons/icon-512.png" }]
+].map(([path, entry]) => [path, { ...entry, bytes: readFileSync(new URL(`../public/${entry.file}`, import.meta.url)) }]));
+
 function required(name) {
   if (!process.env[name]) throw new Error(`${name} is not set.`);
   return process.env[name];
@@ -696,6 +708,15 @@ async function route(event) {
   if (method === "GET" && path === "/health") return json(200, { ok: true });
   if (method === "GET" && (path === "/" || path === "/admin")) {
     return { statusCode: 200, headers: { ...baseHeaders(), "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }, body: adminHtml };
+  }
+  if (method === "GET" && STATIC_FILES.has(path)) {
+    const { type, bytes } = STATIC_FILES.get(path);
+    return {
+      statusCode: 200,
+      headers: { ...baseHeaders(), "Content-Type": type, "Cache-Control": "public, max-age=86400" },
+      body: bytes.toString("base64"),
+      isBase64Encoded: true
+    };
   }
   if (method === "GET" && path === "/robots.txt") {
     return { statusCode: 200, headers: { ...baseHeaders(), "Content-Type": "text/plain; charset=utf-8" }, body: "User-agent: *\nDisallow: /\n" };
