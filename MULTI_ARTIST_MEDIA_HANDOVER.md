@@ -1,9 +1,9 @@
 # Handover: media and playlist per artist (AND-131)
 
-Status: `739ff00` deployed and verified in production on 2026-11-29. The artist-prefixed playlist is authoritative and the root media playlist remains mirrored.
+Status: AND-131 (`739ff00`) and AND-132 (`c294a9d`) were deployed and verified in production on 2026-11-29. The artist-prefixed playlist is authoritative and the root media playlist remains mirrored. AND-133 is next.
 Linear: [AND-131](https://linear.app/ungap-ab/issue/AND-131), project [Trakks – flera artister](https://linear.app/ungap-ab/project/trakks-flera-artister-fbb3d22dbec0).
 
-This is the third and last step of phase 1 (The Energy Hour becomes artist number one, with no visible change). After it, admin (AND-132) and the per-artist build (AND-133) can start.
+This handover covers artist-specific media (AND-131), artist-scoped admin (AND-132), and the work remaining for per-artist production builds (AND-133).
 
 ## Background: where the platform is going
 
@@ -85,16 +85,23 @@ A read-only check of The Energy Hour's published media playlist found 64 tracks 
 ## How to test
 
 - **Local stack:** `docker compose -f admin/compose.local.yaml up -d --wait` (Postgres on 5434, S3-compatible store on 8791), then `admin/scripts/migrate-local.sh`.
-- **Admin, local:** `npm --prefix admin run serve` listens on the hard-coded port 4174. Another session may already run it (it then serves old code, because admin.html and the handler are read at start). To run a second one, use `.claude/launch.json`'s `admin-local` (port 4175, via a `--import` preload that overrides the port). Local sign-in: `admin@example.com` / `local-dev-passphrase`; the code is printed in the server log. Restart the server after changing `admin/public/admin.html`.
+- **Admin, local:** `npm --prefix admin run serve` listens on the hard-coded port 4174. Another session may already run it (it then serves old code, because admin.html and the handler are read at start). To run a second one, use `.claude/launch.json`'s `admin-local` (port 4175, via a `--import` preload that overrides the port). Seed the local account with `node admin/scripts/seed-local-admin.js` after migrating. Local sign-in: `admin@example.com` / `local-dev-passphrase`; the code is printed in the server log. Restart the server after changing `admin/public/admin.html`.
 - **Tests:** `npm test` and `npm run test:integration` in `admin/` and `media-job/` (the integration tests need the local stack). CI runs the same (`.github/workflows/deploy.yml`, job `media-job-test` starts the stack).
 - **Build comparison:** keep proving that the-energy-hour.com is unchanged. Capture one playlist and its referenced lyrics as a fixture and build both revisions from that same input. Copy the baseline `dist/` aside and compare with `diff -rq` (expect the playlist schema change, asset hashes and deliberate head changes). `npm run build` rewrites the tracked `index.html` (generated blocks from live data): run `git checkout -- index.html` afterwards, or keep only deliberate changes to the `ARTIST_HEAD` block.
 
-## Production verification — 2026-11-29
+## AND-131 production verification — 2026-11-29
 
 - **Root-mode release.** `739ff00` reached `main`. Migration `008_lyrics_object_key.sql` applied, admin reached `ready` and returned HTTP 200 from `/health`, and the deployed site read the root playlist. A separate Scaleway media-job run verified the packaged handler and shared module against the commit's file hashes and completed successfully in `root` mode. [Release workflow](https://github.com/anders-marten/the-energy-hour/actions/runs/46299154675)
 - **Mirror creation.** Terraform applied scoped admin writes for the prefixed playlist and lyrics, plus explicit delete access for legacy and prefixed lyrics. Admin and media-job moved to `mirror`. Scaleway run `f9735a14-6872-4561-befd-6dbca37eaa41` seeded the prefix. Direct object-storage reads matched byte for byte, and the prefix was publicly readable via the media domain.
 - **Authority switch.** Admin access and job starts were paused. The admin request timeout elapsed and no active or queued job runs remained. After checking parity again, both writers were switched to `prefixed`. Admin access and the two-minute schedule were restored. Scaleway run `36c55d7b-2dfa-45c7-903b-ef94920278c1` verified under the shared lock that the code wrote the unchanged payload to the prefix first and mirrored it to the root. The two objects still matched byte for byte.
 - **Reader switch.** The GitHub Actions repository variable `TEH_PLAYLIST_MODE` was set to `prefixed`. An explicit production build succeeded. Chrome requested `https://media.the-energy-hour.com/the-energy-hour/playlist.json` and received HTTP 200. The prefix, media root mirror, and `https://the-energy-hour.com/playlist.json` for stats were identical byte for byte, with 64 tracks. The stats endpoint responded. The first scheduled check ran in `prefixed` mode and its fingerprint matched the live site. Both writers were confirmed in `prefixed` after the release. [Explicit build](https://github.com/anders-marten/the-energy-hour/actions/runs/46301103559) · [Scheduled check](https://github.com/anders-marten/the-energy-hour/actions/runs/46301426473)
+
+## AND-132 production verification — 2026-11-29
+
+- Migrations `009_admin_users.sql` and `010_artist_profiles.sql` were applied while the previous admin version was still serving requests. The first superadmin was provisioned through the interactive bootstrap. Its email was set to `admin@ungap.com` while preserving the account ID, role and passphrase hash. The GitHub Actions variable `ADMIN_SUPERADMIN_EMAIL` in `production` has the same value.
+- Commit `c294a9d` was pushed to `main`. Admin integration tests passed in CI, the deploy guard verified the configured superadmin, and both the admin and site deploy jobs succeeded. The admin function reached `ready`, answered `/health` and retained `TEH_PLAYLIST_MODE=prefixed`. [Production workflow](https://github.com/anders-marten/the-energy-hour/actions/runs/46309444162)
+- The operator completed the passphrase and email-code sign-in. In Chrome, the authenticated admin showed The Energy Hour and Hjalmar in the artist picker, 64 tracks for The Energy Hour, and the superadmin-only **Ny artist** and **Redigera artist** controls. The two-artist membership and mutation isolation checks ran against the local stack and in CI.
+- `ARTIST=<slug> npm run build:profile` reads a database profile into one snapshot for the local build. A DB-only test artist produced its own canonical links, JSON-LD and track page. With the same local playlist and lyrics fixture, The Energy Hour's prefixed before/after builds were byte-identical. Production continues to build The Energy Hour from its checked-in configuration.
 
 ## Remaining work
 
@@ -102,7 +109,13 @@ A read-only check of The Energy Hour's published media playlist found 64 tracks 
 - **Preserve the current production mode in future Terraform applies.** Pass `-var=teh_playlist_mode=prefixed` or supply the equivalent setting in production variables. Terraform defaults to `root`. The CI reader setting is the separate repository variable `TEH_PLAYLIST_MODE=prefixed`.
 - **Retire root writes only after a separate decision.** Monitor mirror parity and job errors in the meantime. If a rollback is needed, verify or repair parity from the prefix first. Pause and drain both writers before moving them together to `mirror`. If rolling back the reader path too, switch the repository variable and trigger an explicit rebuild. Keep the compatible code that supports existing prefixed lyrics keys.
 - **Keep The Energy Hour on the existing advisory lock until a coordinated follow-up.** Other artists already use per-artist locks. Any future lock switch for The Energy Hour must apply to both writers after old instances have drained.
-- **Continue with AND-132 and AND-133.** Artist selection in admin and per-artist builds and deployment are separate tasks. Add scoped admin bucket permissions for each additional artist before enabling its publishing.
+
+### Before and during AND-133
+
+- Confirm the hosting and CDN decision before wiring production targets. Each artist needs an explicit domain, destination, cache invalidation target and media/CORS configuration. Confirm the remaining artist-specific assets from AND-129, including icons and Open Graph images. [Hosting and CDN decision](https://linear.app/ungap-ab/issue/AND-128/utred-hosting-och-cdn-for-trakksorg) · [Artist configuration](https://linear.app/ungap-ab/issue/AND-129/artistkonfiguration-flytta-det-hardkodade-om-the-energy-hour-till-en)
+- Decide how CI discovers deployable artists and reads or exports database profiles. The local profile builder is available. Production still needs a deployment mapping and a GitHub Actions matrix with isolated build outputs. Preserve The Energy Hour's established domain, routes, canonical links and JSON-LD.
+- Compare fingerprints per artist and deploy and purge only the sites that changed on scheduled runs. A push should build every configured artist. Keep The Energy Hour's media root mirror active during this work.
+- Scope stats origin checks and track validation to the corresponding artist and record the artist on listening events as described in AND-133. Keep The Energy Hour's site-local `/playlist.json` available to stats during the transition. Add scoped admin bucket permissions for each additional artist before enabling its publishing. [AND-133](https://linear.app/ungap-ab/issue/AND-133/bygge-och-deploy-per-artist-i-github-actions)
 
 ## Working conventions
 
