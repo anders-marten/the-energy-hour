@@ -176,6 +176,26 @@ test("shared track-page renderer accepts explicit slug and lyrics data", async (
   assert.match(html, /<h1>Test Track<\/h1>/);
   assert.match(html, /<h2>Lyrics<\/h2>/);
   assert.match(html, /First line/);
+  assert.doesNotMatch(html, /<nav class="tracks"/);
+  assert.doesNotMatch(html, /Listen on/);
+});
+
+test("track page links to its neighbours and to the streaming services", async () => {
+  const { trackPage } = await import("../src/track-page.js");
+  const html = trackPage({
+    title: "Middle",
+    teaser: "",
+    story: "",
+    audio: "",
+    links: { spotify: "https://open.spotify.com/track/abc", soundcloud: "https://soundcloud.com/x/middle", youtube: "javascript:alert(1)" }
+  }, { slug: "middle", previous: { title: "Newer <b>", slug: "newer" }, next: { title: "Older", slug: "older" } });
+
+  assert.match(html, /<a rel="prev" href="https:\/\/the-energy-hour\.com\/tracks\/newer\/"><small>Previous track<\/small>Newer &lt;b&gt;<\/a>/);
+  assert.match(html, /<a rel="next" href="https:\/\/the-energy-hour\.com\/tracks\/older\/">/);
+  assert.match(html, /<h2>Listen on<\/h2>/);
+  assert.match(html, /href="https:\/\/open\.spotify\.com\/track\/abc"/);
+  assert.match(html, /href="https:\/\/soundcloud\.com\/x\/middle"/);
+  assert.doesNotMatch(html, /javascript:/);
 });
 
 test("admin HTML includes track library and published-track editing controls", async () => {

@@ -65,7 +65,14 @@ for (const track of tracks) {
   const slug = slugs.get(track.id);
   const dir = path.join(distDir, "tracks", slug);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "index.html"), trackPage(track, { slug, lyricsText: track.lyricsText }));
+  const neighbour = (other) => other && { title: other.title, slug: slugs.get(other.id) };
+  const index = tracks.indexOf(track);
+  fs.writeFileSync(path.join(dir, "index.html"), trackPage(track, {
+    slug,
+    lyricsText: track.lyricsText,
+    previous: neighbour(tracks[index - 1]),
+    next: neighbour(tracks[index + 1])
+  }));
   written += 1;
 }
 

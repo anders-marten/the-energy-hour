@@ -104,9 +104,36 @@ function recordingSchema(track, slug, lyricsText) {
     };
   }
   const links = track.links || {};
-  const sameAs = [links.soundcloud, links.spotify, links.appleMusic, links.tidal, links.musicbrainz].filter(Boolean);
+  const sameAs = [links.soundcloud, links.spotify, links.appleMusic, links.youtube, links.tidal, links.musicbrainz].filter((link) => /^https:\/\//.test(link || ""));
   if (sameAs.length) recording.sameAs = sameAs;
   return recording;
+}
+
+// Where the track can also be heard, in the order shown on the page.
+const LISTEN_LINKS = [
+  ["spotify", "Spotify"],
+  ["appleMusic", "Apple Music"],
+  ["youtube", "YouTube"],
+  ["soundcloud", "SoundCloud"],
+  ["tidal", "TIDAL"],
+  ["musicbrainz", "MusicBrainz"]
+];
+
+function listenLinksHtml(links = {}) {
+  const items = LISTEN_LINKS
+    .filter(([key]) => /^https:\/\//.test(links[key] || ""))
+    .map(([key, label]) => `<li><a href="${escapeHtml(links[key])}" rel="noopener">${label}</a></li>`);
+  return items.length ? `<h2>Listen on</h2>\n    <ul class="listen">${items.join("")}</ul>` : "";
+}
+
+// Links to the neighbouring tracks (in the app's playlist order), so every
+// track page is reachable from the others and not only via the sitemap.
+function trackNavHtml(previous, next) {
+  if (!previous && !next) return "";
+  const link = (item, rel, label) => item
+    ? `<a rel="${rel}" href="${escapeHtml(trackUrl(item.slug))}"><small>${label}</small>${escapeHtml(item.title)}</a>`
+    : "<span></span>";
+  return `<nav class="tracks" aria-label="More tracks">${link(previous, "prev", "Previous track")}${link(next, "next", "Next track")}</nav>`;
 }
 
 function renderSchemaScript(graph) {
@@ -115,7 +142,7 @@ ${JSON.stringify({ "@context": "https://schema.org", "@graph": graph }, null, 2)
   </script>`;
 }
 
-function trackPage(track, { slug, lyricsText = track.lyricsText || "" } = {}) {
+function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous = null, next = null } = {}) {
   if (!slug) throw new Error("trackPage requires an explicit slug.");
   const url = trackUrl(slug);
   const title = `${track.title} – ${ARTIST_NAME}`;
@@ -126,8 +153,8 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "" } = {}) {
   const schema = renderSchemaScript([artistSchema(), recordingSchema(track, slug, lyricsText)]);
 
   const audioSection = track.audio
-    ? `<audio controls preload="none" src="${escapeHtml(track.audio)}">Din webbläsare saknar stöd för ljuduppspelning. <a href="${escapeHtml(track.audio)}">Ladda ner ljudfilen</a>.</audio>`
-    : `<p class="processing">Den här låten bearbetas fortfarande – kom tillbaka om en liten stund.</p>`;
+    ? `<audio controls preload="none" src="${escapeHtml(track.audio)}">Your browser cannot play audio. <a href="${escapeHtml(track.audio)}">Download the audio file</a>.</audio>`
+    : `<p class="processing">This track is still being processed. Please check back shortly.</p>`;
 
   return `<!doctype html>
 <html lang="en">
@@ -160,7 +187,13 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "" } = {}) {
     .processing { color: #f5c16c; margin: 0 0 24px; }
     h2 { font-size: 1.1rem; margin: 32px 0 8px; }
     .credits { color: #999; font-size: 0.9rem; }
-    .back { display: inline-block; margin-top: 32px; color: #7fb0ff; }
+    a { color: #7fb0ff; }
+    .listen { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; list-style: none; }
+    .tracks { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 40px; padding-top: 20px; border-top: 1px solid #222; }
+    .tracks a { text-decoration: none; }
+    .tracks a[rel="next"] { text-align: right; }
+    .tracks small { display: block; color: #999; font-size: 0.8rem; }
+    .back { display: inline-block; margin-top: 32px; }
   </style>
 </head>
 <body>
@@ -172,7 +205,9 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "" } = {}) {
     ${track.story ? `<h2>Story</h2>\n      ${paragraphsHtml(track.story)}` : ""}
     ${lyricsText ? `<h2>Lyrics</h2>\n      ${paragraphsHtml(lyricsText)}` : ""}
     ${track.credits ? `<p class="credits">${escapeHtml(track.credits)}</p>` : ""}
-    <a class="back" href="/">Lyssna i hela appen ↗</a>
+    ${listenLinksHtml(track.links)}
+    ${trackNavHtml(previous, next)}
+    <a class="back" href="/">Listen to all tracks in the app</a>
   </main>
 </body>
 </html>
