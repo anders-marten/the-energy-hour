@@ -120,6 +120,7 @@ function normalizeTracks(items) {
         lyrics: typeof item.lyrics === "string" ? item.lyrics : "",
         credits: typeof item.credits === "string" ? item.credits : "",
         audio: typeof item.audio === "string" ? item.audio : "",
+        energy: typeof item.energy === "string" ? item.energy : "",
         duration: typeof item.duration === "number" ? item.duration : 0,
         release: item.release && typeof item.release === "object" ? item.release : null,
         featured: item.featured === true,

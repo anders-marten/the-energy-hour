@@ -213,6 +213,23 @@ test("shared track-page renderer accepts explicit slug and lyrics data", async (
   assert.doesNotMatch(html, /Listen on/);
 });
 
+test("track page keeps a plain audio element and adds the waveform player only with an energy curve", async () => {
+  const { trackPage } = await import("../src/track-page.js");
+  const audio = "https://media.the-energy-hour.com/1-abcd1234.m4a";
+  const withEnergy = trackPage({ title: "Wave", audio, duration: 245, energy: "https://media.the-energy-hour.com/1-energy-abcd1234.json" }, { slug: "wave" });
+  // Crawlers and no-JS visitors still get the audio file in the HTML.
+  assert.match(withEnergy, /<audio controls preload="none" src="https:\/\/media\.the-energy-hour\.com\/1-abcd1234\.m4a">/);
+  assert.match(withEnergy, /<div class="player" data-energy="https:\/\/media\.the-energy-hour\.com\/1-energy-abcd1234\.json" data-duration="245">/);
+  assert.match(withEnergy, /<script>\(\(\) => \{/);
+
+  const withoutEnergy = trackPage({ title: "Plain", audio }, { slug: "plain" });
+  assert.match(withoutEnergy, /<div class="player"><audio controls/);
+  assert.doesNotMatch(withoutEnergy, /data-energy|<script>\(\(\)/);
+
+  const badEnergy = trackPage({ title: "Bad", audio, energy: "javascript:alert(1)" }, { slug: "bad" });
+  assert.doesNotMatch(badEnergy, /data-energy/);
+});
+
 test("track page links to its neighbours and to the streaming services", async () => {
   const { trackPage } = await import("../src/track-page.js");
   const html = trackPage({

@@ -152,6 +152,75 @@ ${JSON.stringify({ "@context": "https://schema.org", "@graph": graph }, null, 2)
   </script>`;
 }
 
+// The track's waveform as the seek bar, the same look as the app's player.
+// Progressive enhancement: the page ships a plain <audio controls> (which is
+// what crawlers and no-JS visitors get); this script, inlined so the page
+// stays standalone, swaps in a play button and the waveform once it runs,
+// and fetches the energy curve (a few kB) only after the page has loaded.
+// The player box has a fixed height either way, so nothing shifts.
+const WAVE_PLAYER_SCRIPT = `(() => {
+  const box = document.querySelector(".player[data-energy]");
+  if (!box || !window.fetch || !window.atob) return;
+  const audio = box.querySelector("audio");
+  const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10-6.4a1 1 0 0 0 0-1.7l-10-6.4A1 1 0 0 0 8 5.6z"/></svg>';
+  const PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>';
+  const title = document.querySelector("h1").textContent;
+  const total = Number(box.dataset.duration) || 0;
+  const controls = document.createElement("div");
+  controls.className = "wave-controls";
+  controls.innerHTML = '<button type="button" class="play"></button><span class="wave"><canvas aria-hidden="true"></canvas><input type="range" min="0" step="0.1" value="0" aria-label="Seek"></span><span class="time"></span>';
+  const button = controls.querySelector(".play");
+  const canvas = controls.querySelector("canvas");
+  const seek = controls.querySelector("input");
+  const time = controls.querySelector(".time");
+  let energy = null;
+  const clock = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+  const length = () => (isFinite(audio.duration) && audio.duration) || total;
+  function draw() {
+    const progress = length() ? audio.currentTime / length() : 0;
+    seek.max = String(length());
+    seek.value = String(audio.currentTime);
+    time.textContent = clock(audio.currentTime) + " / " + clock(length());
+    if (!energy || !canvas.clientWidth) return;
+    const ratio = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== Math.round(w * ratio)) { canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); }
+    const c = canvas.getContext("2d");
+    c.setTransform(ratio, 0, 0, ratio, 0, 0);
+    c.clearRect(0, 0, w, h);
+    const bars = Math.max(1, Math.floor((w + 2) / 5)), per = energy.length / bars, played = progress * bars;
+    for (let bar = 0; bar < bars; bar++) {
+      const start = Math.floor(bar * per), end = Math.max(start + 1, Math.min(energy.length, Math.ceil((bar + 1) * per)));
+      let sum = 0;
+      for (let i = start; i < end; i++) sum += energy[i];
+      const bh = Math.max(2, (sum / (end - start) / 255) * h);
+      c.fillStyle = bar < played ? "#ffa733" : "rgba(248, 245, 239, 0.35)";
+      c.beginPath();
+      if (c.roundRect) c.roundRect(bar * 5, (h - bh) / 2, 3, bh, 1); else c.rect(bar * 5, (h - bh) / 2, 3, bh);
+      c.fill();
+    }
+  }
+  function setPlaying(playing) {
+    button.innerHTML = playing ? PAUSE : PLAY;
+    button.setAttribute("aria-label", (playing ? "Pause " : "Play ") + title);
+  }
+  button.addEventListener("click", () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); });
+  seek.addEventListener("input", () => { audio.currentTime = Number(seek.value); draw(); });
+  audio.addEventListener("play", () => setPlaying(true));
+  audio.addEventListener("pause", () => setPlaying(false));
+  for (const name of ["timeupdate", "loadedmetadata", "durationchange", "seeked"]) audio.addEventListener(name, draw);
+  if ("ResizeObserver" in window) new ResizeObserver(draw).observe(canvas);
+  setPlaying(false);
+  audio.controls = false;
+  box.classList.add("is-enhanced");
+  box.prepend(controls);
+  draw();
+  const load = () => fetch(box.dataset.energy)
+    .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+    .then((file) => { energy = Uint8Array.from(atob(file.data), (ch) => ch.charCodeAt(0)); box.classList.add("has-wave"); draw(); })
+    .catch(() => {});
+  if (document.readyState === "complete") load(); else window.addEventListener("load", load);
+})();`;
+
 function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous = null, next = null } = {}) {
   if (!slug) throw new Error("trackPage requires an explicit slug.");
   const url = trackUrl(slug);
@@ -166,9 +235,14 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
   const glow = /^#[0-9a-f]{6}$/.test(track.color || "") ? track.color : "#26222d";
   const schema = renderSchemaScript([artistSchema(), recordingSchema(track, slug, lyricsText)]);
 
-  const audioSection = track.audio
-    ? `<audio controls preload="none" src="${escapeHtml(track.audio)}">Your browser cannot play audio. <a href="${escapeHtml(track.audio)}">Download the audio file</a>.</audio>`
-    : `<p class="processing">This track is still being processed. Please check back shortly.</p>`;
+  const energy = /^https:\/\/[^"\s<>]+\.json$/.test(track.energy || "") ? track.energy : "";
+  const audioElement = `<audio controls preload="none" src="${escapeHtml(track.audio || "")}">Your browser cannot play audio. <a href="${escapeHtml(track.audio || "")}">Download the audio file</a>.</audio>`;
+  const audioSection = !track.audio
+    ? `<p class="processing">This track is still being processed. Please check back shortly.</p>`
+    : energy
+      ? `<div class="player" data-energy="${escapeHtml(energy)}" data-duration="${Number(track.duration) || 0}">${audioElement}</div>
+    <script>${WAVE_PLAYER_SCRIPT}</script>`
+      : `<div class="player">${audioElement}</div>`;
 
   return `<!doctype html>
 <html lang="en">
@@ -197,7 +271,18 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
     .cover { display: block; width: 100%; max-width: 320px; height: auto; margin: 0 auto 24px; border-radius: 12px; }
     h1 { font-size: 1.6rem; margin: 0 0 4px; }
     .teaser { color: #bbb; margin: 0 0 24px; }
-    audio { width: 100%; margin: 0 0 24px; }
+    .player { display: flex; align-items: center; height: 56px; margin: 0 0 24px; }
+    .player audio { width: 100%; }
+    .player.is-enhanced audio { display: none; }
+    .wave-controls { display: flex; align-items: center; gap: 12px; width: 100%; }
+    .wave-controls .play { flex: 0 0 48px; width: 48px; height: 48px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #ffa733; color: #1b1110; cursor: pointer; }
+    .wave-controls .play svg { width: 22px; height: 22px; fill: currentColor; }
+    .wave-controls .play:focus-visible, .wave input:focus-visible { outline: 2px solid #ffa733; outline-offset: 2px; }
+    .wave { position: relative; flex: 1; min-width: 0; height: 36px; }
+    .wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .wave input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+    .player:not(.has-wave) .wave { background: linear-gradient(#ffffff40, #ffffff40) center / 100% 2px no-repeat; }
+    .wave-controls .time { flex: none; color: #bbb; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
     .processing { color: #f5c16c; margin: 0 0 24px; }
     h2 { font-size: 1.1rem; margin: 32px 0 8px; }
     .credits { color: #999; font-size: 0.9rem; }
