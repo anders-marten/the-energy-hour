@@ -20,7 +20,11 @@
     h1 span { color: var(--muted); font-weight: 400; }
     h2 { margin: 0; font-size: 1.3rem; }
     a { color: var(--accent); }
-    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    /* The page header stays on top, with the way back to the track list;
+       the library and editor heads stick right under it. */
+    :root { --topbar-h: 52px; }
+    .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; height: var(--topbar-h); margin: -16px -16px 10px; padding: 0 16px; background: var(--bg); }
+    .topbar h1 { flex: 1; }
     #message { min-height: 1.4em; margin: 0 0 10px; color: var(--muted); }
     #message.error { color: var(--bad); }
     .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
@@ -52,7 +56,7 @@
     .link-btn { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; white-space: nowrap; }
 
     /* Sticky heads: navigation stays visible while the content scrolls. */
-    .sticky { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line); border-radius: 14px 14px 0 0; }
+    .sticky { position: sticky; top: var(--topbar-h); z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line); border-radius: 14px 14px 0 0; }
 
     /* Library */
     .library-head { padding: 14px 18px 10px; }
@@ -109,7 +113,11 @@
     .check { display: flex; justify-content: flex-start; align-items: center; gap: 10px; margin-top: 10px; color: var(--text); font-size: 1rem; }
     .check input { width: auto; margin: 0; accent-color: var(--accent); }
     .checklist { list-style: none; margin: 0; padding: 0; }
-    .checklist li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+    .checklist li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 8px; margin: 0 -8px; border-top: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+    .checklist li:hover { background: #1f1c24; }
+    .checklist li:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .checklist .go { color: var(--accent); font-weight: 600; white-space: nowrap; }
+    .checklist .is-done .go { color: var(--muted); font-weight: 400; }
     .checklist li:first-child { border-top: 0; }
     .checklist .mark { width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; border: 1.5px solid #6f6977; display: grid; place-items: center; font-size: 11px; }
     .checklist .is-done .mark { border: 0; background: var(--ok-bg); color: var(--ok); }
@@ -121,6 +129,8 @@
     /* Narrow screens: room for the title and the save state. */
     @media (max-width: 480px) {
       body { padding-inline: 8px; }
+      .topbar { margin-inline: -8px; padding-inline: 8px; }
+      .topbar h1 span { display: none; }
       .editor-row .cover, .back-label { display: none; }
       #back-to-library { padding-inline: 12px; }
       .editor-title span { flex-wrap: wrap; row-gap: 2px; }
@@ -136,6 +146,7 @@
 </head>
 <body>
   <div class="topbar">
+    <button id="back-to-library" class="btn" type="button" hidden>← Låtar</button>
     <h1>The Energy Hour <span>Admin</span></h1>
     <button id="logout" class="btn btn-quiet" type="button" hidden>Logga ut</button>
   </div>
@@ -184,7 +195,7 @@
     <div id="track-editor" class="card" hidden>
       <div class="sticky editor-head">
         <div class="editor-row">
-          <button id="back-to-library" class="btn" type="button" aria-label="Till låtlistan">←<span class="back-label"> Låtar</span></button>
+          <button id="back-to-overview" class="btn" type="button" aria-label="Till översikten" hidden>←<span class="back-label"> Översikt</span></button>
           <img class="cover" id="head-cover" alt="">
           <div class="editor-title">
             <strong id="head-title">Ny låt</strong>
@@ -330,6 +341,7 @@
     const filterButtons = [...document.querySelectorAll("[data-filter]")];
     const newTrackButton = $("#new-track");
     const backToLibraryButton = $("#back-to-library");
+    const backToOverviewButton = $("#back-to-overview");
 
     const headCover = $("#head-cover");
     const headTitle = $("#head-title");
@@ -595,8 +607,11 @@
         $(`#${tab.getAttribute("aria-controls")}`).hidden = !selected;
       }
       if (name === "lyrics") fitLyrics();
+      backToOverviewButton.hidden = name === "overview" || tabsEl.hidden;
       if (focusField) {
-        const field = $(`#${focusField}`);
+        let field = $(`#${focusField}`);
+        // A published track's cover cannot be replaced: show the cover.
+        if (field && !field.offsetParent && focusField === "cover-drop") field = coverPreview.hidden ? coverLocked : coverPreview;
         field?.scrollIntoView({ block: "center" });
         field?.focus({ preventScroll: true });
       }
@@ -625,16 +640,21 @@
         why.className = "why";
         why.textContent = item.why;
         text.append(why);
+        // The whole row opens the tab (and field) where this is edited.
         const action = document.createElement("span");
-        if (!item.done && item.tab) {
-          const go = document.createElement("button");
-          go.type = "button";
-          go.className = "link-btn";
-          go.textContent = "Lägg till →";
-          go.addEventListener("click", () => selectTab(item.tab, { focusField: item.field }));
-          action.append(go);
-        }
+        action.className = "go";
+        // Audio, title and cover are fixed once a track is published.
+        const locked = selectedTrackPublished && ["audio", "title", "cover"].includes(item.key);
+        action.textContent = !item.done ? "Lägg till →" : locked ? "Visa →" : "Ändra →";
         li.append(mark, text, action);
+        li.tabIndex = 0;
+        li.setAttribute("role", "button");
+        li.setAttribute("aria-label", `${item.label}: ${action.textContent.replace(" →", "").toLowerCase()}`);
+        const open = () => selectTab(item.tab, { focusField: item.field });
+        li.addEventListener("click", open);
+        li.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
+        });
         return li;
       }));
     }
@@ -681,6 +701,7 @@
     function showEditorMode() {
       const hasAudio = audioValidated;
       startPanel.hidden = hasAudio;
+      if (!hasAudio) backToOverviewButton.hidden = true;
       metadataSection.hidden = !hasAudio;
       tabsEl.hidden = !hasAudio;
       publishButton.hidden = selectedTrackPublished || !hasAudio;
@@ -733,6 +754,7 @@
       refreshEditor();
       trackLibrary.hidden = true;
       trackEditor.hidden = false;
+      backToLibraryButton.hidden = trackEditor.hidden;
       window.scrollTo(0, 0);
       setMessage("");
     }
@@ -765,6 +787,7 @@
       coverPreview.hidden = true;
       publishResult.hidden = true;
       trackEditor.hidden = true;
+      backToLibraryButton.hidden = trackEditor.hidden;
       trackLibrary.hidden = false;
       loadTracks();
     }
@@ -776,6 +799,7 @@
       refreshEditor();
       trackLibrary.hidden = true;
       trackEditor.hidden = false;
+      backToLibraryButton.hidden = trackEditor.hidden;
       window.scrollTo(0, 0);
       setMessage("");
     }
@@ -1098,6 +1122,12 @@
     });
 
     newTrackButton.addEventListener("click", startNewTrack);
+
+    backToOverviewButton.addEventListener("click", () => {
+      selectTab("overview");
+      $("#tab-overview").focus();
+      window.scrollTo(0, 0);
+    });
 
     backToLibraryButton.addEventListener("click", () => {
       setMessage("");
