@@ -315,6 +315,9 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
 
 @container (min-width:900px) {
   #teh-design { --edge:max(58px,calc((100cqw - 1200px) / 2)); height:100dvh; overflow:hidden; }
+  /* The same cover-colour glow as the compact player panel, behind the
+     featured cover on the left; it fades to the page colour on the right. */
+  #teh-design { background:radial-gradient(110% 130% at 18% 35%, var(--cover-color) 0%, var(--cover-color) 20%, #111014 75%); transition:--cover-color .6s ease; }
   #teh-design > header { display:none; }
   #teh-design header, #teh-design #teh-player, #teh-design .full-bar { padding-inline:var(--edge); }
   #teh-design main { height:100dvh; padding:48px var(--edge) 24px; overflow:hidden; }

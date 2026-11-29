@@ -288,8 +288,10 @@ function showTrack(index, shouldPlay = false) {
   }
   mountFeatureAudio(track);
   // The panel's glow (see #teh-player in styles.css) takes the cover's colour.
-  if (track.color) document.querySelector("#teh-player").style.setProperty("--cover-color", track.color);
-  else document.querySelector("#teh-player").style.removeProperty("--cover-color");
+  // Set on the whole design so both the compact player panel and the desktop
+  // page background can use it (see --cover-color in styles.css).
+  if (track.color) document.querySelector("#teh-design").style.setProperty("--cover-color", track.color);
+  else document.querySelector("#teh-design").style.removeProperty("--cover-color");
   showEnergy(track);
   updateAudioProgress();
   setMediaSession(track);
