@@ -83,7 +83,7 @@ featureAudio.innerHTML = `
   <img class="feature-audio-art" alt="">
   <div class="feature-audio-controls">
     <button class="feature-audio-toggle cursor-interaction" type="button" aria-label="Play"><span aria-hidden="true">${PLAY_ICON}</span></button>
-    <input class="feature-audio-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Seek">
+    <span class="feature-seek-wrap"><canvas class="feature-wave" aria-hidden="true"></canvas><input class="feature-audio-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Seek"></span>
     <span class="feature-audio-time" aria-hidden="true">0:00 / 0:00</span>
   </div>`;
 const featureAudioArt = featureAudio.querySelector(".feature-audio-art");
@@ -116,7 +116,9 @@ let isPlaying = false;
 let isAdvancingAfterFinish = false;
 let hasPlayed = false;
 let playPending = false;
-const playerWave = document.querySelector("#teh-player-wave");
+// The waveform canvases: the compact player panel's and the desktop cover
+// player's. Only the one in the current layout has a size and gets drawn.
+const waveCanvases = [document.querySelector("#teh-player-wave"), featureAudio.querySelector(".feature-wave")].filter(Boolean);
 const energyCache = new Map();
 let currentEnergy = null;
 let sheetSlide = null;
@@ -344,13 +346,13 @@ function loadEnergy(url) {
 
 function showEnergy(track) {
   currentEnergy = null;
-  playerWave?.parentElement.classList.remove("has-wave");
-  if (!track?.energy || !playerWave) return;
+  for (const canvas of waveCanvases) canvas.parentElement.classList.remove("has-wave");
+  if (!track?.energy || !waveCanvases.length) return;
   const url = track.energy;
   loadEnergy(url).then((values) => {
     if (!values?.length || getCurrentTrack()?.energy !== url) return;
     currentEnergy = values;
-    playerWave.parentElement.classList.add("has-wave");
+    for (const canvas of waveCanvases) canvas.parentElement.classList.add("has-wave");
     updateAudioProgress();
   });
 }
@@ -359,15 +361,19 @@ const WAVE_BAR = 3;
 const WAVE_GAP = 2;
 
 function drawWave(progress) {
-  if (!currentEnergy || !playerWave || !playerWave.clientWidth) return;
+  if (!currentEnergy) return;
+  for (const canvas of waveCanvases) if (canvas.clientWidth) drawWaveOn(canvas, progress);
+}
+
+function drawWaveOn(canvas, progress) {
   const ratio = window.devicePixelRatio || 1;
-  const width = playerWave.clientWidth;
-  const height = playerWave.clientHeight;
-  if (playerWave.width !== Math.round(width * ratio) || playerWave.height !== Math.round(height * ratio)) {
-    playerWave.width = Math.round(width * ratio);
-    playerWave.height = Math.round(height * ratio);
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
   }
-  const context = playerWave.getContext("2d");
+  const context = canvas.getContext("2d");
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   context.clearRect(0, 0, width, height);
   const bars = Math.max(1, Math.floor((width + WAVE_GAP) / (WAVE_BAR + WAVE_GAP)));
@@ -388,7 +394,10 @@ function drawWave(progress) {
   }
 }
 
-if (playerWave && "ResizeObserver" in window) new ResizeObserver(() => updateAudioProgress()).observe(playerWave);
+if ("ResizeObserver" in window) {
+  const waveResize = new ResizeObserver(() => updateAudioProgress());
+  for (const canvas of waveCanvases) waveResize.observe(canvas);
+}
 
 function toggleCurrentTrack() {
   if (!getCurrentTrack()) return;
