@@ -133,12 +133,14 @@ function renderVersion() {
 
 function renderAbout() {
   const paragraphs = ARTIST_BIO.map((text) => `<p>${escapeHtml(text)}</p>`).join("\n        ");
+  const signature = ARTIST_PERSON ? `<p class="about-signature">— ${escapeHtml(ARTIST_PERSON)}, ${escapeHtml(ARTIST_NAME)}</p>` : "";
+  const linkClass = SOCIAL_LINKS.some(({ icon }) => !icon) ? "artist-links" : "social-links";
   return `<section class="about" id="about" aria-labelledby="about-title">
         <h2 id="about-title">About</h2>
         ${paragraphs}
-        <p class="about-signature">— ${escapeHtml(ARTIST_PERSON)}, ${escapeHtml(ARTIST_NAME)}</p>
-        <nav class="social-links" aria-label="Artist social links">
-          ${SOCIAL_LINKS.map(({ label, url, icon }) => `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHtml(label)}"><img src="${escapeHtml(icon)}" alt="${escapeHtml(label)}"></a>`).join("\n          ")}
+        ${signature}
+        <nav class="${linkClass}" aria-label="Artist social links">
+          ${SOCIAL_LINKS.map(({ label, url, icon }) => `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHtml(label)}">${icon ? `<img src="${escapeHtml(icon)}" alt="${escapeHtml(label)}">` : escapeHtml(label)}</a>`).join("\n          ")}
         </nav>
       </section>`;
 }
@@ -146,8 +148,17 @@ function renderAbout() {
 function renderTrackList(tracks) {
   const slugs = trackSlugs(tracks);
   const featured = tracks.find((track) => track.featured) || tracks.find((track) => track.cover) || tracks[0];
+  const title = ARTIST.taglineLines.length
+    ? `<p>${escapeHtml(ARTIST_NAME.toUpperCase())}</p><h1>${ARTIST.taglineLines.map(escapeHtml).join("<br> ")}</h1>`
+    : `<h1>${escapeHtml(ARTIST_NAME)}</h1>`;
+  const intro = `<div class="intro">${title}</div>
+    <h2 class="desktop-track-heading">Tracks</h2>`;
   if (!featured) {
-    return "";
+    return `<div class="desktop-right">
+      ${intro}
+      ${renderAbout()}
+      ${renderVersion()}
+    </div>`;
   }
 
   const featuredArt = escapeHtml(featured.cover || "");
@@ -163,9 +174,6 @@ function renderTrackList(tracks) {
         <button class="feature-discover cursor-interaction" id="teh-feature-discover" data-discover="${escapeHtml(featured.id)}" type="button" aria-label="Discover the story of ${featuredTitle}"${(featured.story || featured.lyrics) ? "" : " hidden"}>Discover the story <svg class="icon icon-inline" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
     </div>`;
-
-  const intro = `<div class="intro"><p>${escapeHtml(ARTIST_NAME.toUpperCase())}</p><h1>${ARTIST.taglineLines.map(escapeHtml).join("<br> ")}</h1></div>
-    <h2 class="desktop-track-heading">Tracks</h2>`;
 
   const rows = tracks.map((track) => {
     const title = escapeHtml(track.title);
@@ -222,8 +230,8 @@ function artistSchema() {
     url: SITE_URL,
     description: ARTIST_SUMMARY,
     genre: ARTIST.genres,
-    foundingLocation: { "@type": "Place", name: ARTIST_LOCATION },
-    member: { "@type": "Person", name: ARTIST_PERSON },
+    foundingLocation: ARTIST_LOCATION ? { "@type": "Place", name: ARTIST_LOCATION } : undefined,
+    member: ARTIST_PERSON ? { "@type": "Person", name: ARTIST_PERSON } : undefined,
     sameAs: ARTIST_SAME_AS
   };
 }
@@ -285,7 +293,7 @@ function recordingSchema(track, slug, { withLyrics = false } = {}) {
 
 function renderSchemaScript(graph) {
   return `<script id="music-schema" type="application/ld+json">
-${JSON.stringify({ "@context": "https://schema.org", "@graph": graph }, null, 2)}
+${JSON.stringify({ "@context": "https://schema.org", "@graph": graph }, null, 2).replace(/</g, "\\u003c")}
   </script>`;
 }
 
@@ -296,10 +304,10 @@ function renderMusicSchema(tracks) {
 }
 
 // The page title, the meta/Open Graph/Twitter tags, the home-screen tags
-// and the artist's accent colour, all from artists/<slug>/artist.json. The
+// and the artist's accent colour, from the resolved artist configuration. The
 // media origin is marked (data-media-base) so the app reads it from here.
 function renderArtistHead() {
-  const title = escapeHtml(`${ARTIST_NAME} – ${ARTIST.taglineLines.join(" ")}`);
+  const title = escapeHtml(ARTIST.taglineLines.length ? `${ARTIST_NAME} – ${ARTIST.taglineLines.join(" ")}` : ARTIST_NAME);
   const name = escapeHtml(ARTIST_NAME);
   const description = escapeHtml(ARTIST.description);
   const image = escapeHtml(absoluteUrl(ARTIST.ogImage));
@@ -318,12 +326,12 @@ function renderArtistHead() {
     `<meta property="og:description"\n    content="${description}" />`,
     `<meta property="og:type" content="website" />`,
     `<meta property="og:url" content="${site}" />`,
-    `<meta property="og:image" content="${image}" />`,
+    ...(image ? [`<meta property="og:image" content="${image}" />`] : []),
     ``,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${title}" />`,
     `<meta name="twitter:description"\n    content="${description}" />`,
-    `<meta name="twitter:image" content="${image}" />`,
+    ...(image ? [`<meta name="twitter:image" content="${image}" />`] : []),
     `<link rel="icon" href="/images/favicon.ico" sizes="any" />`,
     `<link rel="icon" href="/images/favicon-16.png" sizes="16x16" type="image/png" />`,
     `<link rel="icon" href="/images/favicon-32.png" sizes="32x32" type="image/png" />`,
@@ -361,7 +369,7 @@ function replaceGeneratedBlock(source, name, content) {
     throw new Error(`Missing generated block markers: ${start} / ${end}`);
   }
 
-  return source.replace(pattern, `${start}\n  ${content}\n  ${end}`);
+  return source.replace(pattern, () => `${start}\n  ${content}\n  ${end}`);
 }
 
 function loadTracks() {

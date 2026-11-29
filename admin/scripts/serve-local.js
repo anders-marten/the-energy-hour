@@ -1,9 +1,8 @@
 // Local dev server: wraps src/handler.js's handle() in real HTTP, so the
 // admin UI at http://127.0.0.1:4174 works end to end against
-// compose.local.yaml (run scripts/migrate-local.sh first). Sets the same
-// fixed local credentials migrate-local.sh and compose.local.yaml use, so
-// `npm run serve` works with no manual setup - only override an env var if
-// you need something different.
+// compose.local.yaml. Run scripts/migrate-local.sh, then
+// node admin/scripts/seed-local-admin.js to provision the local sign-in.
+// The server uses the same local database credentials as the migration.
 process.env.ADMIN_DATABASE_URL ||= "postgresql://energy_hour_app:apppw@127.0.0.1:5434/energy_hour";
 process.env.ADMIN_DATABASE_SSL ||= "off";
 process.env.ADMIN_S3_REGION ||= "us-east-1";
@@ -19,8 +18,6 @@ process.env.ADMIN_MEDIA_PUBLIC_BASE_URL ||= "http://127.0.0.1:8791/the-energy-ho
 // with --host - confirmed the literal IP address gets ERR_CONNECTION_REFUSED.
 process.env.ADMIN_SITE_BASE_URL ||= "http://localhost:5173";
 process.env.ADMIN_SESSION_SECRET ||= "local-dev-session-secret";
-process.env.ADMIN_EMAIL ||= "admin@example.com";
-process.env.ADMIN_PASSPHRASE ||= "local-dev-passphrase";
 process.env.ADMIN_LOCAL_DEV ||= "1";
 // ADMIN_TEM_SECRET_KEY is intentionally left unset: src/handler.js's
 // sendEmail() logs the sign-in code to this console instead of sending a

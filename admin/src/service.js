@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual, createHmac } from "node:crypto";
+import { createHash, randomInt, timingSafeEqual, createHmac } from "node:crypto";
 import { parseBuffer } from "music-metadata";
 import { imageSize } from "image-size";
 
@@ -22,11 +22,8 @@ const SUPPORTED_IMAGE_TYPES = ["jpg", "png", "webp"];
 
 export class ValidationError extends Error {}
 
-// Failed passphrase attempts allowed across all clients in a rolling window
-// before /api/login/start answers 429. Counted in admin_audit, not in
-// memory, so it holds across function instances and cannot be dodged by
-// spoofing X-Forwarded-For. There is a single admin, so a global limit is
-// fine: at worst an attacker delays the real sign-in by one window.
+// Failed passphrase attempts per email in a rolling window, shared across
+// all admin function instances through admin_audit.
 export const LOGIN_FAILURE_LIMIT = 10;
 export const LOGIN_FAILURE_WINDOW_MINUTES = 15;
 
@@ -68,31 +65,27 @@ export function securityHeaders({ adminOrigin, s3Endpoint, mediaOrigin = "https:
   };
 }
 
-function sha(value) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 export function constantTimeEqual(a, b) {
   const x = Buffer.from(String(a));
   const y = Buffer.from(String(b));
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-export function createSession(secret, email, now = Date.now()) {
-  const payload = Buffer.from(JSON.stringify({ email, exp: now + 8 * 60 * 60 * 1000 })).toString("base64url");
+export function createSession(secret, userId, now = Date.now()) {
+  const payload = Buffer.from(JSON.stringify({ userId, exp: now + 8 * 60 * 60 * 1000 })).toString("base64url");
   const signature = createHmac("sha256", secret).update(payload).digest("base64url");
   return `${payload}.${signature}`;
 }
 
 export function verifySession(secret, token, now = Date.now()) {
   if (!token) return null;
-  const [payload, signature] = token.split(".");
-  if (!payload || !signature) return null;
+  const [payload, signature, extra] = token.split(".");
+  if (!payload || !signature || extra !== undefined) return null;
   const expected = createHmac("sha256", secret).update(payload).digest("base64url");
   if (!constantTimeEqual(signature, expected)) return null;
   try {
     const value = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    return value.exp > now ? value : null;
+    return typeof value.userId === "string" && value.exp > now ? value : null;
   } catch {
     return null;
   }
@@ -251,10 +244,9 @@ export function assertValidUtf8Text(buffer) {
 }
 
 export function randomChallengeCode() {
-  const value = randomBytes(3).readUIntBE(0, 3) % 1000000;
-  return String(value).padStart(6, "0");
+  return String(randomInt(1000000)).padStart(6, "0");
 }
 
-export function challengeHash(code) {
-  return sha(String(code));
+export function challengeHash(secret, challengeId, code) {
+  return createHmac("sha256", secret).update("admin-code:" + challengeId + ":" + code).digest("hex");
 }

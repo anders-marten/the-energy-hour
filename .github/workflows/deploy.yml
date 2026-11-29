@@ -138,6 +138,20 @@ jobs:
         working-directory: admin
       - run: npm test
         working-directory: admin
+      - name: Start local database and object store
+        env:
+          ADMIN_OWNER_DATABASE_URL: postgresql://postgres:local-owner-password@127.0.0.1:5434/energy_hour
+        run: |
+          docker compose -f admin/compose.local.yaml up -d --wait
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8791/ && break; sleep 1; done
+          curl -s -o /dev/null http://127.0.0.1:8791/
+          psql "$ADMIN_OWNER_DATABASE_URL" -q -X -v ON_ERROR_STOP=1 -c "CREATE ROLE energy_hour_media_job_app LOGIN PASSWORD 'mediajobpw'"
+          admin/scripts/migrate-local.sh
+      - run: npm run test:integration
+        working-directory: admin
+        env:
+          ADMIN_TEST_OWNER_URL: postgresql://postgres:local-owner-password@127.0.0.1:5434/energy_hour
+          ADMIN_TEST_APP_URL: postgresql://energy_hour_app:apppw@127.0.0.1:5434/energy_hour
 
   # No deploy counterpart: the image is built and pushed manually with
   # media-job/scripts/build-and-push.sh (see deploy/infra/media-job.tf).
@@ -265,6 +279,16 @@ jobs:
           export PGSSLROOTCERT="$RUNNER_TEMP/admin-ca.pem"
           printf '%s\n' "$STATS_DATABASE_CA" > "$PGSSLROOTCERT"
           admin/scripts/migrate.sh
+      - name: Install admin dependencies for deploy check
+        run: npm ci --omit=dev --ignore-scripts
+        working-directory: admin
+      - name: Require configured superadmin
+        env:
+          ADMIN_OWNER_DATABASE_URL: ${{ secrets.STATS_OWNER_DATABASE_URL }}
+          ADMIN_SUPERADMIN_EMAIL: ${{ vars.ADMIN_SUPERADMIN_EMAIL }}
+        run: |
+          export PGSSLROOTCERT="$RUNNER_TEMP/admin-ca.pem"
+          node admin/scripts/bootstrap-superadmin.js --check
       - name: Package and deploy
         run: |
           admin/scripts/package.sh

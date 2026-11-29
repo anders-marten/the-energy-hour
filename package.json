@@ -9,6 +9,7 @@
     "dev": "vite",
     "prebuild": "npm run fetch:data",
     "build": "npm run generate:seo && vite build && npm run generate:site",
+    "build:profile": "node admin/scripts/build-artist-site.js",
     "preview": "vite preview",
     "generate:site": "node scripts/generate-site-files.js"
   },

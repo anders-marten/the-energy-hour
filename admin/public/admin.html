@@ -38,6 +38,8 @@
     :root { --topbar-h: 52px; }
     .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; height: var(--topbar-h); margin: -16px -16px 10px; padding: 0 16px; background: rgb(17 16 20 / 55%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
     .topbar h1 { flex: 1; }
+    #artist-picker { flex: 0 1 190px; min-width: 0; }
+    #artist-choice { margin: 0; padding: 6px 8px; }
     #message { min-height: 1.4em; margin: 0 0 10px; color: var(--muted); }
     #message.error { color: var(--bad); }
     /* Slightly see-through, so the background glow tints the cards. */
@@ -151,6 +153,13 @@
       [role="tabpanel"], .start { padding-inline: 14px !important; }
     }
 
+    .artist-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .artist-actions[hidden] { display: none; }
+    #artist-dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 18px; color: var(--text); background: var(--field); }
+    #artist-dialog::backdrop { background: rgb(0 0 0 / 65%); }
+    #artist-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    #artist-error { color: var(--bad); }
+
     /* Login */
     #login { max-width: 420px; margin: 40px auto 0; padding: 18px; }
     #login h2 { margin-bottom: 4px; }
@@ -162,6 +171,10 @@
   <div class="topbar">
     <button id="back-to-library" class="btn" type="button" hidden>← Låtar</button>
     <h1>The Energy Hour <span>Admin</span></h1>
+    <div id="artist-picker" hidden>
+      <label class="sr-only" for="artist-choice">Artist</label>
+      <select id="artist-choice"></select>
+    </div>
     <button id="logout" class="btn btn-quiet" type="button" hidden>Logga ut</button>
   </div>
   <p id="message" role="status"></p>
@@ -191,6 +204,10 @@
           <h2>Låtar <span class="count" id="track-count"></span></h2>
           <button id="new-track" class="btn btn-primary" type="button">+ Ny låt</button>
         </div>
+        <div id="artist-actions" class="artist-actions" hidden>
+          <button id="create-artist" class="btn" type="button">Ny artist</button>
+          <button id="edit-artist" class="btn" type="button">Redigera artist</button>
+        </div>
         <label for="track-search" class="sr-only">Sök låt</label>
         <input id="track-search" class="search" type="search" placeholder="Sök titel" autocomplete="off">
         <div class="filters" role="group" aria-label="Visa">
@@ -213,6 +230,7 @@
           <img class="cover" id="head-cover" alt="">
           <div class="editor-title">
             <strong id="head-title">Ny låt</strong>
+            <span id="head-artist" class="sub"></span>
             <span><span class="badge draft" id="head-status">Utkast</span><span id="global-state" class="save-state" aria-live="polite"></span></span>
           </div>
           <button id="publish" class="btn btn-primary" type="button" disabled>Publicera</button>
@@ -327,6 +345,37 @@
     </div>
   </section>
 
+  <dialog id="artist-dialog" class="card" aria-labelledby="artist-dialog-title">
+    <h2 id="artist-dialog-title">Artistprofil</h2>
+    <form id="artist-form">
+      <label for="artist-name">Namn</label>
+      <input id="artist-name" name="name" required maxlength="120" autofocus>
+      <div class="field-grid">
+        <div>
+          <label for="artist-slug">Slug</label>
+          <input id="artist-slug" name="slug" required maxlength="63" spellcheck="false">
+        </div>
+        <div>
+          <label for="artist-subdomain">Subdomän på trakks.org</label>
+          <input id="artist-subdomain" name="subdomain" maxlength="63" spellcheck="false">
+        </div>
+      </div>
+      <label for="artist-tagline">Tagline</label>
+      <input id="artist-tagline" name="tagline" maxlength="200">
+      <label for="artist-bio">Biografi</label>
+      <textarea id="artist-bio" name="bio" maxlength="10000"></textarea>
+      <label for="artist-links">Länkar, en https-adress per rad</label>
+      <textarea id="artist-links" name="links" spellcheck="false"></textarea>
+      <label for="artist-accent">Accentfärg</label>
+      <input id="artist-accent" name="accent_color" maxlength="7" placeholder="#ffa733" spellcheck="false">
+      <p id="artist-error" role="alert" hidden></p>
+      <footer>
+        <button id="artist-cancel" class="btn" type="button">Avbryt</button>
+        <button id="artist-save" class="btn btn-primary" type="submit">Spara</button>
+      </footer>
+    </form>
+  </dialog>
+
   <script>
     const MEDIA_BASE = "https://media.the-energy-hour.com";
     // A transparent pixel for covers that are missing or not processed yet:
@@ -336,12 +385,6 @@
       img.onerror = () => { img.onerror = null; img.src = BLANK_IMAGE; };
       img.src = url || BLANK_IMAGE;
     }
-    // The public site this admin publishes to: the-energy-hour.com in
-    // production (admin.<site>), the local Vite dev server otherwise.
-    const SITE_BASE = location.hostname.startsWith("admin.")
-      ? `https://${location.hostname.slice("admin.".length)}`
-      : "http://localhost:5173";
-
     const $ = (selector) => document.querySelector(selector);
 
     // The background glow: the cover colour of a random track. Colours are
@@ -361,6 +404,17 @@
     const login = $("#login");
     const app = $("#app");
     const logoutButton = $("#logout");
+    const artistPicker = $("#artist-picker");
+    const artistChoice = $("#artist-choice");
+    const headArtist = $("#head-artist");
+    const artistActions = $("#artist-actions");
+    const createArtistButton = $("#create-artist");
+    const editArtistButton = $("#edit-artist");
+    const artistDialog = $("#artist-dialog");
+    const artistForm = $("#artist-form");
+    const artistError = $("#artist-error");
+    const artistSaveButton = $("#artist-save");
+    const artistCancelButton = $("#artist-cancel");
     const trackLibrary = $("#track-library");
     const trackEditor = $("#track-editor");
     const trackList = $("#track-list");
@@ -455,6 +509,21 @@
     let titleConfirmedValue = null;
     let allTracks = [];
     let activeFilter = "all";
+    let artists = [];
+    let selectedArtist = null;
+    let pendingTrackWork = 0;
+    let trackListRequest = 0;
+    let editingArtistId = null;
+    let savingArtist = false;
+
+    function beginTrackWork() {
+      pendingTrackWork++;
+      artistChoice.disabled = true;
+      return () => {
+        pendingTrackWork--;
+        artistChoice.disabled = pendingTrackWork > 0;
+      };
+    }
 
     function setMessage(text, isError = false) {
       message.textContent = text;
@@ -462,26 +531,143 @@
     }
 
     async function api(path, options = {}) {
-      const response = await fetch(path, options);
-      const body = await response.text();
-      let data = {};
-      try { data = body ? JSON.parse(body) : {}; } catch {}
-      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-      return data;
+      const isTrackRequest = path === "/api/tracks" || path.startsWith("/api/tracks/");
+      const writesTrack = isTrackRequest && options.method && options.method !== "GET";
+      const finish = writesTrack ? beginTrackWork() : null;
+      try {
+        if (isTrackRequest) {
+          if (!selectedArtist) throw new Error("Välj en artist.");
+          const headers = new Headers(options.headers);
+          headers.set("X-Artist-Id", selectedArtist.id);
+          options = { ...options, headers };
+        }
+        const response = await fetch(path, options);
+        const body = await response.text();
+        let data = {};
+        try { data = body ? JSON.parse(body) : {}; } catch {}
+        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        return data;
+      } finally {
+        finish?.();
+      }
     }
 
-    function showApp() {
-      login.hidden = true;
-      app.hidden = false;
-      logoutButton.hidden = false;
+    function renderArtistOptions() {
+      artistChoice.replaceChildren(...artists.map((artist) => new Option(artist.name, artist.id)));
+      artistChoice.value = selectedArtist.id;
     }
+
+    function selectArtist(artist) {
+      selectedArtist = artist;
+      artistPicker.hidden = false;
+      artistChoice.value = artist.id;
+      allTracks = [];
+      trackSearch.value = "";
+      editArtistButton.disabled = false;
+      newTrackButton.disabled = false;
+      filterButtons.find((button) => button.dataset.filter === "all")?.click();
+      setMessage("");
+      resetForm();
+    }
+
+    async function showApp(user) {
+      ({ artists } = await api("/api/artists"));
+      selectedArtist = artists.find((artist) => artist.slug === "the-energy-hour") || artists[0];
+      const canManageArtists = user.role === "superadmin";
+      login.hidden = true;
+      logoutButton.hidden = false;
+      app.hidden = !selectedArtist && !canManageArtists;
+      artistActions.hidden = !canManageArtists;
+      artistPicker.hidden = !selectedArtist;
+      if (!selectedArtist) {
+        editArtistButton.disabled = true;
+        newTrackButton.disabled = true;
+        setMessage("Kontot har ingen tilldelad artist.");
+        return;
+      }
+      renderArtistOptions();
+      resetForm();
+    }
+
+    artistChoice.addEventListener("change", () => {
+      const next = artists.find((artist) => artist.id === artistChoice.value);
+      if (pendingTrackWork || !next) {
+        artistChoice.value = selectedArtist.id;
+        return;
+      }
+      selectArtist(next);
+    });
+
+    async function openArtistDialog(artistId = null) {
+      if (pendingTrackWork || artistDialog.open) return;
+      const finish = beginTrackWork();
+      try {
+        const profile = artistId ? (await api("/api/artists/" + artistId)).artist : {};
+        editingArtistId = artistId;
+        $("#artist-dialog-title").textContent = artistId ? "Redigera artist" : "Ny artist";
+        for (const field of ["name", "slug", "subdomain", "tagline", "bio", "accent_color"]) {
+          artistForm.elements.namedItem(field).value = profile[field] ?? "";
+        }
+        artistForm.elements.namedItem("slug").readOnly = Boolean(artistId);
+        artistForm.elements.namedItem("links").value = (profile.links ?? []).join("\n");
+        artistError.hidden = true;
+        artistDialog.showModal();
+      } catch (error) {
+        setMessage(error.message, true);
+      } finally {
+        finish();
+      }
+    }
+
+    createArtistButton.addEventListener("click", () => openArtistDialog());
+    editArtistButton.addEventListener("click", () => openArtistDialog(selectedArtist.id));
+    artistCancelButton.addEventListener("click", () => artistDialog.close());
+    artistDialog.addEventListener("cancel", (event) => {
+      if (savingArtist) event.preventDefault();
+    });
+    artistForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (savingArtist) return;
+      savingArtist = true;
+      artistSaveButton.disabled = true;
+      artistCancelButton.disabled = true;
+      artistError.hidden = true;
+      try {
+        const profile = Object.fromEntries(new FormData(artistForm));
+        profile.links = profile.links.split(/\r?\n/).map((link) => link.trim()).filter(Boolean);
+        const path = editingArtistId ? "/api/artists/" + editingArtistId : "/api/artists";
+        const { artist } = await api(path, {
+          method: editingArtistId ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(profile)
+        });
+        const current = artists.find((entry) => entry.id === artist.id);
+        const choice = { id: artist.id, name: artist.name, slug: artist.slug, site_url: current?.site_url ?? null };
+        artists = [...artists.filter((entry) => entry.id !== choice.id), choice]
+          .sort((a, b) => a.name.localeCompare(b.name, "sv"));
+        selectedArtist = choice;
+        renderArtistOptions();
+        artistDialog.close();
+        selectArtist(choice);
+        setMessage("Artistprofilen sparades.");
+      } catch (error) {
+        artistError.textContent = error.message;
+        artistError.hidden = false;
+      } finally {
+        savingArtist = false;
+        artistSaveButton.disabled = false;
+        artistCancelButton.disabled = false;
+      }
+    });
 
     async function session() {
+      let user;
       try {
-        await api("/api/session");
-        showApp();
-        await loadTracks();
-      } catch {}
+        user = await api("/api/session");
+      } catch {
+        return;
+      }
+      try { await showApp(user); } catch (error) { setMessage(error.message, true); }
     }
 
     function mediaUrl(key) {
@@ -534,8 +720,10 @@
     // position in playlist.json), with drafts and tracks not yet in the
     // playlist first, newest first.
     async function loadTracks() {
+      const request = ++trackListRequest;
       try {
         const data = await api("/api/tracks");
+        if (request !== trackListRequest) return;
         const position = (track) => (track.playlist_position ?? -1);
         const colours = [...new Set(data.tracks.map((track) => track.cover_color).filter(Boolean))];
         if (!storedColours().length) pickGlowColour(colours);
@@ -546,7 +734,7 @@
         });
         renderTrackList();
       } catch (error) {
-        setMessage(error.message, true);
+        if (request === trackListRequest) setMessage(error.message, true);
       }
     }
 
@@ -602,8 +790,8 @@
 
         const link = document.createElement("a");
         link.className = "app-link";
-        if (track.submitted_at) {
-          link.href = `${SITE_BASE}/?track=${encodeURIComponent(track.id)}`;
+        if (track.submitted_at && selectedArtist.site_url) {
+          link.href = `${selectedArtist.site_url}/?track=${encodeURIComponent(track.id)}`;
           link.target = "_blank";
           link.rel = "noopener";
           link.textContent = "Appen ↗";
@@ -714,9 +902,13 @@
       headStatus.className = `badge ${status.kind}`;
       headStatus.textContent = status.label;
       showImage(headCover, mediaUrl(currentTrack.cover_object_key || currentTrack.thumbnail_object_key));
-      seeLinks.hidden = !currentTrack.submitted_at;
-      headAppLink.href = `${SITE_BASE}/?track=${encodeURIComponent(currentTrack.id || "")}`;
-      headPageLink.href = `${SITE_BASE}/tracks/${encodeURIComponent(currentTrack.slug || "")}/`;
+      headArtist.textContent = selectedArtist.name;
+      const siteUrl = selectedArtist.site_url;
+      seeLinks.hidden = !currentTrack.submitted_at || !siteUrl;
+      if (siteUrl) {
+        headAppLink.href = `${siteUrl}/?track=${encodeURIComponent(currentTrack.id || "")}`;
+        headPageLink.href = `${siteUrl}/tracks/${encodeURIComponent(currentTrack.slug || "")}/`;
+      }
       headPageLink.hidden = !currentTrack.slug;
       updatePublishButton();
     }
@@ -892,6 +1084,7 @@
 
     async function handleAudioFile(file) {
       if (!file) return;
+      const finish = beginTrackWork();
       try {
         setMessage("Laddar upp ljudfil...");
         const validated = await uploadAndValidate("audio", file, audioProgress);
@@ -933,11 +1126,14 @@
           : `Ljudfilen är validerad${seconds}. Skriv en titel för att kunna publicera.`);
       } catch (error) {
         setMessage(error.message, true);
+      } finally {
+        finish();
       }
     }
 
     async function handleCoverFile(file) {
       if (!file) return;
+      const finish = beginTrackWork();
       try {
         coverPreview.onerror = null;
         coverPreview.src = URL.createObjectURL(file);
@@ -955,6 +1151,8 @@
       } catch (error) {
         setGlobalState(error.message, "error");
         setMessage(error.message, true);
+      } finally {
+        finish();
       }
     }
 
@@ -1128,6 +1326,7 @@
     // ---- Publish, discard, delete ----
 
     publishButton.addEventListener("click", async () => {
+      const finish = beginTrackWork();
       try {
         publishButton.disabled = true;
         setGlobalState("Publicerar…");
@@ -1136,10 +1335,15 @@
         currentTrack.submitted_at = new Date().toISOString();
         currentTrack.status = "processing";
         publishResult.hidden = false;
-        publishResult.replaceChildren(
-          document.createTextNode("Publicerad och syns i appen. Ljud och omslag bearbetas i bakgrunden, och låtsidan byggs inom ungefär 15 minuter. "),
-          Object.assign(document.createElement("a"), { href: data.url, target: "_blank", rel: "noopener", textContent: "Öppna i appen ↗" })
-        );
+        publishResult.textContent = selectedArtist.slug === "the-energy-hour"
+          ? "Publicerad och syns i appen. Ljud och omslag bearbetas i bakgrunden, och låtsidan byggs inom ungefär 15 minuter."
+          : "Publicerad. Ljud och omslag bearbetas i bakgrunden.";
+        if (data.url) {
+          const link = Object.assign(document.createElement("a"), {
+            href: data.url, target: "_blank", rel: "noopener", textContent: "Öppna i appen ↗"
+          });
+          publishResult.append(" ", link);
+        }
         setGlobalState("✓ Publicerad", "is-saved");
         showEditorMode();
         refreshEditor();
@@ -1149,6 +1353,8 @@
         setGlobalState(error.message, "error");
         setMessage(error.message, true);
         publishButton.disabled = false;
+      } finally {
+        finish();
       }
     });
 
@@ -1227,8 +1433,7 @@
           body: JSON.stringify({ challengeId: $("#challenge").value, code: $("#code").value })
         });
         setMessage("");
-        showApp();
-        resetForm();
+        await showApp(await api("/api/session"));
       } catch (error) { setMessage(error.message, true); }
     });
 

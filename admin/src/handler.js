@@ -4,10 +4,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
-  MAX_BODY_BYTES, constantTimeEqual, createSession, verifySession, validateTrackUpdate, randomChallengeCode, challengeHash,
+  MAX_BODY_BYTES, createSession, verifySession, validateTrackUpdate, randomChallengeCode, challengeHash,
   ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer,
   securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES
 } from "./service.js";
+import { verifyPassphrase } from "./passphrase.js";
+import { validateArtistProfile } from "./artist-profile.js";
 
 const { LEGACY_ARTIST, playlistKey, playlistLock, lyricsLocation, writePlaylist } = await import(
   existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
@@ -87,21 +89,27 @@ function getS3() {
   return s3;
 }
 
-function cookieToken(event) {
+const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+async function auth(event) {
   const raw = String(event.headers?.cookie || event.headers?.Cookie || "");
   const match = raw.match(/(?:^|;\s*)the_energy_hour_admin=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : "";
-}
-
-function auth(event) {
-  return verifySession(required("ADMIN_SESSION_SECRET"), cookieToken(event));
+  if (!match) return null;
+  let token;
+  try { token = decodeURIComponent(match[1]); } catch { return null; }
+  const session = verifySession(required("ADMIN_SESSION_SECRET"), token);
+  if (!session || !UUID_PATTERN.test(session.userId)) return null;
+  const { rows: [user] } = await getPool().query(
+    "SELECT id, email, role FROM energy_hour.admin_user WHERE id=$1", [session.userId]
+  );
+  return user;
 }
 
 async function sendEmail(email, code) {
   // Locally, serve-local.js never sets this secret (only production has it,
   // via Terraform), so the sign-in code is just logged for the operator to
   // read instead of actually being emailed.
-  if (!process.env.ADMIN_TEM_SECRET_KEY) {
+  if (process.env.ADMIN_LOCAL_DEV && !process.env.ADMIN_TEM_SECRET_KEY) {
     console.log(`[local dev] sign-in code for ${email}: ${code}`);
     return;
   }
@@ -131,37 +139,50 @@ async function loginStart(event) {
   let input;
   try { input = JSON.parse(bytes.toString("utf8")); } catch { return json(400, { error: "Invalid JSON." }); }
 
-  const email = String(input.email || "").trim().toLowerCase();
-  const passphrase = String(input.passphrase || "");
-  const allowedEmail = String(process.env.ADMIN_EMAIL || "").trim().toLowerCase();
-
-  const { rows: [{ failures }] } = await getPool().query(
-    `SELECT count(*)::int AS failures FROM energy_hour.admin_audit
-      WHERE action='login-denied' AND created_at > now() - make_interval(mins => $1)`,
-    [LOGIN_FAILURE_WINDOW_MINUTES]
-  );
-  if (loginThrottled(failures)) {
-    return json(429, { error: "Too many attempts. Try again later." }, { "Retry-After": String(LOGIN_FAILURE_WINDOW_MINUTES * 60) });
-  }
-
-  if (!allowedEmail || !constantTimeEqual(email, allowedEmail) || !constantTimeEqual(passphrase, required("ADMIN_PASSPHRASE"))) {
-    await getPool().query("INSERT INTO energy_hour.admin_audit(id,action) VALUES($1,'login-denied')", [randomUUID()]);
-    return json(401, { error: "Sign-in denied." });
-  }
-
-  const code = randomChallengeCode();
+  const email = String(input?.email || "").trim().toLowerCase();
+  const passphrase = String(input?.passphrase || "");
+  const emailHash = createHash("sha256").update(email).digest("hex");
   const id = randomUUID();
-  await getPool().query(
-    `INSERT INTO energy_hour.admin_login_challenge(id,email_hash,code_hash,expires_at)
-     VALUES ($1,$2,$3,now()+interval '10 minutes')`,
-    [id, createHashEmail(email), challengeHash(code)]
-  );
+  const code = randomChallengeCode();
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    // Serialize the failure check and audit insert for one email across instances.
+    await client.query("SELECT pg_advisory_xact_lock(132, hashtext($1))", [emailHash]);
+    const { rows: [{ failures }] } = await client.query(
+      "SELECT count(*)::int AS failures FROM energy_hour.admin_audit " +
+      "WHERE action='login-denied' AND login_email_hash=$1 AND created_at > now() - make_interval(mins => $2)",
+      [emailHash, LOGIN_FAILURE_WINDOW_MINUTES]
+    );
+    if (loginThrottled(failures)) {
+      await client.query("ROLLBACK");
+      return json(429, { error: "Too many attempts. Try again later." }, { "Retry-After": String(LOGIN_FAILURE_WINDOW_MINUTES * 60) });
+    }
+    const { rows: [user] } = await client.query(
+      "SELECT id, passphrase_hash FROM energy_hour.admin_user WHERE email=$1", [email]
+    );
+    if (!await verifyPassphrase(passphrase, user?.passphrase_hash)) {
+      await client.query(
+        "INSERT INTO energy_hour.admin_audit(id,action,login_email_hash) VALUES($1,'login-denied',$2)",
+        [randomUUID(), emailHash]
+      );
+      await client.query("COMMIT");
+      return json(401, { error: "Sign-in denied." });
+    }
+    await client.query(
+      "INSERT INTO energy_hour.admin_login_challenge(id,user_id,email_hash,code_hash,expires_at) " +
+      "VALUES ($1,$2,$3,$4,now()+interval '10 minutes')",
+      [id, user.id, emailHash, challengeHash(required("ADMIN_SESSION_SECRET"), id, code)]
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
   await sendEmail(email, code);
   return json(200, { challengeId: id });
-}
-
-function createHashEmail(email) {
-  return createHash("sha256").update(email).digest("hex");
 }
 
 async function loginVerify(event) {
@@ -169,28 +190,33 @@ async function loginVerify(event) {
   if (bytes.length > MAX_BODY_BYTES) return json(413, { error: "Request too large." });
   let input;
   try { input = JSON.parse(bytes.toString("utf8")); } catch { return json(400, { error: "Invalid JSON." }); }
-  const id = String(input.challengeId || "");
-  const code = String(input.code || "");
-  if (!/^[0-9a-f-]{36}$/i.test(id) || !/^\d{6}$/.test(code)) return json(400, { error: "Invalid sign-in challenge." });
 
-  const { rows } = await getPool().query(
-    `SELECT email_hash, code_hash, expires_at, attempts, consumed_at
-       FROM energy_hour.admin_login_challenge WHERE id=$1`,
-    [id]
+  const id = String(input?.challengeId || "");
+  const code = String(input?.code || "");
+  if (!UUID_PATTERN.test(id) || !/^\d{6}$/.test(code)) return json(400, { error: "Invalid sign-in challenge." });
+
+  const secret = required("ADMIN_SESSION_SECRET");
+  // One update reserves an attempt or consumes the challenge. Parallel
+  // requests cannot redeem the same code twice or bypass the attempt cap.
+  const { rows: [challenge] } = await getPool().query(
+    "UPDATE energy_hour.admin_login_challenge " +
+    "SET attempts=attempts + CASE WHEN code_hash=$2 THEN 0 ELSE 1 END, " +
+    "consumed_at=CASE WHEN code_hash=$2 THEN now() ELSE NULL END " +
+    "WHERE id=$1 AND user_id IS NOT NULL AND consumed_at IS NULL AND expires_at > now() AND attempts < 5 " +
+    "RETURNING user_id, consumed_at",
+    [id, challengeHash(secret, id, code)]
   );
-  const challenge = rows[0];
-  if (!challenge || challenge.consumed_at || new Date(challenge.expires_at).getTime() <= Date.now()) {
-    return json(401, { error: "Sign-in challenge expired." });
+  if (!challenge) {
+    const { rowCount } = await getPool().query(
+      "SELECT 1 FROM energy_hour.admin_login_challenge " +
+      "WHERE id=$1 AND user_id IS NOT NULL AND consumed_at IS NULL AND expires_at > now() AND attempts >= 5", [id]
+    );
+    return rowCount
+      ? json(429, { error: "Too many attempts." })
+      : json(401, { error: "Sign-in challenge expired." });
   }
-  if (challenge.attempts >= 5) return json(429, { error: "Too many attempts." });
-
-  if (!constantTimeEqual(challenge.code_hash, challengeHash(code))) {
-    await getPool().query("UPDATE energy_hour.admin_login_challenge SET attempts=attempts+1 WHERE id=$1", [id]);
-    return json(401, { error: "Sign-in denied." });
-  }
-
-  await getPool().query("UPDATE energy_hour.admin_login_challenge SET consumed_at=now() WHERE id=$1", [id]);
-  const session = createSession(required("ADMIN_SESSION_SECRET"), String(process.env.ADMIN_EMAIL || "").trim().toLowerCase());
+  if (!challenge.consumed_at) return json(401, { error: "Sign-in denied." });
+  const session = createSession(secret, challenge.user_id);
   // Secure requires HTTPS; serve-local.js runs over plain HTTP, so browsers
   // would otherwise refuse to store the cookie there.
   const secure = process.env.ADMIN_LOCAL_DEV ? "" : " Secure;";
@@ -199,7 +225,77 @@ async function loginVerify(event) {
   });
 }
 
-async function listTracks() {
+function artistSiteUrl(artist) {
+  const value = artist.slug === LEGACY_ARTIST
+    ? process.env.ADMIN_SITE_BASE_URL || artist.site_url
+    : artist.site_url;
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
+  return ["http:", "https:"].includes(url.protocol) ? url.origin + url.pathname.replace(/\/+$/, "") : null;
+}
+
+async function accessibleArtists(user, artistId = null) {
+  const { rows } = await getPool().query(
+    "SELECT a.id, a.slug, a.name, a.site_url FROM energy_hour.artist a " +
+    "WHERE ($1::uuid IS NULL OR a.id=$1) AND ($2::boolean OR EXISTS (" +
+    "SELECT 1 FROM energy_hour.admin_membership m WHERE m.user_id=$3 AND m.artist_id=a.id)) " +
+    "ORDER BY a.name, a.id",
+    [artistId, user.role === "superadmin", user.id]
+  );
+  return rows;
+}
+
+async function listArtists(user) {
+  const artists = await accessibleArtists(user);
+  return json(200, { artists: artists.map((artist) => ({ ...artist, site_url: artistSiteUrl(artist) })) });
+}
+
+const ARTIST_PROFILE_COLUMNS = "id, name, slug, subdomain, tagline, bio, links, accent_color";
+
+async function manageArtist(event, method, artistId, user) {
+  if (user.role !== "superadmin") return json(403, { error: "Bara superadmin kan hantera artister." });
+  if (artistId && !UUID_PATTERN.test(artistId)) return json(404, { error: "Artisten finns inte." });
+
+  if (method === "GET") {
+    const { rows: [artist] } = await getPool().query(
+      "SELECT " + ARTIST_PROFILE_COLUMNS + " FROM energy_hour.artist WHERE id=$1", [artistId]
+    );
+    return artist ? json(200, { artist }) : json(404, { error: "Artisten finns inte." });
+  }
+
+  const bytes = decodeBody(event);
+  if (bytes.length > MAX_BODY_BYTES) return json(413, { error: "Request too large." });
+  let input;
+  try { input = JSON.parse(bytes.toString("utf8")); } catch { return json(400, { error: "Invalid JSON." }); }
+  let profile;
+  try { profile = validateArtistProfile(input); } catch (error) { return json(400, { error: error.message }); }
+
+  const fields = [profile.name, profile.subdomain, profile.tagline, profile.bio, profile.links, profile.accent_color];
+  try {
+    if (method === "POST") {
+      const { rows: [artist] } = await getPool().query(
+        "INSERT INTO energy_hour.artist(id,slug,name,subdomain,tagline,bio,links,accent_color) " +
+        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING " + ARTIST_PROFILE_COLUMNS,
+        [randomUUID(), profile.slug, ...fields]
+      );
+      return json(201, { artist });
+    }
+    const { rows: [artist] } = await getPool().query(
+      "UPDATE energy_hour.artist SET name=$3, subdomain=$4, tagline=$5, bio=$6, links=$7, accent_color=$8 " +
+      "WHERE id=$1 AND slug=$2 RETURNING " + ARTIST_PROFILE_COLUMNS, [artistId, profile.slug, ...fields]
+    );
+    if (artist) return json(200, { artist });
+    const { rowCount } = await getPool().query("SELECT 1 FROM energy_hour.artist WHERE id=$1", [artistId]);
+    return rowCount
+      ? json(409, { error: "Sluggen kan inte ändras efter att artisten har skapats." })
+      : json(404, { error: "Artisten finns inte." });
+  } catch (error) {
+    if (error.code === "23505") return json(409, { error: "Sluggen eller subdomänen används redan." });
+    throw error;
+  }
+}
+
+async function listTracks(artist) {
   const { rows } = await getPool().query(`
     SELECT t.*, a.slug AS artist_slug,
       coalesce((SELECT json_object_agg(platform,url) FROM energy_hour.track_link l WHERE l.track_id=t.id),'{}'::json) AS links,
@@ -207,16 +303,15 @@ async function listTracks() {
     FROM energy_hour.track t
     JOIN energy_hour.artist a ON a.id=t.artist_id
     LEFT JOIN energy_hour.track_release r ON r.track_id=t.id
-    ORDER BY t.created_at DESC`);
+    WHERE t.artist_id=$1
+    ORDER BY t.created_at DESC`, [artist.id]);
   // Each track's position in the published playlist.json, so the admin
   // lists tracks in the same order as the app. Best effort: the list still
   // works (in creation order) if the playlist cannot be read.
   const bucket = required("ADMIN_MEDIA_BUCKET");
-  for (const [slug, artistTracks] of Map.groupBy(rows, (row) => row.artist_slug)) {
-    const playlist = await fetchCurrentPlaylist(bucket, playlistKey(slug)).catch(() => []);
-    const positions = new Map(playlist.map((entry, index) => [entry.id, index]));
-    for (const row of artistTracks) row.playlist_position = positions.get(row.id) ?? null;
-  }
+  const playlist = await fetchCurrentPlaylist(bucket, playlistKey(artist.slug)).catch(() => []);
+  const positions = new Map(playlist.map((entry, index) => [entry.id, index]));
+  for (const row of rows) row.playlist_position = positions.get(row.id) ?? null;
   return json(200, { tracks: rows });
 }
 
@@ -225,14 +320,14 @@ async function listTracks() {
 // instant a file is picked, before any metadata exists. Title and
 // everything else is filled in afterwards via PATCH /api/tracks/:id - see
 // docs/TRACK_UPLOAD_PLAN.md, "Uploadflödet".
-async function createTrack() {
+async function createTrack(artist) {
   const id = randomUUID();
-  await getPool().query("INSERT INTO energy_hour.track(id,status) VALUES ($1,'draft')", [id]);
+  await getPool().query("INSERT INTO energy_hour.track(id,status,artist_id) VALUES ($1,'draft',$2)", [id, artist.id]);
   await getPool().query(
     "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'create-track',$2)",
     [randomUUID(), id]
   );
-  return json(201, { track: { id, status: "draft" } });
+  return json(201, { track: { id, artist_id: artist.id, status: "draft" } });
 }
 
 async function updateTrack(event, trackId) {
@@ -538,7 +633,7 @@ async function publishTrackEntry(trackId) {
   }
 }
 
-async function submitTrack(trackId) {
+async function submitTrack(trackId, artist) {
   const { rows } = await getPool().query(
     "SELECT title, slug, audio_object_key, submitted_at FROM energy_hour.track WHERE id=$1",
     [trackId]
@@ -559,14 +654,14 @@ async function submitTrack(trackId) {
   // retry after a timeout just re-runs the same merge-and-write.
   await publishTrackEntry(trackId);
 
-  const siteBaseUrl = process.env.ADMIN_SITE_BASE_URL || "https://the-energy-hour.com";
+  const siteBaseUrl = artistSiteUrl(artist);
   // Not /tracks/<slug>/ - that URL is now a minimal, standalone content
   // page (see scripts/generate-site-files.js), not the interactive app, so
   // it would no longer actually open the player. /?track=<id> always does:
   // src/app.js's resolveInitialTrackIndex() matches it against the
   // freshly-fetched playlist.json regardless of whether this track's own
   // build-time page exists yet.
-  return json(200, { ok: true, url: `${siteBaseUrl}/?track=${encodeURIComponent(trackId)}` });
+  return json(200, { ok: true, url: siteBaseUrl ? `${siteBaseUrl}/?track=${encodeURIComponent(trackId)}` : null });
 }
 
 async function uploadUrl(event, trackId) {
@@ -748,22 +843,46 @@ async function route(event) {
   if (method === "POST" && path === "/api/login/start") return loginStart(event);
   if (method === "POST" && path === "/api/login/verify") return loginVerify(event);
 
-  const session = auth(event);
-  if (!session) return json(401, { error: "Sign in required." });
-  if (method === "GET" && path === "/api/session") return json(200, { ok: true, email: session.email });
-  if (method === "GET" && path === "/api/tracks") return listTracks();
-  if (method === "POST" && path === "/api/tracks") return createTrack();
-  const trackMatch = path.match(/^\/api\/tracks\/([^/]+)$/);
-  if (method === "PATCH" && trackMatch) return updateTrack(event, trackMatch[1]);
-  if (method === "DELETE" && trackMatch) return deleteTrack(trackMatch[1]);
-  const submitMatch = path.match(/^\/api\/tracks\/([^/]+)\/submit$/);
-  if (method === "POST" && submitMatch) return submitTrack(submitMatch[1]);
-  const uploadMatch = path.match(/^\/api\/tracks\/([^/]+)\/upload-url$/);
-  if (method === "POST" && uploadMatch) return uploadUrl(event, uploadMatch[1]);
-  const uploadedMatch = path.match(/^\/api\/tracks\/([^/]+)\/uploaded$/);
-  if (method === "POST" && uploadedMatch) return markUploaded(event, uploadedMatch[1]);
-  const validateMatch = path.match(/^\/api\/tracks\/([^/]+)\/uploads\/([^/]+)\/validate$/);
-  if (method === "POST" && validateMatch) return validateUpload(validateMatch[1], validateMatch[2]);
+  const user = await auth(event);
+  if (!user) return json(401, { error: "Sign in required." });
+  if (method === "GET" && path === "/api/session") return json(200, { ok: true, email: user.email, role: user.role });
+  if (method === "GET" && path === "/api/artists") return listArtists(user);
+  if (method === "POST" && path === "/api/artists") return manageArtist(event, method, null, user);
+  const artistMatch = path.match(/^\/api\/artists\/([^/]+)$/);
+  if (artistMatch && (method === "GET" || method === "PUT")) return manageArtist(event, method, artistMatch[1], user);
+  const trackRoute = path.match(/^\/api\/tracks(?:\/([^/]+)(?:\/(submit|upload-url|uploaded|uploads\/([^/]+)\/validate))?)?$/);
+  if (trackRoute) return routeTracks(event, method, trackRoute, user);
   if (method === "GET" && path === "/") return json(200, { ok: true, ui: "/admin" });
+  return json(404, { error: "Not found." });
+}
+
+async function routeTracks(event, method, [, trackId, action, uploadId], user) {
+  const artistId = Object.entries(event.headers || {})
+    .find(([key]) => key.toLowerCase() === "x-artist-id")?.[1];
+  if (typeof artistId !== "string" || !UUID_PATTERN.test(artistId)) {
+    return json(400, { error: "Välj en artist." });
+  }
+  const [artist] = await accessibleArtists(user, artistId);
+  if (!artist) return json(404, { error: "Artisten finns inte." });
+
+  if (!trackId) {
+    if (method === "GET") return listTracks(artist);
+    if (method === "POST") return createTrack(artist);
+  } else {
+    // The draft's artist assignment is fixed. Check ownership before
+    // changing anything or granting access to an upload.
+    const { rowCount } = await getPool().query(
+      "SELECT 1 FROM energy_hour.track WHERE id=$1 AND artist_id=$2", [trackId, artist.id]
+    );
+    if (!rowCount) return json(404, { error: "Track not found." });
+    if (method === "PATCH" && !action) return updateTrack(event, trackId);
+    if (method === "DELETE" && !action) return deleteTrack(trackId);
+    if (method === "POST") {
+      if (action === "submit") return submitTrack(trackId, artist);
+      if (action === "upload-url") return uploadUrl(event, trackId);
+      if (action === "uploaded") return markUploaded(event, trackId);
+      if (uploadId) return validateUpload(trackId, uploadId);
+    }
+  }
   return json(404, { error: "Not found." });
 }

@@ -144,15 +144,18 @@ test("admin's slugify matches scripts/site-content.js's slugify (the site comput
 
 test("creates and verifies signed sessions", () => {
   const now = Date.now();
-  const session = createSession("secret", "admin@example.com", now);
-  assert.equal(verifySession("secret", session, now)?.email, "admin@example.com");
+  const userId = "c70abbc8-f79b-4c9f-bd59-1a417b23dd84";
+  const session = createSession("secret", userId, now);
+  assert.equal(verifySession("secret", session, now)?.userId, userId);
   assert.equal(verifySession("secret", session, now + 9 * 60 * 60 * 1000), null);
 });
 
 test("challenge codes are six digits and hashes compare", () => {
   for (let i = 0; i < 20; i++) assert.match(randomChallengeCode(), /^\d{6}$/);
-  assert.equal(constantTimeEqual(challengeHash("123456"), challengeHash("123456")), true);
-  assert.equal(constantTimeEqual(challengeHash("123456"), challengeHash("654321")), false);
+  const expected = challengeHash("secret", "challenge-a", "123456");
+  assert.equal(constantTimeEqual(expected, challengeHash("secret", "challenge-a", "123456")), true);
+  assert.equal(constantTimeEqual(expected, challengeHash("secret", "challenge-a", "654321")), false);
+  assert.equal(constantTimeEqual(expected, challengeHash("secret", "challenge-b", "123456")), false);
 });
 
 test("sha256Hex hashes consistently", () => {

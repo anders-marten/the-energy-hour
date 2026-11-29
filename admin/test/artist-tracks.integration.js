@@ -1,0 +1,223 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import pg from "pg";
+import {
+  S3Client, CreateBucketCommand, DeleteBucketCommand, DeleteObjectsCommand,
+  GetObjectCommand, ListObjectsV2Command
+} from "@aws-sdk/client-s3";
+import { LOGIN_FAILURE_LIMIT } from "../src/service.js";
+import { hashPassphrase } from "../src/passphrase.js";
+
+const THE_ENERGY_HOUR = "6f1c3a52-0d1e-4d8a-9c55-2b7e4c1f9a01";
+
+function oneSecondOfWav() {
+  const wav = Buffer.alloc(44 + 16000);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(wav.length - 44, 40);
+  return wav;
+}
+
+test("database sign-in and artist memberships scope the entire track workflow", async (t) => {
+  const artistId = randomUUID();
+  const superadmin = { id: randomUUID(), role: "superadmin", email: "super-" + artistId + "@example.com" };
+  const artistUser = { id: randomUUID(), role: "artist", email: "artist-" + artistId + "@example.com" };
+  const users = [superadmin, artistUser];
+  const passphrase = "integration-only-passphrase";
+  const slug = "and132-" + artistId;
+  const bucket = slug;
+  const endpoint = "http://127.0.0.1:8791";
+  const credentials = { accessKeyId: "local-storage", secretAccessKey: "local-storage-only" };
+  const owner = new pg.Pool({
+    connectionString: "postgresql://postgres:local-owner-password@127.0.0.1:5434/energy_hour"
+  });
+  const s3 = new S3Client({ region: "us-east-1", endpoint, forcePathStyle: true, credentials });
+  Object.assign(process.env, {
+    ADMIN_DATABASE_URL: "postgresql://energy_hour_app:apppw@127.0.0.1:5434/energy_hour",
+    ADMIN_DATABASE_SSL: "off",
+    ADMIN_SESSION_SECRET: "and132-local-test-session",
+    ADMIN_LOCAL_DEV: "1",
+    ADMIN_UPLOAD_BUCKET: bucket,
+    ADMIN_MEDIA_BUCKET: bucket,
+    ADMIN_MEDIA_PUBLIC_BASE_URL: endpoint + "/" + bucket,
+    ADMIN_S3_ENDPOINT: endpoint,
+    ADMIN_S3_REGION: "us-east-1",
+    ADMIN_S3_ACCESS_KEY: credentials.accessKeyId,
+    ADMIN_S3_SECRET_KEY: credentials.secretAccessKey,
+    TEH_PLAYLIST_MODE: "root"
+  });
+  delete process.env.ADMIN_SITE_BUCKET;
+  delete process.env.ADMIN_TEM_SECRET_KEY;
+
+  const { handle } = await import("../src/handler.js");
+  const trackIds = [];
+  let createdArtistId;
+  const requestEvent = (httpMethod, path, artist, body, cookie) => {
+    const headers = cookie ? { cookie } : {};
+    if (artist) headers["X-Artist-Id"] = artist;
+    return handle({ httpMethod, path, headers, body: JSON.stringify(body) });
+  };
+  async function request(httpMethod, path, { artist, body, status = 200, cookie = superadmin.cookie } = {}) {
+    const response = await requestEvent(httpMethod, path, artist, body, cookie);
+    assert.equal(response.statusCode, status, httpMethod + " " + path + ": " + response.body);
+    return JSON.parse(response.body);
+  }
+
+  async function signIn(user) {
+    const log = t.mock.method(console, "log", () => {});
+    let challengeId, code;
+    try {
+      ({ challengeId } = await request("POST", "/api/login/start", {
+        body: { email: user.email.toUpperCase(), passphrase }
+      }));
+      assert.equal(log.mock.callCount(), 1);
+      code = log.mock.calls[0].arguments[0].match(/: (\d{6})$/)?.[1];
+      assert.ok(code);
+    } finally {
+      log.mock.restore();
+    }
+    const wrongCode = code === "000000" ? "000001" : "000000";
+    await request("POST", "/api/login/verify", { body: { challengeId, code: wrongCode }, status: 401 });
+    const redeem = () => requestEvent("POST", "/api/login/verify", null, { challengeId, code }, null);
+    const responses = await Promise.all([redeem(), redeem()]);
+    assert.deepEqual(responses.map((response) => response.statusCode).sort(), [200, 401]);
+    user.cookie = responses.find((response) => response.statusCode === 200).headers["Set-Cookie"].split(";")[0];
+    const session = await request("GET", "/api/session", { cookie: user.cookie });
+    assert.equal(session.role, user.role);
+    assert.equal(session.email, user.email);
+  }
+
+  await s3.send(new CreateBucketCommand({ Bucket: bucket }));
+  try {
+    await owner.query("INSERT INTO energy_hour.artist(id,slug,name) VALUES($1,$2,'AND-132 testartist')", [artistId, slug]);
+    for (const user of users) {
+      const hash = await hashPassphrase(passphrase);
+      await owner.query("INSERT INTO energy_hour.admin_user(id,email,passphrase_hash,role) VALUES($1,$2,$3,$4)",
+        [user.id, user.email, hash, user.role]);
+    }
+    await owner.query("INSERT INTO energy_hour.admin_membership(user_id,artist_id) VALUES($1,$2)", [artistUser.id, artistId]);
+    await request("GET", "/api/artists", { status: 401, cookie: null });
+    await signIn(superadmin);
+    for (let attempt = 0; attempt < LOGIN_FAILURE_LIMIT; attempt++) {
+      await request("POST", "/api/login/start", { body: { email: superadmin.email, passphrase: "incorrect" }, status: 401 });
+    }
+    await request("POST", "/api/login/start", { body: { email: superadmin.email, passphrase }, status: 429 });
+    // The failure limit for the superadmin does not throttle this account.
+    await signIn(artistUser);
+
+    const { artists } = await request("GET", "/api/artists");
+    const allowed = await request("GET", "/api/artists", { cookie: artistUser.cookie });
+    assert.deepEqual(allowed.artists.map(({ id }) => id), [artistId]);
+    const profile = {
+      name: "En ny testartist", slug: "ny-" + artistId, subdomain: "pilot-" + artistId,
+      tagline: "Testtagline", bio: "Första stycket.\n\nAndra stycket.",
+      links: ["https://example.com/music"], accent_color: "#a1b2c3"
+    };
+    await request("POST", "/api/artists", { body: profile, cookie: artistUser.cookie, status: 403 });
+    await request("PUT", "/api/artists/" + artistId, { body: { ...profile, slug }, cookie: artistUser.cookie, status: 403 });
+    await request("PUT", "/api/artists/" + THE_ENERGY_HOUR, { body: { ...profile, slug: "the-energy-hour" }, cookie: artistUser.cookie, status: 403 });
+    await request("GET", "/api/artists/" + artistId, { cookie: artistUser.cookie, status: 403 });
+    await request("POST", "/api/artists", { body: profile, cookie: null, status: 401 });
+    await request("POST", "/api/artists", { body: { ...profile, links: ["javascript:alert(1)"] }, status: 400 });
+    const { artist: created } = await request("POST", "/api/artists", { body: profile, status: 201 });
+    createdArtistId = created.id;
+    assert.deepEqual(created, { id: createdArtistId, ...profile });
+    await request("POST", "/api/artists", { body: { ...profile, slug: "another-" + artistId }, status: 409 });
+
+    const profilePath = "/api/artists/" + createdArtistId;
+    await request("PUT", profilePath, { body: { ...profile, slug: "different-" + artistId }, status: 409 });
+    const edited = { ...profile, name: "Nytt artistnamn", subdomain: null, tagline: "Ny tagline", bio: "Ny biografi", links: [], accent_color: "#112233" };
+    assert.deepEqual((await request("PUT", profilePath, { body: edited })).artist, { id: createdArtistId, ...edited });
+    assert.deepEqual((await request("GET", profilePath)).artist, { id: createdArtistId, ...edited });
+    const unchanged = await request("GET", "/api/artists/" + artistId);
+    assert.equal(unchanged.artist.name, "AND-132 testartist");
+
+    assert.ok(artists.some((artist) => artist.id === THE_ENERGY_HOUR));
+    assert.ok(artists.some((artist) => artist.id === artistId && artist.site_url === null));
+    await request("POST", "/api/tracks", { status: 400 });
+    await request("GET", "/api/tracks", { artist: randomUUID(), status: 404 });
+
+    for (const artist of [THE_ENERGY_HOUR, artistId]) {
+      const { track } = await request("POST", "/api/tracks", { artist, status: 201 });
+      trackIds.push(track.id);
+      assert.equal(track.artist_id, artist);
+      await request("PATCH", "/api/tracks/" + track.id, { artist, body: { title: slug } });
+    }
+    const [legacyId, trackId] = trackIds;
+    const path = "/api/tracks/" + trackId;
+    for (const [artist, id] of [[THE_ENERGY_HOUR, legacyId], [artistId, trackId]]) {
+      const { tracks } = await request("GET", "/api/tracks", { artist });
+      assert.ok(tracks.every((track) => track.artist_id === artist));
+      assert.equal(tracks.find((track) => track.id === id).slug, slug);
+    }
+    const uploadBody = { kind: "audio", contentType: "audio/wav" };
+    const own = { artist: artistId, cookie: artistUser.cookie };
+    const artistTracks = await request("GET", "/api/tracks", own);
+    assert.deepEqual(artistTracks.tracks.map(({ id }) => id), [trackId]);
+    const upload = await request("POST", path + "/upload-url", { ...own, body: uploadBody });
+    const mismatchedArtist = { artist: THE_ENERGY_HOUR, status: 404 };
+    await request("PATCH", path, { ...mismatchedArtist, body: { title: "Wrong artist" } });
+    await request("POST", path + "/upload-url", { ...mismatchedArtist, body: uploadBody });
+    await request("GET", "/api/tracks", { ...mismatchedArtist, cookie: artistUser.cookie });
+    await request("POST", "/api/tracks", { ...mismatchedArtist, cookie: artistUser.cookie });
+
+    const otherPath = "/api/tracks/" + legacyId;
+    // The correct artist header is unauthorized. Claiming the artist that
+    // the account belongs to still fails the track ownership check.
+    for (const artist of [THE_ENERGY_HOUR, artistId]) {
+      const forbidden = { artist, cookie: artistUser.cookie, status: 404 };
+      await request("PATCH", otherPath, { ...forbidden, body: { title: "Wrong artist" } });
+      await request("POST", otherPath + "/upload-url", { ...forbidden, body: uploadBody });
+      await request("POST", otherPath + "/uploaded", { ...forbidden, body: { uploadId: upload.uploadId } });
+      await request("POST", otherPath + "/uploads/" + upload.uploadId + "/validate", forbidden);
+      await request("POST", otherPath + "/submit", forbidden);
+      await request("DELETE", otherPath, forbidden);
+    }
+
+    const put = await fetch(upload.url, {
+      method: "PUT", headers: { "Content-Type": "audio/wav" }, body: oneSecondOfWav()
+    });
+    assert.equal(put.ok, true, await put.text());
+    await request("POST", path + "/uploaded", { ...own, body: { uploadId: upload.uploadId } });
+    await request("POST", path + "/uploads/" + upload.uploadId + "/validate", own);
+    const publication = await request("POST", path + "/submit", own);
+    assert.equal(publication.url, null);
+    const playlistKey = slug + "/playlist.json";
+    async function playlist() {
+      const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: playlistKey }));
+      return JSON.parse(await object.Body.transformToString());
+    }
+    assert.deepEqual((await playlist()).map(({ id, title }) => [id, title]), [[trackId, slug]]);
+    assert.deepEqual((await request("DELETE", path, own)).cleanupErrors, []);
+    assert.deepEqual(await playlist(), []);
+    const legacy = await request("GET", "/api/tracks", { artist: THE_ENERGY_HOUR });
+    assert.equal(legacy.tracks.find((track) => track.id === legacyId).title, slug);
+    await owner.query("DELETE FROM energy_hour.admin_membership WHERE user_id=$1 AND artist_id=$2", [artistUser.id, artistId]);
+    await request("GET", "/api/tracks", { ...own, status: 404 });
+    assert.deepEqual((await request("GET", "/api/artists", { cookie: artistUser.cookie })).artists, []);
+  } finally {
+    const emailHashes = users.map(({ email }) => createHash("sha256").update(email).digest("hex"));
+    await owner.query("DELETE FROM energy_hour.admin_audit WHERE track_id=ANY($1) OR login_email_hash=ANY($2)",
+      [trackIds, emailHashes]);
+    await owner.query("DELETE FROM energy_hour.admin_user WHERE id=ANY($1)", [users.map(({ id }) => id)]);
+    await owner.query("DELETE FROM energy_hour.track WHERE id = ANY($1)", [trackIds]);
+    await owner.query("DELETE FROM energy_hour.artist WHERE id=ANY($1)", [[artistId, createdArtistId].filter(Boolean)]);
+    await owner.end();
+    const { Contents = [] } = await s3.send(new ListObjectsV2Command({ Bucket: bucket }));
+    if (Contents.length) {
+      await s3.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: Contents.map(({ Key }) => ({ Key })) } }));
+    }
+    await s3.send(new DeleteBucketCommand({ Bucket: bucket }));
+    s3.destroy();
+  }
+});

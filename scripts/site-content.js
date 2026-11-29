@@ -1,15 +1,50 @@
 // Shared site facts and texts for the generated HTML, JSON-LD, track pages,
 // sitemap and llms.txt. Keep facts verified; nothing is invented.
 //
-// Everything artist-specific lives in artists/<slug>/artist.json; ARTIST
-// picks which one this build is for (The Energy Hour by default, the
-// platform's first artist). See AND-129 in Linear.
+// ARTIST selects the artist (The Energy Hour by default). A profile build
+// overlays artist details from a database snapshot on the checked-in
+// configuration, which supplies stable site and media settings.
 const fs = require("fs");
 const path = require("path");
 
 const ARTIST_SLUG = process.env.ARTIST || "the-energy-hour";
 if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(ARTIST_SLUG)) throw new Error(`Invalid ARTIST "${ARTIST_SLUG}".`);
-const ARTIST = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "artists", ARTIST_SLUG, "artist.json"), "utf8"));
+const configPath = path.join(__dirname, "..", "artists", ARTIST_SLUG, "artist.json");
+const profilePath = process.env.ARTIST_PROFILE_FILE;
+const checkedIn = !profilePath || fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, "utf8")) : null;
+const ARTIST = profilePath ? withProfile(checkedIn, JSON.parse(fs.readFileSync(profilePath, "utf8"))) : checkedIn;
+
+function withProfile(config, profile) {
+  if (profile.slug !== ARTIST_SLUG) throw new Error("Artist profile does not match ARTIST.");
+  const siteUrl = config?.siteUrl || profile.site_url || (profile.subdomain && "https://" + profile.subdomain + ".trakks.org");
+  if (!siteUrl) throw new Error("Set a subdomain or site URL for " + ARTIST_SLUG + " before building.");
+  const origin = new URL(siteUrl).origin;
+  if (!/^https?:\/\//.test(origin)) throw new Error("Invalid site URL for " + ARTIST_SLUG + ".");
+  const mediaDefaults = config || require("../artists/the-energy-hour/artist.json");
+  const bio = profile.bio ? profile.bio.split(/\r?\n\s*\r?\n/).filter(Boolean) : config?.bio || [];
+  const taglineLines = profile.tagline ? [profile.tagline] : config?.taglineLines || [];
+  const summary = profile.bio ? bio[0] : config?.summary || taglineLines[0] || profile.name;
+  const links = profile.links.length ? profile.links : config?.sameAs || [];
+  return {
+    ...config,
+    slug: profile.slug,
+    name: profile.name,
+    siteUrl: origin,
+    mediaBaseUrl: mediaDefaults.mediaBaseUrl,
+    playlistDataUrl: mediaDefaults.playlistDataUrl,
+    themeColor: mediaDefaults.themeColor,
+    taglineLines,
+    description: profile.bio ? summary : config?.description || summary,
+    summary,
+    bio,
+    sameAs: links,
+    socialLinks: profile.links.length
+      ? links.map((url) => ({ url, label: new URL(url).hostname }))
+      : config?.socialLinks || [],
+    accentColor: profile.accent_color || config?.accentColor || "#f8f5ef",
+    accentHoverColor: profile.accent_color || config?.accentHoverColor
+  };
+}
 
 const PLAYLIST_PATH = ARTIST_SLUG === "the-energy-hour" && process.env.TEH_PLAYLIST_MODE === "prefixed"
   ? `${ARTIST_SLUG}/playlist.json`

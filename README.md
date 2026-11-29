@@ -38,6 +38,18 @@ npm run preview
 
 En push till `main` bygger och driftsätter sajten automatiskt (se [Infrastruktur](#infrastruktur)).
 
+### Bygg lokalt från en artistprofil
+
+Starta den lokala adminstacken, kör adminmigrationerna och publicera en låt för testartisten. Bygget hämtar artistens profil från lokal PostgreSQL och spellistan från den lokala mediabucketen. Artisten behöver en subdomän eller en registrerad sajtadress för canonical-länkarna.
+
+```sh
+npm --prefix admin ci
+ARTIST=testartist npm run build:profile
+npm run preview
+```
+
+Använd artistens slug i `ARTIST`. `ARTIST_PROFILE_DATABASE_URL` kan peka på en annan testdatabas. Vid byte av mediabucket kan `PLAYLIST_DATA_BASE_URL` och `VITE_MEDIA_BASE_URL` anges för bygget respektive webbläsaren. Profilbygget skriver samma genererade filer som `npm run build`, inklusive `index.html` och `public/manifest.webmanifest`.
+
 ## Teknikstack
 
 | Del | Val | Kommentar |
@@ -330,6 +342,18 @@ python3 deploy/tofu.py apply deployment.tfplan
 ```
 
 Planer och statefiler får inte committas.
+
+### Första superadmin i produktion
+
+Förbered kontot medan den gamla adminversionen fortfarande är aktiv. Installera adminpaketets beroenden med `npm --prefix admin ci`. Sätt `ADMIN_OWNER_DATABASE_URL` via den befintliga säkra ägaranslutningen och `PGSSLROOTCERT` till produktionsdatabasens CA-fil. Sätt `ADMIN_SUPERADMIN_EMAIL` till den avsedda e-postadressen i skalet och som GitHub Actions-variabel i miljön `production`.
+
+```sh
+admin/scripts/migrate.sh
+node admin/scripts/bootstrap-superadmin.js
+node admin/scripts/bootstrap-superadmin.js --check
+```
+
+Skriptet läser en ny lösenfras två gånger utan eko i terminalen och sparar en saltad scrypt-hash. Vid omkörning verifieras den befintliga rollen och hashen, och kontot lämnas orört. CI kör kontrollen efter migrationerna och före uppladdning av den nya adminfunktionen. Verifiera inloggningen med lösenfras och e-postkod efter release.
 
 ### Repository
 

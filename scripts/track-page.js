@@ -54,8 +54,8 @@ function artistSchema() {
     url: SITE_URL,
     description: ARTIST_SUMMARY,
     genre: ARTIST.genres,
-    foundingLocation: { "@type": "Place", name: ARTIST_LOCATION },
-    member: { "@type": "Person", name: ARTIST_PERSON },
+    foundingLocation: ARTIST_LOCATION ? { "@type": "Place", name: ARTIST_LOCATION } : undefined,
+    member: ARTIST_PERSON ? { "@type": "Person", name: ARTIST_PERSON } : undefined,
     sameAs: ARTIST_SAME_AS
   };
 }
@@ -154,7 +154,7 @@ function openAppHtml(track) {
 
 function renderSchemaScript(graph) {
   return `<script id="music-schema" type="application/ld+json">
-${JSON.stringify({ "@context": "https://schema.org", "@graph": graph }, null, 2)}
+${JSON.stringify({ "@context": "https://schema.org", "@graph": graph }, null, 2).replace(/</g, "\\u003c")}
   </script>`;
 }
 
@@ -232,7 +232,7 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
   const url = trackUrl(slug);
   const title = `${track.title} – ${ARTIST_NAME}`;
   const description = track.teaser || firstSentence(track.story) || ARTIST_DESCRIPTION;
-  const image = absoluteUrl(track.cover || track.thumbnail) || `${SITE_URL}/images/og-image-2.jpg`;
+  const image = absoluteUrl(track.cover || track.thumbnail) || absoluteUrl(ARTIST.ogImage);
   const t = escapeHtml(title);
   const d = escapeHtml(description);
   // The cover colour the media job derives (see pickCoverColor in
@@ -264,12 +264,10 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
   <meta property="og:title" content="${t}">
   <meta property="og:description" content="${d}">
   <meta property="og:url" content="${url}">
-  <meta property="og:image" content="${escapeHtml(image)}">
-  <meta name="twitter:card" content="summary_large_image">
+  ${image ? `<meta property="og:image" content="${escapeHtml(image)}">\n  ` : ""}<meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${t}">
   <meta name="twitter:description" content="${d}">
-  <meta name="twitter:image" content="${escapeHtml(image)}">
-  ${schema}
+  ${image ? `<meta name="twitter:image" content="${escapeHtml(image)}">\n  ` : ""}${schema}
   <style>
     :root { color-scheme: dark; }
     body { margin: 0; min-height: 100vh; background: #050505 radial-gradient(130% 900px at 50% 0%, ${glow} 0%, ${glow} 20%, #050505 75%) no-repeat; color: #eee; font: 16px/1.5 system-ui, sans-serif; }

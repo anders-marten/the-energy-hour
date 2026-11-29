@@ -68,9 +68,13 @@ async function main() {
   }
 
   fs.writeFileSync(path.join(publicDir, "playlist.json"), data.playlistText);
-  fs.rmSync(path.join(publicDir, ARTIST.slug, "lyrics"), { recursive: true, force: true });
-  if (ARTIST.slug === "the-energy-hour") {
-    fs.rmSync(path.join(publicDir, "lyrics"), { recursive: true, force: true });
+  // Vite copies all of public/. Remove generated lyrics from previous
+  // builds before copying the current artist's lyrics.
+  fs.rmSync(path.join(publicDir, "lyrics"), { recursive: true, force: true });
+  for (const directory of fs.readdirSync(publicDir, { withFileTypes: true })) {
+    if (directory.isDirectory() && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(directory.name)) {
+      fs.rmSync(path.join(publicDir, directory.name, "lyrics"), { recursive: true, force: true });
+    }
   }
   for (const { file, text } of data.lyrics) {
     const destination = path.join(publicDir, file);
