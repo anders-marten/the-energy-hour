@@ -19,7 +19,7 @@ const ajv = new Ajv2020({ allErrors: true });
 // committed schema file itself - in production MEDIA_JOB_PUBLIC_BASE_URL
 // is unset, mediaBase equals PRODUCTION_MEDIA_BASE, and nothing changes.
 const PRODUCTION_MEDIA_BASE = "https://media.the-energy-hour.com";
-const URL_PATTERN_PROPERTIES = ["cover", "thumbnail", "lyrics", "audio"];
+const URL_PATTERN_PROPERTIES = ["cover", "thumbnail", "lyrics", "audio", "energy"];
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

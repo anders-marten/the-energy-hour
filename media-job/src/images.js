@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { IMAGE_TARGET_WIDTH } from "./service.js";
+import { IMAGE_TARGET_WIDTH, pickCoverColor } from "./service.js";
 
 /**
  * Normalizes an uploaded cover/thumbnail image to its defined target width
@@ -19,4 +19,17 @@ export async function renderImage(buffer, kind) {
     contentType: "image/jpeg",
     buffer: resized.data
   };
+}
+
+/**
+ * The player panel colour for a cover image (see pickCoverColor in
+ * service.js). A 48x48 copy keeps the pixel scan cheap.
+ */
+export async function coverColor(buffer) {
+  const { data, info } = await sharp(buffer)
+    .resize(48, 48, { fit: "cover" })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  return pickCoverColor(data, info.channels);
 }

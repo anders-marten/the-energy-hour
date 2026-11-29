@@ -4,9 +4,9 @@ import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { S3Client, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
-import { planAudioAction, buildMediaObjectKey, durationsMatch, isMoovFirst, buildPlaylistEntry, ProcessingError } from "./service.js";
-import { renderAudio, probeDurationSeconds } from "./ffmpeg.js";
-import { renderImage } from "./images.js";
+import { planAudioAction, buildMediaObjectKey, durationsMatch, isMoovFirst, buildPlaylistEntry, buildEnergyCurve, encodeEnergyCurve, pickCoverColor, ProcessingError } from "./service.js";
+import { renderAudio, probeDurationSeconds, decodeMonoPcm, ENERGY_SAMPLE_RATE } from "./ffmpeg.js";
+import { renderImage, coverColor } from "./images.js";
 import { generateFallbackCover } from "./fallback-cover.js";
 import { validatePlaylistEntry } from "./playlist-validation.js";
 
@@ -156,6 +156,17 @@ async function processAudio(s3, sourceBucket, targetBucket, trackId, upload, tit
 
   const key = buildMediaObjectKey(trackId, buffer, plan.format);
   await publishIfMissing(s3, targetBucket, key, buffer, plan.contentType);
+  return { key, path: targetPath };
+}
+
+// Publishes the track's energy curve (see buildEnergyCurve in service.js),
+// which the player draws as its waveform seek bar.
+async function publishEnergy(s3, targetBucket, trackId, audioPath) {
+  const curve = buildEnergyCurve(await decodeMonoPcm(audioPath), ENERGY_SAMPLE_RATE);
+  if (!curve.length) throw new ProcessingError("The energy curve is empty.");
+  const body = Buffer.from(encodeEnergyCurve(curve));
+  const key = buildMediaObjectKey(`${trackId}-energy`, body, "json");
+  await publishIfMissing(s3, targetBucket, key, body, "application/json");
   return key;
 }
 
@@ -164,7 +175,7 @@ async function processImage(s3, sourceBucket, targetBucket, trackId, upload, kin
   const rendered = await renderImage(source, kind);
   const key = buildMediaObjectKey(`${trackId}-${kind}`, rendered.buffer, "jpg");
   await publishIfMissing(s3, targetBucket, key, rendered.buffer, rendered.contentType);
-  return key;
+  return { key, buffer: rendered.buffer };
 }
 
 // Covers are not mandatory for a track to become 'ready' (see
@@ -176,7 +187,7 @@ async function processFallbackImage(s3, targetBucket, trackId, title, kind) {
   const rendered = await renderImage(source, kind);
   const key = buildMediaObjectKey(`${trackId}-${kind}`, rendered.buffer, "jpg");
   await publishIfMissing(s3, targetBucket, key, rendered.buffer, rendered.contentType);
-  return key;
+  return { key, buffer: rendered.buffer };
 }
 
 async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
@@ -193,24 +204,27 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
     if (!uploads.audio) throw new ProcessingError("No validated audio upload found.");
 
     tempDir = await mkdtemp(path.join(tmpdir(), "media-job-"));
-    const audioKey = await processAudio(s3, sourceBucket, targetBucket, track.id, uploads.audio, track.title, Number(track.duration_seconds), tempDir);
+    const audio = await processAudio(s3, sourceBucket, targetBucket, track.id, uploads.audio, track.title, Number(track.duration_seconds), tempDir);
+    const energyKey = await publishEnergy(s3, targetBucket, track.id, audio.path);
 
-    let coverKey = null;
+    let cover = null;
     if (uploads.cover) {
-      coverKey = await processImage(s3, sourceBucket, targetBucket, track.id, uploads.cover, "cover");
+      cover = await processImage(s3, sourceBucket, targetBucket, track.id, uploads.cover, "cover");
     } else if (!track.cover_object_key) {
-      coverKey = await processFallbackImage(s3, targetBucket, track.id, track.title, "cover");
+      cover = await processFallbackImage(s3, targetBucket, track.id, track.title, "cover");
     }
 
-    let thumbnailKey = null;
+    let thumbnail = null;
     if (uploads.cover) {
       // Derived from the same uploaded cover image, just resized to the
       // thumbnail's own target width - not a separate upload (see
       // docs/TRACK_UPLOAD_PLAN.md, "Uploadflödet").
-      thumbnailKey = await processImage(s3, sourceBucket, targetBucket, track.id, uploads.cover, "thumbnail");
+      thumbnail = await processImage(s3, sourceBucket, targetBucket, track.id, uploads.cover, "thumbnail");
     } else if (!track.thumbnail_object_key) {
-      thumbnailKey = await processFallbackImage(s3, targetBucket, track.id, track.title, "thumbnail");
+      thumbnail = await processFallbackImage(s3, targetBucket, track.id, track.title, "thumbnail");
     }
+
+    const color = await coverColor(cover ? cover.buffer : await downloadObject(s3, targetBucket, track.cover_object_key));
 
     await lockClient.query("BEGIN");
     await lockClient.query(
@@ -218,10 +232,12 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
          audio_object_key = $1,
          cover_object_key = coalesce($2, cover_object_key),
          thumbnail_object_key = coalesce($3, thumbnail_object_key),
+         energy_object_key = $5,
+         cover_color = $6,
          status = 'ready',
          updated_at = now()
        WHERE id = $4`,
-      [audioKey, coverKey, thumbnailKey, track.id]
+      [audio.key, cover?.key ?? null, thumbnail?.key ?? null, track.id, energyKey, color]
     );
     await lockClient.query(
       "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'process-track',$2)",
@@ -247,6 +263,71 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
       [randomUUID(), track.id]
     );
     return { id: track.id, ok: false, reason };
+  } finally {
+    if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+    await lockClient.query("SELECT pg_advisory_unlock(hashtext($1))", [track.id]).catch(() => {});
+    lockClient.release();
+  }
+}
+
+// Tracks published before the energy curve and cover colour existed (or whose
+// derivation failed) get them here, from their already published audio and
+// cover, without re-encoding anything. The row goes back to 'ready' so
+// publishReadyTracks rewrites its playlist entry in the same run; its
+// published_at is kept. A track that fails is skipped for a day (see the
+// 'derive-failed' audit row) instead of retried on every tick, and is never
+// marked 'failed', since it is live and playable without this data.
+async function findBackfillTracks(pool, limit) {
+  if (limit <= 0) return [];
+  const { rows } = await pool.query(
+    `SELECT id, title, audio_object_key, cover_object_key, thumbnail_object_key FROM energy_hour.track t
+     WHERE status = 'published'
+       AND audio_object_key IS NOT NULL
+       AND (cover_color IS NULL OR energy_object_key IS NULL)
+       AND NOT EXISTS (
+         SELECT 1 FROM energy_hour.admin_audit a
+         WHERE a.track_id = t.id AND a.action = 'derive-failed' AND a.created_at > now() - interval '1 day'
+       )
+     ORDER BY created_at ASC
+     LIMIT $1`,
+    [limit]
+  );
+  return rows;
+}
+
+async function backfillTrack(pool, s3, targetBucket, track) {
+  const lockClient = await pool.connect();
+  const { rows: [{ locked }] } = await lockClient.query("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", [track.id]);
+  if (!locked) {
+    lockClient.release();
+    return { id: track.id, skipped: true };
+  }
+  let tempDir;
+  try {
+    tempDir = await mkdtemp(path.join(tmpdir(), "media-job-"));
+    const audioPath = path.join(tempDir, path.basename(track.audio_object_key));
+    await writeFile(audioPath, await downloadObject(s3, targetBucket, track.audio_object_key));
+    const energyKey = await publishEnergy(s3, targetBucket, track.id, audioPath);
+    const imageKey = track.cover_object_key || track.thumbnail_object_key;
+    const color = imageKey ? await coverColor(await downloadObject(s3, targetBucket, imageKey)) : pickCoverColor([]);
+    await lockClient.query(
+      `UPDATE energy_hour.track SET energy_object_key=$1, cover_color=$2, status='ready', updated_at=now()
+       WHERE id=$3 AND status='published'`,
+      [energyKey, color, track.id]
+    );
+    await lockClient.query(
+      "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'derive-track',$2)",
+      [randomUUID(), track.id]
+    );
+    return { id: track.id, ok: true, derived: true };
+  } catch (error) {
+    console.error(`Deriving colour and energy failed for track ${track.id}`, error);
+    await lockClient.query(
+      "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'derive-failed',$2)",
+      [randomUUID(), track.id]
+    ).catch(() => {});
+    // Not ok:false: the track itself is fine, so this must not fail the run.
+    return { id: track.id, derived: false };
   } finally {
     if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
     await lockClient.query("SELECT pg_advisory_unlock(hashtext($1))", [track.id]).catch(() => {});
@@ -350,7 +431,7 @@ async function publishReadyTracks(pool, s3, targetBucket) {
         CacheControl: "no-cache"
       }));
       await pool.query(
-        "UPDATE energy_hour.track SET status='published', published_at=now(), updated_at=now() WHERE id = ANY($1)",
+        "UPDATE energy_hour.track SET status='published', published_at=coalesce(published_at, now()), updated_at=now() WHERE id = ANY($1)",
         [publishedIds]
       );
       for (const id of publishedIds) {
@@ -381,6 +462,10 @@ export async function run() {
     const results = [];
     for (const track of tracks) {
       results.push(await processTrack(pool, s3, sourceBucket, targetBucket, track));
+    }
+    // New uploads first; whatever is left of the batch goes to backfill.
+    for (const track of await findBackfillTracks(pool, BATCH_SIZE - tracks.length)) {
+      results.push(await backfillTrack(pool, s3, targetBucket, track));
     }
     results.push(...await publishReadyTracks(pool, s3, targetBucket));
     return results;

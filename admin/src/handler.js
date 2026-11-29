@@ -318,7 +318,7 @@ async function updateTrack(event, trackId) {
 
 async function deleteTrack(trackId) {
   const { rows: trackRows } = await getPool().query(`
-    SELECT id,title,slug,submitted_at,audio_object_key,cover_object_key,thumbnail_object_key
+    SELECT id,title,slug,submitted_at,audio_object_key,cover_object_key,thumbnail_object_key,energy_object_key
     FROM energy_hour.track
     WHERE id=$1
   `, [trackId]);
@@ -365,6 +365,7 @@ async function deleteTrack(trackId) {
       track.audio_object_key,
       track.cover_object_key,
       track.thumbnail_object_key,
+      track.energy_object_key,
       track.slug ? `lyrics/${track.slug}.txt` : null
     ].filter((key, index, keys) => key && keys.indexOf(key) === index);
     if (mediaKeys.length) {

@@ -4,6 +4,8 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
 #teh-mobile-preview { container-type: inline-size; }
 /* Registered so the Discover card's top edge can be animated (see app.js). */
 @property --sheet-top { syntax:"<length>"; inherits:true; initial-value:0px; }
+/* Registered so the panel glow can fade between tracks' cover colours. */
+@property --cover-color { syntax:"<color>"; inherits:true; initial-value:#26222d; }
 #teh-design {
   min-height: 100vh;
   min-height: 100dvh;
@@ -110,6 +112,9 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
   #teh-design { --player-bottom:max(8px, env(safe-area-inset-bottom)); --player-panel-h:116px; --player-h:calc(var(--player-panel-h) + var(--player-bottom)); }
   /* A shade lighter than the rows and the page, so the panel stands out. */
   #teh-design #teh-player { inset:auto 8px var(--player-bottom); height:var(--player-panel-h); flex-wrap:wrap; align-content:center; row-gap:6px; padding:0 8px 0 12px; border:1px solid #4a4453; border-radius:22px; background:#26222d; box-shadow:0 8px 28px rgb(0 0 0 / 55%); }
+  /* A soft glow from behind the cover in the cover's own colour
+     (media-job's "color", at a fixed lightness so text always reads). */
+  #teh-design #teh-player { background:radial-gradient(120% 140% at 8% 70%, var(--cover-color) 0%, var(--cover-color) 20%, #26222d 75%); transition:--cover-color .6s ease; }
   #teh-design #teh-player .player-skip { width:44px; }
   /* Progress and seeking: a row of its own at the top of the panel, with
      elapsed and total time (the cover has no player controls on narrow
@@ -127,6 +132,19 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
   #teh-design .player-seek:disabled { cursor:default; opacity:.45; }
   #teh-design .player-seek:disabled::-webkit-slider-thumb { visibility:hidden; }
   #teh-design .player-seek:disabled::-moz-range-thumb { visibility:hidden; }
+  /* With the track's energy curve loaded, the waveform is the seek bar:
+     the slider on top keeps doing the work (dragging, keyboard, screen
+     readers) but is drawn invisible. */
+  #teh-design .player-seek-wrap { position:relative; flex:1; min-width:0; display:flex; align-items:center; }
+  #teh-design .player-seek-wrap .player-seek { width:100%; }
+  #teh-design .player-wave { position:absolute; inset:1px 0; width:100%; height:calc(100% - 2px); display:none; pointer-events:none; }
+  #teh-design .has-wave .player-wave { display:block; }
+  #teh-design .has-wave .player-seek::-webkit-slider-runnable-track { background:transparent; }
+  #teh-design .has-wave .player-seek::-moz-range-track, #teh-design .has-wave .player-seek::-moz-range-progress { background:transparent; }
+  #teh-design .has-wave .player-seek::-webkit-slider-thumb { opacity:0; }
+  #teh-design .has-wave .player-seek::-moz-range-thumb { opacity:0; }
+  #teh-design .has-wave .player-seek:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
+  #teh-design .has-wave:has(.player-seek:disabled) .player-wave { opacity:.45; }
   #teh-design .player-expand .chevron { display:none; }
   /* With Discover open, the sheet and the footer are one card: the sheet
      sits on the same insets with the footer inside its bottom, and the

@@ -18,6 +18,8 @@
       "lyrics": { "type": "string", "pattern": "^$|^https://media\\.the-energy-hour\\.com/lyrics/.+\\.txt$", "description": "Plain-text lyrics file, self-hosted alongside the audio, or an empty string when lyrics are unavailable" },
       "credits": { "type": "string", "description": "Verified writing credit shown under Info; empty when unknown" },
       "audio": { "type": "string", "pattern": "^https://media\\.the-energy-hour\\.com/[0-9A-Za-z_-]+-[0-9a-f]{8}\\.(m4a|mp3)$", "description": "Self-hosted audio file (written by scripts/upload-audio.py or media-job)" },
+      "energy": { "type": "string", "pattern": "^$|^https://media\\.the-energy-hour\\.com/[0-9A-Za-z_-]+-energy-[0-9a-f]{8}\\.json$", "description": "The track's energy curve, {version, rate, data: base64 bytes 0-255 per 1/rate second}, drawn as the player's waveform seek bar (written by media-job)" },
+      "color": { "type": "string", "pattern": "^$|^#[0-9a-f]{6}$", "description": "Player panel colour derived from the cover, at a fixed lightness (written by media-job)" },
       "duration": { "type": "number", "minimum": 0, "description": "Audio length in seconds" },
       "release": {
         "type": "object",

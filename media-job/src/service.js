@@ -98,8 +98,139 @@ export function buildPlaylistEntry(row, mediaBase) {
       barcode: orUndefined(row.barcode)
     },
     audio: mediaUrl(row.audio_object_key),
+    energy: mediaUrl(row.energy_object_key),
+    color: row.cover_color || "",
     duration: Number(row.duration_seconds),
     featured: Boolean(row.featured),
     links: row.links && typeof row.links === "object" ? row.links : {}
   };
+}
+
+// --- Derived presentation data: cover colour and energy curve -------------
+//
+// Both are computed here once, on the server, so every browser gets the same
+// result without client-side image sampling or Web Audio (see
+// public/playlist.schema.json's "color" and "energy").
+
+function srgbToLinear(channel) {
+  const c = channel / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+function linearToSrgb(value) {
+  const c = value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055;
+  return c * 255;
+}
+
+// OKLab (Björn Ottosson): a perceptual space, so a fixed L gives every cover
+// colour the same apparent lightness.
+export function rgbToOklab(r, g, b) {
+  const lr = srgbToLinear(r), lg = srgbToLinear(g), lb = srgbToLinear(b);
+  const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+  return {
+    L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    a: 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    b: 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
+  };
+}
+
+export function oklabToRgb(L, a, b) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    linearToSrgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    linearToSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    linearToSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s)
+  ];
+}
+
+// The panel colour's fixed lightness and maximum chroma: dark enough that
+// white text and the accent play button always read on it, saturated
+// enough to tell covers apart.
+export const COVER_COLOR_LIGHTNESS = 0.34;
+export const COVER_COLOR_MAX_CHROMA = 0.09;
+const HUE_BINS = 24;
+const MIN_PIXEL_CHROMA = 0.03;
+
+function toHex(rgb) {
+  return "#" + rgb.map((c) => Math.round(Math.min(255, Math.max(0, c))).toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Picks the panel colour for a cover from its raw RGB pixels (a small,
+ * downscaled copy is enough). The most common colour is often near-black on
+ * these night-time covers, so instead the hue with the most saturated
+ * pixels wins; its lightness is then fixed and its chroma capped, so every
+ * track's panel has the same contrast. A cover with no real colour gives a
+ * near-neutral tone.
+ */
+export function pickCoverColor(pixels, channels = 3) {
+  const bins = Array.from({ length: HUE_BINS }, () => ({ weight: 0, a: 0, b: 0, chroma: 0 }));
+  let pixelCount = 0;
+  for (let i = 0; i + 2 < pixels.length; i += channels) {
+    pixelCount += 1;
+    const lab = rgbToOklab(pixels[i], pixels[i + 1], pixels[i + 2]);
+    const chroma = Math.hypot(lab.a, lab.b);
+    if (chroma < MIN_PIXEL_CHROMA || lab.L < 0.12) continue;
+    const hue = (Math.atan2(lab.b, lab.a) + 2 * Math.PI) % (2 * Math.PI);
+    const bin = bins[Math.floor((hue / (2 * Math.PI)) * HUE_BINS) % HUE_BINS];
+    // Saturated pixels count more than barely tinted ones.
+    bin.weight += chroma;
+    bin.a += lab.a * chroma;
+    bin.b += lab.b * chroma;
+    bin.chroma += chroma * chroma;
+  }
+  const best = bins.reduce((top, bin) => (bin.weight > top.weight ? bin : top), bins[0]);
+  let hue = 5.2; // a muted violet, close to the site's own panel colour
+  let chroma = 0.015;
+  if (pixelCount && best.weight / pixelCount > 0.004) {
+    hue = Math.atan2(best.b, best.a);
+    chroma = Math.min(COVER_COLOR_MAX_CHROMA, best.chroma / best.weight);
+  }
+  // Reduce chroma until the colour fits inside sRGB.
+  for (; chroma > 0; chroma -= 0.005) {
+    const rgb = oklabToRgb(COVER_COLOR_LIGHTNESS, chroma * Math.cos(hue), chroma * Math.sin(hue));
+    if (rgb.every((c) => c >= -0.5 && c <= 255.5)) return toHex(rgb);
+  }
+  return toHex(oklabToRgb(COVER_COLOR_LIGHTNESS, 0, 0));
+}
+
+// Samples per second in the published energy curve: fine enough for a
+// detailed waveform on any screen, about 5 kB for a four-minute track.
+export const ENERGY_RATE = 20;
+// Modern masters vary by only about 12 dB, so a wider range flattens the
+// waveform into a block.
+const ENERGY_RANGE_DB = 18;
+
+/**
+ * Turns mono 16-bit PCM into the track's energy curve: the loudness (RMS,
+ * in dB) of every 1/ENERGY_RATE second, mapped to 0-255 over the loudest
+ * ENERGY_RANGE_DB of this track, so quiet and loud masters both use the
+ * whole height of the waveform.
+ */
+export function buildEnergyCurve(samples, sampleRate, rate = ENERGY_RATE) {
+  const window = Math.max(1, Math.round(sampleRate / rate));
+  const count = Math.ceil(samples.length / window);
+  const decibels = new Float64Array(count);
+  for (let w = 0; w < count; w += 1) {
+    let sum = 0;
+    const start = w * window;
+    const end = Math.min(samples.length, start + window);
+    for (let i = start; i < end; i += 1) sum += samples[i] * samples[i];
+    const rms = Math.sqrt(sum / Math.max(1, end - start)) / 32768;
+    decibels[w] = rms > 0 ? 20 * Math.log10(rms) : -120;
+  }
+  // The 98th percentile, not the maximum, so one click does not flatten
+  // the rest of the curve.
+  const sorted = Array.from(decibels).sort((x, y) => x - y);
+  const top = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.98))] : 0;
+  const floor = top - ENERGY_RANGE_DB;
+  return Uint8Array.from(decibels, (db) => Math.round(Math.min(1, Math.max(0, (db - floor) / ENERGY_RANGE_DB)) * 255));
+}
+
+export function encodeEnergyCurve(values, rate = ENERGY_RATE) {
+  return JSON.stringify({ version: 1, rate, data: Buffer.from(values).toString("base64") });
 }

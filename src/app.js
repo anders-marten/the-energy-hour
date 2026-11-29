@@ -104,6 +104,9 @@ let isPlaying = false;
 let isAdvancingAfterFinish = false;
 let hasPlayed = false;
 let playPending = false;
+const playerWave = document.querySelector("#teh-player-wave");
+const energyCache = new Map();
+let currentEnergy = null;
 let sheetSlide = null;
 let sheetClosing = false;
 let sheetTrackId = null;
@@ -127,6 +130,8 @@ function normalizePlaylist(items) {
     lyrics: typeof item.lyrics === "string" ? item.lyrics : "",
     credits: typeof item.credits === "string" ? item.credits : "",
     audio: typeof item.audio === "string" ? item.audio : "",
+    energy: typeof item.energy === "string" ? item.energy : "",
+    color: typeof item.color === "string" && /^#[0-9a-f]{6}$/.test(item.color) ? item.color : "",
     duration: typeof item.duration === "number" ? item.duration : 0,
     release: item.release && typeof item.release === "object" ? item.release : null,
     featured: item.featured === true,
@@ -194,6 +199,7 @@ function updateAudioProgress() {
     if (input !== seekingInput) input.value = String(position);
     input.style.setProperty("--progress", length ? `${(position / length) * 100}%` : "0%");
   }
+  drawWave(length ? position / length : 0);
   featureAudioTime.textContent = `${formatTime(position)} / ${formatTime(length)}`;
   playerElapsed.textContent = formatTime(position);
   playerLength.textContent = formatTime(length);
@@ -269,6 +275,10 @@ function showTrack(index, shouldPlay = false) {
     audio.load();
   }
   mountFeatureAudio(track);
+  // The panel's glow (see #teh-player in styles.css) takes the cover's colour.
+  if (track.color) document.querySelector("#teh-player").style.setProperty("--cover-color", track.color);
+  else document.querySelector("#teh-player").style.removeProperty("--cover-color");
+  showEnergy(track);
   updateAudioProgress();
   setMediaSession(track);
   if (shouldPlay) playAudio();
@@ -299,6 +309,72 @@ function showTrackById(trackId, shouldPlay = true) {
   }
   return true;
 }
+
+// The track's energy curve (media-job's "energy" file: {rate, data: base64
+// bytes 0-255}), drawn as the panel's seek bar. Without one - not yet
+// derived, or the fetch failed - the plain line stays.
+
+function loadEnergy(url) {
+  if (!energyCache.has(url)) {
+    energyCache.set(url, fetch(url)
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
+      .then((file) => Uint8Array.from(atob(file.data), (char) => char.charCodeAt(0)))
+      .catch((error) => {
+        console.warn("Energy curve could not be loaded.", error);
+        energyCache.delete(url);
+        return null;
+      }));
+  }
+  return energyCache.get(url);
+}
+
+function showEnergy(track) {
+  currentEnergy = null;
+  playerWave?.parentElement.classList.remove("has-wave");
+  if (!track?.energy || !playerWave) return;
+  const url = track.energy;
+  loadEnergy(url).then((values) => {
+    if (!values?.length || getCurrentTrack()?.energy !== url) return;
+    currentEnergy = values;
+    playerWave.parentElement.classList.add("has-wave");
+    updateAudioProgress();
+  });
+}
+
+const WAVE_BAR = 3;
+const WAVE_GAP = 2;
+
+function drawWave(progress) {
+  if (!currentEnergy || !playerWave || !playerWave.clientWidth) return;
+  const ratio = window.devicePixelRatio || 1;
+  const width = playerWave.clientWidth;
+  const height = playerWave.clientHeight;
+  if (playerWave.width !== Math.round(width * ratio) || playerWave.height !== Math.round(height * ratio)) {
+    playerWave.width = Math.round(width * ratio);
+    playerWave.height = Math.round(height * ratio);
+  }
+  const context = playerWave.getContext("2d");
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.clearRect(0, 0, width, height);
+  const bars = Math.max(1, Math.floor((width + WAVE_GAP) / (WAVE_BAR + WAVE_GAP)));
+  const perBar = currentEnergy.length / bars;
+  const played = progress * bars;
+  for (let bar = 0; bar < bars; bar += 1) {
+    // The mean over each bar's stretch of the track: the loudest moment
+    // would put nearly every bar at full height.
+    let sum = 0;
+    const start = Math.floor(bar * perBar);
+    const end = Math.max(start + 1, Math.min(currentEnergy.length, Math.ceil((bar + 1) * perBar)));
+    for (let i = start; i < end; i += 1) sum += currentEnergy[i];
+    const barHeight = Math.max(2, (sum / (end - start) / 255) * height);
+    context.fillStyle = bar < played ? "#ff987e" : "rgba(248, 245, 239, 0.35)";
+    context.beginPath();
+    context.roundRect(bar * (WAVE_BAR + WAVE_GAP), (height - barHeight) / 2, WAVE_BAR, barHeight, 1);
+    context.fill();
+  }
+}
+
+if (playerWave && "ResizeObserver" in window) new ResizeObserver(() => updateAudioProgress()).observe(playerWave);
 
 function toggleCurrentTrack() {
   if (!getCurrentTrack()) return;
