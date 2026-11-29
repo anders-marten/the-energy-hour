@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { execFile, execFileSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import pg from "pg";
 import {
   S3Client, CreateBucketCommand, DeleteBucketCommand, DeleteObjectsCommand,
@@ -124,21 +130,71 @@ test("database sign-in and artist memberships scope the entire track workflow", 
       links: ["https://example.com/music"], accent_color: "#a1b2c3"
     };
     await request("POST", "/api/artists", { body: profile, cookie: artistUser.cookie, status: 403 });
-    await request("PUT", "/api/artists/" + artistId, { body: { ...profile, slug }, cookie: artistUser.cookie, status: 403 });
+    await request("PUT", "/api/artists/" + artistId, { body: { ...profile, slug, build_enabled: true }, cookie: artistUser.cookie, status: 403 });
     await request("PUT", "/api/artists/" + THE_ENERGY_HOUR, { body: { ...profile, slug: "the-energy-hour" }, cookie: artistUser.cookie, status: 403 });
     await request("GET", "/api/artists/" + artistId, { cookie: artistUser.cookie, status: 403 });
     await request("POST", "/api/artists", { body: profile, cookie: null, status: 401 });
     await request("POST", "/api/artists", { body: { ...profile, links: ["javascript:alert(1)"] }, status: 400 });
     const { artist: created } = await request("POST", "/api/artists", { body: profile, status: 201 });
     createdArtistId = created.id;
-    assert.deepEqual(created, { id: createdArtistId, ...profile });
+    assert.deepEqual(created, { id: createdArtistId, ...profile, build_enabled: false });
+    const pushTargets = () => {
+      const result = execFileSync(process.execPath, ["scripts/select-artist-builds.js", "push"], {
+        cwd: new URL("../../", import.meta.url),
+        env: { ...process.env, ARTIST_PROFILE_DATABASE_URL: process.env.ADMIN_DATABASE_URL, ARTIST_BUILD_TARGETS_FILE: "" },
+        encoding: "utf8"
+      });
+      return JSON.parse(result).include.map(({ artist }) => artist);
+    };
+    const beforeActivation = pushTargets();
+    assert.ok(beforeActivation.includes("the-energy-hour"));
+    assert.ok(!beforeActivation.includes(profile.slug));
     await request("POST", "/api/artists", { body: { ...profile, slug: "another-" + artistId }, status: 409 });
 
     const profilePath = "/api/artists/" + createdArtistId;
     await request("PUT", profilePath, { body: { ...profile, slug: "different-" + artistId }, status: 409 });
     const edited = { ...profile, name: "Nytt artistnamn", subdomain: null, tagline: "Ny tagline", bio: "Ny biografi", links: [], accent_color: "#112233" };
-    assert.deepEqual((await request("PUT", profilePath, { body: edited })).artist, { id: createdArtistId, ...edited });
-    assert.deepEqual((await request("GET", profilePath)).artist, { id: createdArtistId, ...edited });
+    await request("PUT", profilePath, { body: { ...edited, build_enabled: "true" }, status: 400 });
+    const enabled = { id: createdArtistId, ...edited, build_enabled: true };
+    assert.deepEqual((await request("PUT", profilePath, { body: { ...edited, build_enabled: true } })).artist, enabled);
+    assert.deepEqual((await request("GET", profilePath)).artist, enabled);
+    assert.deepEqual(pushTargets().sort(), [...beforeActivation, profile.slug].sort());
+    await t.test("scheduled selection keeps The Energy Hour when an earlier artist has no playlist", async () => {
+      const dir = await mkdtemp(join(tmpdir(), "artist-build-selection-"));
+      const missingPlaylist = "/" + profile.slug + "/playlist.json";
+      const requested = [];
+      const server = createServer((req, res) => {
+        requested.push(req.url);
+        res.writeHead(req.url === "/the-energy-hour/playlist.json" ? 200 : 404).end("[]");
+      });
+      try {
+        await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const snapshot = join(dir, "targets.json");
+        const teh = { artist: "the-energy-hour", profile: false };
+        await writeFile(snapshot, JSON.stringify({ include: [{ artist: profile.slug, profile: true }, teh] }));
+        const { stdout, stderr } = await promisify(execFile)(process.execPath, ["scripts/select-artist-builds.js", "schedule", dir], {
+          cwd: new URL("../../", import.meta.url),
+          env: {
+            ...process.env,
+            ARTIST_PROFILE_DATABASE_URL: process.env.ADMIN_DATABASE_URL,
+            ARTIST_BUILD_TARGETS_FILE: snapshot,
+            PLAYLIST_DATA_BASE_URL: "http://127.0.0.1:" + server.address().port,
+            TEH_PLAYLIST_MODE: "prefixed"
+          }
+        });
+        assert.deepEqual(requested, [missingPlaylist, "/the-energy-hour/playlist.json"]);
+        assert.deepEqual(JSON.parse(stdout), { include: [teh] });
+        assert.ok(stderr.includes("Skipping scheduled build for " + profile.slug));
+        assert.ok(stderr.includes(missingPlaylist + " -> HTTP 404"));
+      } finally {
+        server.close();
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+    // Older clients saving profile fields without the toggle preserve the activation.
+    assert.deepEqual((await request("PUT", profilePath, { body: edited })).artist, enabled);
+    await request("PUT", profilePath, { body: { ...edited, build_enabled: false } });
+    assert.deepEqual(pushTargets(), beforeActivation);
     const unchanged = await request("GET", "/api/artists/" + artistId);
     assert.equal(unchanged.artist.name, "AND-132 testartist");
 

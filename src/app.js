@@ -735,7 +735,8 @@ function resolveInitialTrackIndex() {
     const index = playlist.findIndex((track) => track.id === metaTrackId);
     if (index !== -1) return index;
   }
-  const pathSlug = location.pathname.match(/^\/tracks\/([^/]+)\/?$/)?.[1];
+  const pathSlug = (import.meta.env.BASE_URL === "/"
+    ? location.pathname : location.pathname.slice(import.meta.env.BASE_URL.length - 1)).match(/^\/tracks\/([^/]+)\/?$/)?.[1];
   if (pathSlug) {
     const index = playlist.findIndex((track) => track.slug === pathSlug);
     if (index !== -1) return index;

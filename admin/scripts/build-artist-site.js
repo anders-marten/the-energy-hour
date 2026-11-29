@@ -3,20 +3,17 @@ import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import pg from "pg";
+import { createProfileClient } from "./profile-database.js";
 
+const fingerprintOnly = process.argv.includes("--fingerprint");
 const slug = process.env.ARTIST || "the-energy-hour";
 if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error("Invalid ARTIST: " + slug);
-const client = new pg.Client({
-  connectionString: process.env.ARTIST_PROFILE_DATABASE_URL ||
-    "postgresql://energy_hour_app:apppw@127.0.0.1:5434/energy_hour",
-  connectionTimeoutMillis: 5000
-});
+const client = createProfileClient();
 await client.connect();
 let profile;
 try {
   const { rows } = await client.query(
-    "SELECT slug, name, site_url, subdomain, tagline, bio, links, accent_color FROM energy_hour.artist WHERE slug=$1",
+    "SELECT slug, name, tagline, bio, links, accent_color FROM energy_hour.artist WHERE slug=$1",
     [slug]
   );
   [profile] = rows;
@@ -33,7 +30,9 @@ try {
   await writeFile(profileFile, JSON.stringify(profile), { mode: 0o600 });
   const localMediaBase = "http://127.0.0.1:8791/the-energy-hour-media-local";
   const dataBase = process.env.PLAYLIST_DATA_BASE_URL;
-  const child = spawn("npm", ["run", "build"], {
+  const command = fingerprintOnly ? process.execPath : "npm";
+  const args = fingerprintOnly ? ["scripts/fetch-playlist-data.js", "--fingerprint"] : ["run", "build"];
+  const child = spawn(command, args, {
     cwd: new URL("../../", import.meta.url),
     env: {
       ...process.env,

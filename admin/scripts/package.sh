@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 rm -rf dist && mkdir -p dist/bundle
 cp package.json package-lock.json dist/bundle/
 cp -R src public dist/bundle/
-(mkdir -p dist/bundle/src && cp ../scripts/track-page.js ../scripts/site-content.js dist/bundle/src/)
+(mkdir -p dist/bundle/src && cp ../scripts/track-page.js ../scripts/site-content.js ../scripts/site-location.js dist/bundle/src/)
 cp ../scripts/artist-media.mjs dist/bundle/src/
 # site-content.js reads the artist configuration from ../artists.
 cp -R ../artists dist/bundle/

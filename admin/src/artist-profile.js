@@ -21,6 +21,11 @@ export function validateArtistProfile(input) {
     throw new Error("Ange accentfärgen som en hexkod, till exempel #ffa733.");
   }
 
+  const buildEnabled = input.build_enabled;
+  if (buildEnabled !== undefined && typeof buildEnabled !== "boolean") {
+    throw new Error("Publiceringsaktivering måste vara på eller av.");
+  }
+
   const links = input.links ?? [];
   if (!Array.isArray(links) || links.length > 20) throw new Error("Ange högst 20 länkar.");
   const cleanLinks = links.map((link) => {
@@ -30,7 +35,7 @@ export function validateArtistProfile(input) {
     }
     return value;
   });
-  return { name, slug, subdomain, tagline, bio, links: cleanLinks, accent_color: accentColor };
+  return { name, slug, subdomain, tagline, bio, links: cleanLinks, accent_color: accentColor, build_enabled: buildEnabled };
 }
 
 function profileText(value, limit, label) {

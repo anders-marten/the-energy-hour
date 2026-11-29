@@ -33,33 +33,76 @@ env:
 
 jobs:
   site-check:
+    needs: admin-deploy
+    if: always() && (needs.admin-deploy.result == 'success' || needs.admin-deploy.result == 'skipped')
     runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      changed: ${{ steps.compare.outputs.changed }}
+      matrix: ${{ steps.select.outputs.matrix }}
+      changed: ${{ steps.select.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'schedule'
       - uses: actions/setup-node@v4
-        if: github.event_name == 'schedule'
         with:
           node-version: 24
-      - name: Compare published data with the live site
-        id: compare
+      - name: Install profile reader
+        run: npm ci --ignore-scripts
+        working-directory: admin
+      - name: Read enabled artist targets
+        env:
+          ARTIST_PROFILE_DATABASE_URL: ${{ secrets.ARTIST_PROFILE_DATABASE_URL }}
+          ARTIST_PROFILE_DATABASE_CA: ${{ secrets.STATS_DATABASE_CA }}
+        run: |
+          : "${ARTIST_PROFILE_DATABASE_URL:?Set the read-only artist profile database connection}"
+          targets="$RUNNER_TEMP/artist-build-targets.json"
+          node admin/scripts/list-build-targets.js > "$targets"
+          echo "ARTIST_BUILD_TARGETS_FILE=$targets" >> "$GITHUB_ENV"
+      - name: Restore comparison fingerprints
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/artist-versions"
+          mkdir -p "$dir/the-energy-hour"
+          curl -fsS --max-time 20 https://the-energy-hour.com/content-version.txt \
+            -o "$dir/the-energy-hour/content-version.txt" || rm -f "$dir/the-energy-hour/content-version.txt"
+          while read -r artist; do
+            mkdir -p "$dir/$artist"
+            if ! artifact=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+              -f "name=artist-version-$artist" -f per_page=100 |
+              jq -sr --arg branch "$GITHUB_REF_NAME" '
+                map(.artifacts[]) | map(select(.expired == false and .workflow_run.head_branch == $branch)) |
+                max_by(.created_at, .id) | .id // empty'); then
+              echo "::warning::Could not look up the previous fingerprint for $artist"
+              continue
+            fi
+            if [ -n "$artifact" ]; then
+              if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$dir/$artist/version.zip" ||
+                 ! unzip -p "$dir/$artist/version.zip" content-version.txt > "$dir/$artist/content-version.txt"; then
+                rm -f "$dir/$artist/content-version.txt"
+                echo "::warning::Could not restore the previous fingerprint for $artist"
+              fi
+            fi
+          done < <(jq -r '.include[] | select(.profile) | .artist' "$ARTIST_BUILD_TARGETS_FILE")
+          echo "ARTIST_BUILD_VERSIONS_DIR=$dir" >> "$GITHUB_ENV"
+      - name: Select artist builds
+        id: select
         env:
           TEH_PLAYLIST_MODE: ${{ vars.TEH_PLAYLIST_MODE || 'root' }}
+          ARTIST_PROFILE_DATABASE_URL: ${{ secrets.ARTIST_PROFILE_DATABASE_URL }}
+          ARTIST_PROFILE_DATABASE_CA: ${{ secrets.STATS_DATABASE_CA }}
         run: |
-          if [ "${{ github.event_name }}" != "schedule" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            : "${ARTIST_PROFILE_DATABASE_URL:?Set the read-only artist profile database connection}"
           fi
-          published=$(node scripts/fetch-playlist-data.js --fingerprint)
-          live=$(curl -fsS https://the-energy-hour.com/content-version.txt || echo none)
-          echo "published: $published"
-          echo "live:      $live"
-          if [ "$published" = "$live" ]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+          export PLAYLIST_DATA_BASE_URL="${PLAYLIST_DATA_BASE_URL:-$(node -p 'require("./artists/the-energy-hour/artist.json").playlistDataUrl')}"
+          matrix=$(node scripts/select-artist-builds.js "$GITHUB_EVENT_NAME" "${ARTIST_BUILD_VERSIONS_DIR:-}")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "changed=$(jq -r '.include | length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
+          echo "Selected builds: $matrix"
 
   # Unit tests, and the SQL against a throwaway PostgreSQL 16, on every push.
   stats-test:
@@ -303,13 +346,18 @@ jobs:
   deploy:
     needs: [site-check, stats-test, stats-deploy, admin-test, admin-deploy]
     if: >-
-      always() && (
-        (github.event_name == 'schedule' && needs.site-check.outputs.changed == 'true') ||
+      always() && needs.site-check.outputs.changed == 'true' && (
+        github.event_name == 'schedule' ||
         (github.event_name != 'schedule' && needs.stats-test.result == 'success' && (needs.stats-deploy.result == 'success' || needs.stats-deploy.result == 'skipped') && (needs.admin-deploy.result == 'success' || needs.admin-deploy.result == 'skipped'))
       )
     runs-on: ubuntu-latest
+    name: Build ${{ matrix.artist }}
+    environment: production
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.site-check.outputs.matrix) }}
     concurrency:
-      group: the-energy-hour-site
+      group: ${{ matrix.artist == 'the-energy-hour' && 'the-energy-hour-site' || format('trakks-site-{0}', matrix.artist) }}
       cancel-in-progress: false
 
     steps:
@@ -317,20 +365,52 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: ${{ matrix.profile && '24' || '20' }}
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
+      - name: Install profile reader
+        if: matrix.profile
+        run: npm ci --ignore-scripts
+        working-directory: admin
+
       - name: Build
         env:
+          ARTIST: ${{ matrix.artist }}
+          BUILD_FROM_PROFILE: ${{ matrix.profile }}
           TEH_PLAYLIST_MODE: ${{ vars.TEH_PLAYLIST_MODE || 'root' }}
-          # Turns on listening events and play counts (see stats/).
-          VITE_STATS_URL: ${{ env.STATS_URL }}
-        run: npm run build
+          VITE_STATS_URL: ${{ matrix.artist == 'the-energy-hour' && env.STATS_URL || '' }}
+          ARTIST_PROFILE_DATABASE_URL: ${{ matrix.profile && secrets.ARTIST_PROFILE_DATABASE_URL || '' }}
+          ARTIST_PROFILE_DATABASE_CA: ${{ matrix.profile && secrets.STATS_DATABASE_CA || '' }}
+        run: |
+          export PLAYLIST_DATA_BASE_URL="${PLAYLIST_DATA_BASE_URL:-$(node -p 'require("./artists/the-energy-hour/artist.json").playlistDataUrl')}"
+          if [ "$BUILD_FROM_PROFILE" = true ]; then
+            : "${ARTIST_PROFILE_DATABASE_URL:?Set the read-only artist profile database connection}"
+            npm run build:profile
+          else
+            npm run build
+          fi
+
+      - name: Archive Trakks site
+        if: matrix.profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: artist-site-${{ matrix.artist }}
+          path: dist/
+          if-no-files-found: error
+
+      - name: Save Trakks build fingerprint
+        if: matrix.profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: artist-version-${{ matrix.artist }}
+          path: dist/content-version.txt
+          if-no-files-found: error
 
       - name: Sync production bucket
+        if: matrix.artist == 'the-energy-hour'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SCW_DEPLOY_ACCESS_KEY }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SCW_DEPLOY_SECRET_KEY }}
@@ -360,12 +440,14 @@ jobs:
             --endpoint-url https://s3.fr-par.scw.cloud
 
       - name: Install Scaleway CLI
+        if: matrix.artist == 'the-energy-hour'
         run: |
           curl -fsSL -o scw "https://github.com/scaleway/scaleway-cli/releases/download/v${SCW_CLI_VERSION}/scaleway-cli_${SCW_CLI_VERSION}_linux_amd64"
           echo "${SCW_CLI_SHA256}  scw" | sha256sum -c -
           sudo install -m 755 scw /usr/local/bin/scw && rm scw
 
       - name: Purge Edge Services cache
+        if: matrix.artist == 'the-energy-hour'
         env:
           SCW_ACCESS_KEY: ${{ secrets.SCW_DEPLOY_ACCESS_KEY }}
           SCW_SECRET_KEY: ${{ secrets.SCW_DEPLOY_SECRET_KEY }}
@@ -381,12 +463,14 @@ jobs:
       # files for up to a day, so it is purged too. The role can only
       # invalidate this one distribution (GitHub OIDC, main branch only).
       - name: Configure AWS credentials for CloudFront
+        if: matrix.artist == 'the-energy-hour'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_INVALIDATION_ROLE_ARN }}
           aws-region: us-east-1
 
       - name: Purge CloudFront cache
+        if: matrix.artist == 'the-energy-hour'
         run: |
           aws cloudfront create-invalidation \
             --distribution-id ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }} \

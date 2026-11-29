@@ -368,6 +368,8 @@
       <textarea id="artist-links" name="links" spellcheck="false"></textarea>
       <label for="artist-accent">Accentfärg</label>
       <input id="artist-accent" name="accent_color" maxlength="7" placeholder="#ffa733" spellcheck="false">
+      <label class="check"><input id="artist-build-enabled" name="build_enabled" type="checkbox"> Aktivera sajtpublicering</label>
+      <p>Aktivera när artisten har en spellista som sajten kan byggas från.</p>
       <p id="artist-error" role="alert" hidden></p>
       <footer>
         <button id="artist-cancel" class="btn" type="button">Avbryt</button>
@@ -609,6 +611,7 @@
           artistForm.elements.namedItem(field).value = profile[field] ?? "";
         }
         artistForm.elements.namedItem("slug").readOnly = Boolean(artistId);
+        artistForm.elements.namedItem("build_enabled").checked = profile.build_enabled === true;
         artistForm.elements.namedItem("links").value = (profile.links ?? []).join("\n");
         artistError.hidden = true;
         artistDialog.showModal();
@@ -634,6 +637,7 @@
       artistError.hidden = true;
       try {
         const profile = Object.fromEntries(new FormData(artistForm));
+        profile.build_enabled = artistForm.elements.namedItem("build_enabled").checked;
         profile.links = profile.links.split(/\r?\n/).map((link) => link.trim()).filter(Boolean);
         const path = editingArtistId ? "/api/artists/" + editingArtistId : "/api/artists";
         const { artist } = await api(path, {

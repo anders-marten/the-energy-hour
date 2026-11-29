@@ -7,8 +7,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const ARTIST_SLUG = process.env.ARTIST || "the-energy-hour";
-if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(ARTIST_SLUG)) throw new Error(`Invalid ARTIST "${ARTIST_SLUG}".`);
+const { ARTIST_SLUG, SITE_BASE_PATH } = require("./site-location");
 const configPath = path.join(__dirname, "..", "artists", ARTIST_SLUG, "artist.json");
 const profilePath = process.env.ARTIST_PROFILE_FILE;
 const checkedIn = !profilePath || fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, "utf8")) : null;
@@ -16,10 +15,6 @@ const ARTIST = profilePath ? withProfile(checkedIn, JSON.parse(fs.readFileSync(p
 
 function withProfile(config, profile) {
   if (profile.slug !== ARTIST_SLUG) throw new Error("Artist profile does not match ARTIST.");
-  const siteUrl = config?.siteUrl || profile.site_url || (profile.subdomain && "https://" + profile.subdomain + ".trakks.org");
-  if (!siteUrl) throw new Error("Set a subdomain or site URL for " + ARTIST_SLUG + " before building.");
-  const origin = new URL(siteUrl).origin;
-  if (!/^https?:\/\//.test(origin)) throw new Error("Invalid site URL for " + ARTIST_SLUG + ".");
   const mediaDefaults = config || require("../artists/the-energy-hour/artist.json");
   const bio = profile.bio ? profile.bio.split(/\r?\n\s*\r?\n/).filter(Boolean) : config?.bio || [];
   const taglineLines = profile.tagline ? [profile.tagline] : config?.taglineLines || [];
@@ -29,7 +24,6 @@ function withProfile(config, profile) {
     ...config,
     slug: profile.slug,
     name: profile.name,
-    siteUrl: origin,
     mediaBaseUrl: mediaDefaults.mediaBaseUrl,
     playlistDataUrl: mediaDefaults.playlistDataUrl,
     themeColor: mediaDefaults.themeColor,
@@ -50,7 +44,8 @@ const PLAYLIST_PATH = ARTIST_SLUG === "the-energy-hour" && process.env.TEH_PLAYL
   ? `${ARTIST_SLUG}/playlist.json`
   : ARTIST.playlistPath || `${ARTIST_SLUG}/playlist.json`;
 
-const SITE_URL = ARTIST.siteUrl;
+const SITE_URL = SITE_BASE_PATH === "/" ? ARTIST.siteUrl : "https://trakks.org" + SITE_BASE_PATH.slice(0, -1);
+const SITE_HOME_URL = SITE_BASE_PATH === "/" ? SITE_URL : SITE_URL + "/";
 const ARTIST_NAME = ARTIST.name;
 const ARTIST_PERSON = ARTIST.person;
 const ARTIST_LOCATION = ARTIST.location;
@@ -116,6 +111,8 @@ module.exports = {
   lyricsFilePath,
   ARTIST,
   SITE_URL,
+  SITE_HOME_URL,
+  SITE_BASE_PATH,
   ARTIST_NAME,
   ARTIST_PERSON,
   ARTIST_LOCATION,

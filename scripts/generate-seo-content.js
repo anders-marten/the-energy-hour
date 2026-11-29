@@ -9,6 +9,8 @@ const {
   ARTIST,
   PLAYLIST_PATH,
   SITE_URL,
+  SITE_HOME_URL,
+  SITE_BASE_PATH,
   ARTIST_NAME,
   ARTIST_PERSON,
   ARTIST_LOCATION,
@@ -183,7 +185,7 @@ function renderTrackList(tracks) {
     const art = track.thumbnail || track.cover;
     const hasDiscover = Boolean(track.story || track.lyrics);
 
-    const pageUrl = `/tracks/${slugs.get(track.id)}/`;
+    const pageUrl = `${SITE_BASE_PATH}tracks/${slugs.get(track.id)}/`;
     const seoCopy = `<div class="track-seo-copy">
           <a href="${pageUrl}">${title}</a>
           ${story ? `<h3>${title} - Story</h3><p>${story}</p>` : ""}
@@ -227,7 +229,7 @@ function artistSchema() {
     "@type": "MusicGroup",
     "@id": `${SITE_URL}/#artist`,
     name: ARTIST_NAME,
-    url: SITE_URL,
+    url: SITE_HOME_URL,
     description: ARTIST_SUMMARY,
     genre: ARTIST.genres,
     foundingLocation: ARTIST_LOCATION ? { "@type": "Place", name: ARTIST_LOCATION } : undefined,
@@ -311,7 +313,7 @@ function renderArtistHead() {
   const name = escapeHtml(ARTIST_NAME);
   const description = escapeHtml(ARTIST.description);
   const image = escapeHtml(absoluteUrl(ARTIST.ogImage));
-  const site = escapeHtml(SITE_URL);
+  const site = escapeHtml(SITE_HOME_URL);
   return [
     `<meta name="theme-color" content="${escapeHtml(ARTIST.themeColor)}" />`,
     `<meta name="mobile-web-app-capable" content="yes" />`,
@@ -349,13 +351,13 @@ function renderManifest() {
   return JSON.stringify({
     name: ARTIST_NAME,
     short_name: ARTIST_NAME,
-    start_url: "/",
+    start_url: SITE_BASE_PATH,
     display: "standalone",
     background_color: ARTIST.themeColor,
     theme_color: ARTIST.themeColor,
     icons: [
-      { src: "/images/icon-192.png", sizes: "192x192", type: "image/png" },
-      { src: "/images/icon-512.png", sizes: "512x512", type: "image/png" }
+      { src: SITE_BASE_PATH + "images/icon-192.png", sizes: "192x192", type: "image/png" },
+      { src: SITE_BASE_PATH + "images/icon-512.png", sizes: "512x512", type: "image/png" }
     ]
   }, null, 2) + "\n";
 }

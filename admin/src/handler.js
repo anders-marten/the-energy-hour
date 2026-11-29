@@ -250,7 +250,7 @@ async function listArtists(user) {
   return json(200, { artists: artists.map((artist) => ({ ...artist, site_url: artistSiteUrl(artist) })) });
 }
 
-const ARTIST_PROFILE_COLUMNS = "id, name, slug, subdomain, tagline, bio, links, accent_color";
+const ARTIST_PROFILE_COLUMNS = "id, name, slug, subdomain, tagline, bio, links, accent_color, build_enabled";
 
 async function manageArtist(event, method, artistId, user) {
   if (user.role !== "superadmin") return json(403, { error: "Bara superadmin kan hantera artister." });
@@ -274,15 +274,15 @@ async function manageArtist(event, method, artistId, user) {
   try {
     if (method === "POST") {
       const { rows: [artist] } = await getPool().query(
-        "INSERT INTO energy_hour.artist(id,slug,name,subdomain,tagline,bio,links,accent_color) " +
-        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING " + ARTIST_PROFILE_COLUMNS,
-        [randomUUID(), profile.slug, ...fields]
+        "INSERT INTO energy_hour.artist(id,slug,name,subdomain,tagline,bio,links,accent_color,build_enabled) " +
+        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING " + ARTIST_PROFILE_COLUMNS,
+        [randomUUID(), profile.slug, ...fields, profile.build_enabled ?? false]
       );
       return json(201, { artist });
     }
     const { rows: [artist] } = await getPool().query(
-      "UPDATE energy_hour.artist SET name=$3, subdomain=$4, tagline=$5, bio=$6, links=$7, accent_color=$8 " +
-      "WHERE id=$1 AND slug=$2 RETURNING " + ARTIST_PROFILE_COLUMNS, [artistId, profile.slug, ...fields]
+      "UPDATE energy_hour.artist SET name=$3, subdomain=$4, tagline=$5, bio=$6, links=$7, accent_color=$8, build_enabled=COALESCE($9, build_enabled) " +
+      "WHERE id=$1 AND slug=$2 RETURNING " + ARTIST_PROFILE_COLUMNS, [artistId, profile.slug, ...fields, profile.build_enabled ?? null]
     );
     if (artist) return json(200, { artist });
     const { rowCount } = await getPool().query("SELECT 1 FROM energy_hour.artist WHERE id=$1", [artistId]);

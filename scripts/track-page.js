@@ -4,6 +4,8 @@
 const {
   ARTIST,
   SITE_URL,
+  SITE_HOME_URL,
+  SITE_BASE_PATH,
   ARTIST_NAME,
   ARTIST_PERSON,
   ARTIST_LOCATION,
@@ -51,7 +53,7 @@ function artistSchema() {
     "@type": "MusicGroup",
     "@id": `${SITE_URL}/#artist`,
     name: ARTIST_NAME,
-    url: SITE_URL,
+    url: SITE_HOME_URL,
     description: ARTIST_SUMMARY,
     genre: ARTIST.genres,
     foundingLocation: ARTIST_LOCATION ? { "@type": "Place", name: ARTIST_LOCATION } : undefined,
@@ -148,7 +150,7 @@ function trackNavHtml(previous, next) {
 }
 
 function openAppHtml(track) {
-  const href = track.id ? `/?track=${encodeURIComponent(track.id)}` : "/";
+  const href = track.id ? `${SITE_BASE_PATH}?track=${encodeURIComponent(track.id)}` : SITE_BASE_PATH;
   return `<a class="open-app" href="${escapeHtml(href)}"><strong>Open in the app</strong><small>Every track, with stories and lyrics</small></a>`;
 }
 
@@ -258,7 +260,7 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
   <title>${t}</title>
   <meta name="description" content="${d}">
   <link rel="canonical" href="${url}">
-  <link rel="icon" href="/images/favicon.ico" sizes="any">
+  <link rel="icon" href="${SITE_BASE_PATH}images/favicon.ico" sizes="any">
   <meta property="og:site_name" content="${escapeHtml(ARTIST_NAME)}">
   <meta property="og:type" content="music.song">
   <meta property="og:title" content="${t}">

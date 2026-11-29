@@ -40,15 +40,23 @@ En push till `main` bygger och driftsätter sajten automatiskt (se [Infrastruktu
 
 ### Bygg lokalt från en artistprofil
 
-Starta den lokala adminstacken, kör adminmigrationerna och publicera en låt för testartisten. Bygget hämtar artistens profil från lokal PostgreSQL och spellistan från den lokala mediabucketen. Artisten behöver en subdomän eller en registrerad sajtadress för canonical-länkarna.
+Starta den lokala adminstacken, kör adminmigrationerna och publicera en låt för testartisten. Bygget hämtar artistens profil från lokal PostgreSQL och spellistan från den lokala mediabucketen. Trakks-artister byggs under artistens slug, exempelvis `https://trakks.org/testartist/`. The Energy Hour byggs fortsatt på roten av `https://the-energy-hour.com`.
 
 ```sh
 npm --prefix admin ci
 ARTIST=testartist npm run build:profile
-npm run preview
+ARTIST=testartist npm run preview
 ```
 
 Använd artistens slug i `ARTIST`. `ARTIST_PROFILE_DATABASE_URL` kan peka på en annan testdatabas. Vid byte av mediabucket kan `PLAYLIST_DATA_BASE_URL` och `VITE_MEDIA_BASE_URL` anges för bygget respektive webbläsaren. Profilbygget skriver samma genererade filer som `npm run build`, inklusive `index.html` och `public/manifest.webmanifest`.
+
+De första byggmålen är The Energy Hour (`the-energy-hour`) på `the-energy-hour.com`, Hjalmar (`hjalmar`) under `trakks.org/hjalmar/` och FUNKMA (`funkma`) under `trakks.org/funkma/`.
+
+Aktivera sajten i artistprofilen som superadmin när den har en spellista. Byggmatrisen läser aktiverade artister från databasen. Nya artister är avstängda vid skapande om du lämnar rutan tom. Migration `011` aktiverar The Energy Hour, Hjalmar och FUNKMA om deras profiler redan finns.
+
+Prova byggurvalet lokalt med `npm run --silent build:select -- push`. För schemalagd kontroll, kopiera föregående byggens `dist/content-version.txt` till `<katalog>/<slug>/content-version.txt` och kör `npm run --silent build:select -- schedule <katalog>`. Kontrollen läser aktuell spellista och låttexter för varje aktiverad artist från den lokala mediabucketen. För Trakks-artister ingår även databasprofilen i fingeravtrycket. En saknad versionsfil väljer det första bygget för den artisten. Använd `TEH_PLAYLIST_MODE=prefixed` när den lokala The Energy Hour-spellistan ligger under artistprefixet.
+
+GitHub Actions kör samma urval som en byggmatris. The Energy Hour jämförs med den publicerade sajtens `content-version.txt` och använder sin befintliga deploydestination. Trakks-artisterna sparas som separata byggartefakter. Schemakontrollen jämför med den senaste sparade versionsartefakten för respektive artist. Innan flödet tas i drift behöver GitHub-miljön `production` en skrivskyddad `ARTIST_PROFILE_DATABASE_URL` med läsrätt till artistprofilerna, plus `STATS_DATABASE_CA` för TLS. Aktiverade profiler och deras spellistor måste finnas i byggets datakällor.
 
 ## Teknikstack
 

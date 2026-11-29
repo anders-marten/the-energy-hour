@@ -18,7 +18,8 @@
 // src/app.js - just resolved here too, for the SEO-generated static HTML).
 //
 // It also writes public/content-version.txt: a SHA-256 over the playlist
-// and every lyrics file, served with the site. The scheduled run in
+// and every lyrics file, served with the site. Trakks builds also include
+// their artist configuration. The scheduled run in
 // .github/workflows/deploy.yml calls this script with --fingerprint (which
 // only prints that hash, writing nothing) and rebuilds the site when the
 // published data no longer matches what the live site was built from, so
@@ -27,7 +28,7 @@ const fs = require("fs");
 const path = require("path");
 const { createHash } = require("crypto");
 
-const { ARTIST, PLAYLIST_PATH, lyricsFilePath } = require("./site-content");
+const { ARTIST, PLAYLIST_PATH, SITE_HOME_URL, lyricsFilePath } = require("./site-content");
 
 const DATA_BASE_URL = process.env.PLAYLIST_DATA_BASE_URL || ARTIST.playlistDataUrl;
 const publicDir = path.join(__dirname, "..", "public");
@@ -56,6 +57,11 @@ async function collect() {
 function fingerprint({ playlistText, lyrics }) {
   const hash = createHash("sha256").update(playlistText);
   for (const { file, text } of lyrics) hash.update(`\0${file}\0${text}`);
+  // Keep the published The Energy Hour digest compatible. For Trakks
+  // artists, rendered profile or path changes can also trigger a rebuild.
+  if (ARTIST.slug !== "the-energy-hour") {
+    hash.update("\0artist-profile\0").update(JSON.stringify({ artist: ARTIST, site: SITE_HOME_URL, playlist: PLAYLIST_PATH }));
+  }
   return hash.digest("hex");
 }
 

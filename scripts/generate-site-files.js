@@ -20,6 +20,7 @@ const {
 const { trackPage } = require("./track-page");
 const {
   SITE_URL,
+  SITE_BASE_PATH,
   ARTIST_NAME,
   ARTIST_PERSON,
   ARTIST_SUMMARY,
@@ -30,6 +31,11 @@ const {
 } = require("./site-content");
 
 const distDir = path.resolve(__dirname, "..", "dist");
+if (SITE_BASE_PATH !== "/") {
+  // These files belong at the existing The Energy Hour domain root.
+  fs.rmSync(path.join(distDir, "robots.txt"), { force: true });
+  fs.rmSync(path.join(distDir, "google40c3789bd923840a.html"), { force: true });
+}
 // Adds the commit the site was built from to the version line, so the live
 // site shows which deploy it runs (GITHUB_SHA in CI, git locally).
 function buildCommit() {
