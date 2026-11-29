@@ -24,6 +24,10 @@
     }
     * { box-sizing: border-box; }
     body { max-width: 860px; margin: 0 auto; padding: 16px 16px 64px; background: var(--bg); color: var(--text); line-height: 1.45; }
+    /* A glow in the cover colour of a randomly picked track (see
+       pickGlowColour), the same soft gradient as the app's player. */
+    html { min-height: 100%; background: var(--bg) radial-gradient(130% 70% at 20% 0%, var(--glow, #26222d) 0%, var(--glow, #26222d) 18%, var(--bg) 75%) no-repeat fixed; }
+    body { background: transparent; }
     [hidden] { display: none !important; }
     h1 { margin: 0; font-size: 1rem; font-weight: 600; }
     h1 span { color: var(--muted); font-weight: 400; }
@@ -32,11 +36,12 @@
     /* The page header stays on top, with the way back to the track list;
        the library and editor heads stick right under it. */
     :root { --topbar-h: 52px; }
-    .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; height: var(--topbar-h); margin: -16px -16px 10px; padding: 0 16px; background: var(--bg); }
+    .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; height: var(--topbar-h); margin: -16px -16px 10px; padding: 0 16px; background: rgb(17 16 20 / 55%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
     .topbar h1 { flex: 1; }
     #message { min-height: 1.4em; margin: 0 0 10px; color: var(--muted); }
     #message.error { color: var(--bad); }
-    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+    /* Slightly see-through, so the background glow tints the cards. */
+    .card { background: rgb(25 23 29 / 78%); border: 1px solid var(--line); border-radius: 14px; }
     .card-body { padding: 16px 18px 20px; }
 
     input, textarea, select { width: 100%; margin: 4px 0 0; padding: 10px 12px; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line-strong); border-radius: 8px; }
@@ -65,7 +70,7 @@
     .link-btn { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; white-space: nowrap; }
 
     /* Sticky heads: navigation stays visible while the content scrolls. */
-    .sticky { position: sticky; top: var(--topbar-h); z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line); border-radius: 14px 14px 0 0; }
+    .sticky { position: sticky; top: var(--topbar-h); z-index: 10; background: rgb(25 23 29 / 88%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); border-radius: 14px 14px 0 0; }
 
     /* Library */
     .library-head { padding: 14px 18px 10px; }
@@ -338,6 +343,20 @@
       : "http://localhost:5173";
 
     const $ = (selector) => document.querySelector(selector);
+
+    // The background glow: the cover colour of a random track. Colours are
+    // kept from the last visit, so the glow is there at once (also on the
+    // sign-in page) instead of appearing when the list has loaded.
+    const GLOW_STORE = "teh-admin-cover-colours";
+    function pickGlowColour(colours) {
+      const valid = colours.filter((colour) => /^#[0-9a-f]{6}$/.test(colour || ""));
+      if (!valid.length) return;
+      document.documentElement.style.setProperty("--glow", valid[Math.floor(Math.random() * valid.length)]);
+    }
+    function storedColours() {
+      try { return JSON.parse(localStorage.getItem(GLOW_STORE) || "[]"); } catch { return []; }
+    }
+    pickGlowColour(storedColours());
     const message = $("#message");
     const login = $("#login");
     const app = $("#app");
@@ -518,6 +537,9 @@
       try {
         const data = await api("/api/tracks");
         const position = (track) => (track.playlist_position ?? -1);
+        const colours = [...new Set(data.tracks.map((track) => track.cover_color).filter(Boolean))];
+        if (!storedColours().length) pickGlowColour(colours);
+        try { localStorage.setItem(GLOW_STORE, JSON.stringify(colours)); } catch {}
         allTracks = data.tracks.slice().sort((a, b) => {
           if (position(a) !== position(b)) return position(a) - position(b);
           return String(b.created_at).localeCompare(String(a.created_at));
