@@ -739,12 +739,68 @@ function resolveInitialTrackIndex() {
   return 0;
 }
 
+// The track list is static HTML written at build time (see
+// scripts/generate-seo-content.js), which is what search engines and AI
+// crawlers read. Between a publish in admin and the next site build it
+// lags behind playlist.json, so here it is brought in line for visitors:
+// tracks published since the build get a row, rows of removed tracks go,
+// teasers follow edits, and the order follows the playlist. A new track has
+// no /tracks/<slug>/ page until that build, so its row has no link to one.
+const ARROW_ICON = '<svg class="icon icon-inline" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+function createTrackRow(track) {
+  const row = document.createElement("article");
+  row.className = "row";
+  row.setAttribute("aria-label", track.title);
+  const art = track.thumbnail || track.cover;
+  row.innerHTML = `
+    <div class="thumb">
+      <div class="track-art">${art ? '<img alt="" loading="lazy">' : '<div class="neutral-thumb" role="img" aria-label=""></div>'}</div>
+      <button class="track cursor-interaction" type="button"><span aria-hidden="true"></span></button>
+    </div>
+    <div><strong class="track-name"></strong><p></p></div>
+    ${track.story || track.lyrics ? `<button class="quiet cursor-interaction" type="button"><span class="desktop-wording">Discover ${ARROW_ICON}</span><span class="mobile-wording">Discover</span></button>` : ""}`;
+  if (art) row.querySelector("img").src = art;
+  const play = row.querySelector("[class~=track]");
+  play.dataset.play = track.id;
+  play.setAttribute("aria-label", "Play " + track.title);
+  setPlayIcon(play.querySelector("span"), false);
+  row.querySelector(".track-name").textContent = track.title;
+  const discover = row.querySelector(".quiet");
+  if (discover) {
+    discover.dataset.discover = track.id;
+    discover.setAttribute("aria-label", "Discover the story of " + track.title);
+  }
+  return row;
+}
+
+function syncTrackRows(tracks) {
+  const container = document.querySelector("#teh-tracks .desktop-right");
+  if (!container) return;
+  const existing = new Map();
+  for (const button of container.querySelectorAll(".row [data-play]")) existing.set(button.dataset.play, button.closest(".row"));
+  const ids = new Set(tracks.map((track) => track.id));
+  for (const [id, row] of existing) if (!ids.has(id)) row.remove();
+  const rows = tracks.map((track) => {
+    const row = existing.get(track.id) || createTrackRow(track);
+    const teaser = row.querySelector(".track-name + p") || row.querySelector(".track-name").parentElement.appendChild(document.createElement("p"));
+    if (teaser.textContent !== track.teaser) teaser.textContent = track.teaser;
+    teaser.hidden = !track.teaser;
+    return row;
+  });
+  const current = [...container.querySelectorAll(":scope > .row")];
+  if (current.length === rows.length && current.every((row, index) => row === rows[index])) return;
+  const anchor = container.querySelector(":scope > .about") || null;
+  for (const row of rows) container.insertBefore(row, anchor);
+}
+
 async function loadPlaylist() {
   try {
     const response = await fetch(`${MEDIA_BASE}/playlist.json`, { cache: "no-cache" });
     if (!response.ok) throw new Error(`Playlist request failed with ${response.status}`);
     const loaded = normalizePlaylist(await response.json());
     playlist = loaded.length ? loaded : fallbackPlaylist;
+    if (loaded.length) syncTrackRows(loaded);
   } catch (error) {
     console.warn("Using fallback playlist.", error);
   }
