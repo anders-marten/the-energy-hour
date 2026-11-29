@@ -7,6 +7,7 @@ const playlistPath = path.join(rootDir, "public", "playlist.json");
 
 const {
   ARTIST,
+  PLAYLIST_PATH,
   SITE_URL,
   ARTIST_NAME,
   ARTIST_PERSON,
@@ -16,7 +17,8 @@ const {
   ARTIST_SAME_AS,
   trackSlugs,
   trackUrl,
-  isoDuration
+  isoDuration,
+  lyricsFilePath
 } = require("./site-content");
 
 function escapeHtml(value) {
@@ -61,23 +63,8 @@ function getLyricsText(track) {
   const pointer = typeof track.lyrics === "string" ? track.lyrics.trim() : "";
   if (!pointer) return "";
 
-  let url;
-  try {
-    url = new URL(pointer);
-  } catch {
-    return "";
-  }
-  if (!url.pathname.startsWith("/lyrics/")) {
-    return "";
-  }
-
-  const lyricsPath = path.resolve(rootDir, "public", url.pathname.replace(/^\//, ""));
-  const publicPrefix = path.resolve(rootDir, "public") + path.sep;
-  if (!lyricsPath.startsWith(publicPrefix) || path.extname(lyricsPath) !== ".txt") {
-    throw new Error(`Invalid lyrics pointer for ${track.title}: ${pointer}`);
-  }
-
-  return fs.readFileSync(lyricsPath, "utf8").trim();
+  const file = lyricsFilePath(pointer);
+  return file ? fs.readFileSync(path.join(rootDir, "public", file), "utf8").trim() : "";
 }
 
 /**
@@ -344,7 +331,7 @@ function renderArtistHead() {
     `<link rel="icon" href="/images/icon-512.png" sizes="512x512" type="image/png" />`,
     `<link rel="apple-touch-icon" href="/images/icon-180.png" sizes="180x180" />`,
     `<link rel="manifest" href="/manifest.webmanifest" />`,
-    `<link rel="preconnect" href="${escapeHtml(ARTIST.mediaBaseUrl)}" data-media-base />`,
+    `<link rel="preconnect" href="${escapeHtml(ARTIST.mediaBaseUrl)}" data-media-base${PLAYLIST_PATH === "playlist.json" ? "" : ` data-playlist-path="${escapeHtml(PLAYLIST_PATH)}"`} />`,
     `<style>#teh-design { --accent: ${escapeHtml(ARTIST.accentColor)}; }</style>`
   ].join("\n  ").replace(/\n {2}\n/g, "\n\n");
 }

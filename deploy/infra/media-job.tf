@@ -154,6 +154,7 @@ resource "scaleway_job_definition" "media_job" {
   }
 
   env = {
+    TEH_PLAYLIST_MODE        = var.teh_playlist_mode
     MEDIA_JOB_S3_REGION      = var.region
     MEDIA_JOB_S3_ENDPOINT    = "https://s3.${var.region}.scw.cloud"
     MEDIA_JOB_SOURCE_BUCKET  = scaleway_object_bucket.admin_uploads.name

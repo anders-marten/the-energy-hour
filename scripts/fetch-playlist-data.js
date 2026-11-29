@@ -27,7 +27,7 @@ const fs = require("fs");
 const path = require("path");
 const { createHash } = require("crypto");
 
-const { ARTIST } = require("./site-content");
+const { ARTIST, PLAYLIST_PATH, lyricsFilePath } = require("./site-content");
 
 const DATA_BASE_URL = process.env.PLAYLIST_DATA_BASE_URL || ARTIST.playlistDataUrl;
 const publicDir = path.join(__dirname, "..", "public");
@@ -40,17 +40,15 @@ async function fetchText(url) {
 
 // The playlist and its lyrics files, exactly as the build uses them.
 async function collect() {
-  const playlistText = await fetchText(`${DATA_BASE_URL}/playlist.json`);
+  const playlistText = await fetchText(`${DATA_BASE_URL}/${PLAYLIST_PATH}`);
   const tracks = JSON.parse(playlistText);
   if (!Array.isArray(tracks)) throw new Error("playlist.json must contain an array.");
   const lyrics = [];
   for (const track of tracks) {
     const pointer = typeof track.lyrics === "string" ? track.lyrics.trim() : "";
     if (!pointer) continue;
-    let url;
-    try { url = new URL(pointer); } catch { continue; }
-    if (!url.pathname.startsWith("/lyrics/") || path.extname(url.pathname) !== ".txt") continue;
-    lyrics.push({ file: url.pathname.replace(/^\//, ""), text: await fetchText(pointer) });
+    const file = lyricsFilePath(pointer);
+    if (file) lyrics.push({ file, text: await fetchText(pointer) });
   }
   return { playlistText, tracks, lyrics };
 }
@@ -70,10 +68,15 @@ async function main() {
   }
 
   fs.writeFileSync(path.join(publicDir, "playlist.json"), data.playlistText);
-  const lyricsDir = path.join(publicDir, "lyrics");
-  fs.rmSync(lyricsDir, { recursive: true, force: true });
-  fs.mkdirSync(lyricsDir, { recursive: true });
-  for (const { file, text } of data.lyrics) fs.writeFileSync(path.join(publicDir, file), text);
+  fs.rmSync(path.join(publicDir, ARTIST.slug, "lyrics"), { recursive: true, force: true });
+  if (ARTIST.slug === "the-energy-hour") {
+    fs.rmSync(path.join(publicDir, "lyrics"), { recursive: true, force: true });
+  }
+  for (const { file, text } of data.lyrics) {
+    const destination = path.join(publicDir, file);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.writeFileSync(destination, text);
+  }
   fs.writeFileSync(path.join(publicDir, "content-version.txt"), `${version}\n`);
 
   console.log(`Fetched playlist.json (${data.tracks.length} tracks) and ${data.lyrics.length} lyrics files from ${DATA_BASE_URL} (content ${version.slice(0, 12)})`);

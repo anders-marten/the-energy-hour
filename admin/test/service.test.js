@@ -269,7 +269,7 @@ test("admin delete supports published tracks and removes playlist/media objects"
   const source = await readFile(new URL("../src/handler.js", import.meta.url), "utf8");
   assert.doesNotMatch(source, /publicerad och kan inte avbrytas här/);
   assert.match(source, /tracks\.filter\(\(entry\) => entry\.id !== trackId\)/);
-  assert.ok(source.includes("lyrics/${track.slug}.txt"));
+  assert.match(source, /lyricsKey = lyricsLocation/);
   assert.ok(source.includes("tracks/${track.slug}/index.html"));
   assert.match(source, /cleanupErrors/);
 });

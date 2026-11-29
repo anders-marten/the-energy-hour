@@ -1,6 +1,6 @@
 import pg from "pg";
 import { randomUUID, createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
@@ -9,16 +9,9 @@ import {
   securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES
 } from "./service.js";
 
-// playlist.json is now written by two independent processes - this,
-// synchronously from "Publicera" and any later edit, and media-job's
-// regular publish pass once processing finishes (see docs/TRACK_UPLOAD_PLAN.md,
-// "Publicering"). PLAYLIST_LOCK_KEY must be the exact same constant in both
-// (media-job/src/handler.js) so they serialize against each other instead
-// of racing on the same object. Picked far outside hashtext()'s 32-bit
-// range so it can never collide with media-job's per-track advisory locks
-// (pg_advisory_lock(hashtext(track_id))).
-const PLAYLIST_KEY = "playlist.json";
-const PLAYLIST_LOCK_KEY = 1000000000000;
+const { LEGACY_ARTIST, playlistKey, playlistLock, lyricsLocation, writePlaylist } = await import(
+  existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
+);
 
 const adminHtml = readFileSync(new URL("../public/admin.html", import.meta.url), "utf8");
 
@@ -208,18 +201,22 @@ async function loginVerify(event) {
 
 async function listTracks() {
   const { rows } = await getPool().query(`
-    SELECT t.*,
+    SELECT t.*, a.slug AS artist_slug,
       coalesce((SELECT json_object_agg(platform,url) FROM energy_hour.track_link l WHERE l.track_id=t.id),'{}'::json) AS links,
       r.release_type,r.release_date,r.label,r.isrc,r.barcode
     FROM energy_hour.track t
+    JOIN energy_hour.artist a ON a.id=t.artist_id
     LEFT JOIN energy_hour.track_release r ON r.track_id=t.id
     ORDER BY t.created_at DESC`);
   // Each track's position in the published playlist.json, so the admin
   // lists tracks in the same order as the app. Best effort: the list still
   // works (in creation order) if the playlist cannot be read.
-  const playlist = await fetchCurrentPlaylist(required("ADMIN_MEDIA_BUCKET")).catch(() => []);
-  const positions = new Map(playlist.map((entry, index) => [entry.id, index]));
-  for (const row of rows) row.playlist_position = positions.has(row.id) ? positions.get(row.id) : null;
+  const bucket = required("ADMIN_MEDIA_BUCKET");
+  for (const [slug, artistTracks] of Map.groupBy(rows, (row) => row.artist_slug)) {
+    const playlist = await fetchCurrentPlaylist(bucket, playlistKey(slug)).catch(() => []);
+    const positions = new Map(playlist.map((entry, index) => [entry.id, index]));
+    for (const row of artistTracks) row.playlist_position = positions.get(row.id) ?? null;
+  }
   return json(200, { tracks: rows });
 }
 
@@ -266,7 +263,7 @@ async function updateTrack(event, trackId) {
     for (let attempt = 1; attempt <= maxSlugAttempts; attempt++) {
       try {
         await client.query("BEGIN");
-        const { rows } = await client.query("SELECT submitted_at FROM energy_hour.track WHERE id=$1 FOR UPDATE", [trackId]);
+        const { rows } = await client.query("SELECT submitted_at, artist_id FROM energy_hour.track WHERE id=$1 FOR UPDATE", [trackId]);
         if (!rows.length) { await client.query("ROLLBACK"); return json(404, { error: "Track not found." }); }
         submittedAt = rows[0].submitted_at;
         // The slug is part of the track's public URL and the lyrics file's key
@@ -284,8 +281,8 @@ async function updateTrack(event, trackId) {
         // after the commit below.
         if (patch.featured === true) {
           const { rows: unfeatured } = await client.query(
-            "UPDATE energy_hour.track SET featured=false, updated_at=now() WHERE featured AND id<>$1 RETURNING id, submitted_at",
-            [trackId]
+            "UPDATE energy_hour.track SET featured=false, updated_at=now() WHERE featured AND id<>$1 AND artist_id=$2 RETURNING id, submitted_at",
+            [trackId, rows[0].artist_id]
           );
           unfeaturedPublished = unfeatured.filter((row) => row.submitted_at).map((row) => row.id);
         }
@@ -346,33 +343,46 @@ async function updateTrack(event, trackId) {
 
 async function deleteTrack(trackId) {
   const { rows: trackRows } = await getPool().query(`
-    SELECT id,title,slug,submitted_at,audio_object_key,cover_object_key,thumbnail_object_key,energy_object_key
-    FROM energy_hour.track
-    WHERE id=$1
+    SELECT t.*, a.slug AS artist_slug
+    FROM energy_hour.track t JOIN energy_hour.artist a ON a.id=t.artist_id
+    WHERE t.id=$1
   `, [trackId]);
   if (!trackRows.length) return json(404, { error: "Track not found." });
   const track = trackRows[0];
 
   const { rows: uploadRows } = await getPool().query("SELECT object_key FROM energy_hour.track_upload WHERE track_id=$1", [trackId]);
 
+  let lyricsKey;
   if (track.submitted_at) {
     const bucket = required("ADMIN_MEDIA_BUCKET");
     const lockClient = await getPool().connect();
     try {
-      await lockClient.query("SELECT pg_advisory_lock($1)", [PLAYLIST_LOCK_KEY]);
-      const tracks = await fetchCurrentPlaylist(bucket);
+      await playlistLock(lockClient, track, true);
+      const key = playlistKey(track.artist_slug);
+      const tracks = await fetchCurrentPlaylist(bucket, key);
+      const mediaBase = process.env.ADMIN_MEDIA_PUBLIC_BASE_URL || "https://media.the-energy-hour.com";
+      const { rows: [current] } = await lockClient.query(
+        "SELECT lyrics, lyrics_object_key FROM energy_hour.track WHERE id=$1", [trackId]
+      );
+      if (!current) return json(404, { error: "Track not found." });
+      const existingUrl = tracks.find((entry) => entry.id === trackId)?.lyrics;
+      lyricsKey = lyricsLocation({ ...track, ...current }, existingUrl, mediaBase).key;
       const remaining = tracks.filter((entry) => entry.id !== trackId);
-      await getS3().send(new PutObjectCommand({
-        Bucket: bucket,
-        Key: PLAYLIST_KEY,
-        Body: JSON.stringify(remaining, null, 2) + "\n",
-        ContentType: "application/json; charset=utf-8",
-        CacheControl: "no-cache"
-      }));
+      if (lyricsKey && lyricsKey !== current.lyrics_object_key) {
+        await lockClient.query("UPDATE energy_hour.track SET lyrics_object_key=$1 WHERE id=$2", [lyricsKey, trackId]);
+      }
+      await writePlaylist(track.artist_slug, remaining, (key, body) => putPlaylist(bucket, key, body));
+      if (lyricsKey && remaining.some((entry) => URL.canParse(entry.lyrics) &&
+          new URL(entry.lyrics).pathname === new URL(lyricsKey, mediaBase.replace(/\/$/, "") + "/").pathname)) {
+        lyricsKey = undefined;
+      }
+      await lockClient.query("DELETE FROM energy_hour.track WHERE id=$1", [trackId]);
     } finally {
-      await lockClient.query("SELECT pg_advisory_unlock($1)", [PLAYLIST_LOCK_KEY]).catch(() => {});
+      await playlistLock(lockClient, track, false).catch(() => {});
       lockClient.release();
     }
+  } else {
+    await getPool().query("DELETE FROM energy_hour.track WHERE id=$1", [trackId]);
   }
 
   const cleanupErrors = [];
@@ -394,7 +404,7 @@ async function deleteTrack(trackId) {
       track.cover_object_key,
       track.thumbnail_object_key,
       track.energy_object_key,
-      track.slug ? `lyrics/${track.slug}.txt` : null
+      lyricsKey
     ].filter((key, index, keys) => key && keys.indexOf(key) === index);
     if (mediaKeys.length) {
       try {
@@ -408,7 +418,7 @@ async function deleteTrack(trackId) {
     }
   }
 
-  if (process.env.ADMIN_SITE_BUCKET && track.slug) {
+  if (process.env.ADMIN_SITE_BUCKET && track.slug && track.artist_slug === LEGACY_ARTIST) {
     try {
       await getS3().send(new DeleteObjectsCommand({
         Bucket: process.env.ADMIN_SITE_BUCKET,
@@ -419,7 +429,6 @@ async function deleteTrack(trackId) {
     }
   }
 
-  await getPool().query("DELETE FROM energy_hour.track WHERE id=$1", [trackId]);
   await getPool().query(
     "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'delete-track',$2)",
     [randomUUID(), trackId]
@@ -427,14 +436,25 @@ async function deleteTrack(trackId) {
   return json(200, { ok: true, cleanupErrors });
 }
 
-async function fetchCurrentPlaylist(bucket) {
+function putPlaylist(bucket, key, body) {
+  return getS3().send(new PutObjectCommand({
+    Bucket: bucket,
+    Key: key,
+    Body: body,
+    ContentType: "application/json; charset=utf-8",
+    CacheControl: "no-cache"
+  }));
+}
+
+async function fetchCurrentPlaylist(bucket, key) {
   try {
-    const object = await getS3().send(new GetObjectCommand({ Bucket: bucket, Key: PLAYLIST_KEY }));
+    const object = await getS3().send(new GetObjectCommand({ Bucket: bucket, Key: key }));
     const bytes = await streamToBuffer(object.Body);
     const tracks = JSON.parse(bytes.toString("utf8"));
-    return Array.isArray(tracks) ? tracks : [];
+    if (!Array.isArray(tracks)) throw new Error(`Invalid playlist: ${key}`);
+    return tracks;
   } catch (error) {
-    if (error.name === "NoSuchKey" || error.Code === "NoSuchKey") return [];
+    if ((error.name === "NoSuchKey" || error.Code === "NoSuchKey") && key !== `${LEGACY_ARTIST}/playlist.json`) return [];
     throw error;
   }
 }
@@ -451,41 +471,45 @@ async function fetchCurrentPlaylist(bucket) {
 // "still processing" (see src/app.js's usesAudio()).
 async function publishTrackEntry(trackId) {
   const bucket = required("ADMIN_MEDIA_BUCKET");
-  const { rows } = await getPool().query(
-    `SELECT t.*,
-       coalesce((SELECT json_object_agg(platform,url) FROM energy_hour.track_link l WHERE l.track_id=t.id),'{}'::json) AS links,
-       r.release_type,r.release_date,r.label,r.isrc,r.barcode
-     FROM energy_hour.track t
-     LEFT JOIN energy_hour.track_release r ON r.track_id=t.id
-     WHERE t.id=$1`,
-    [trackId]
+  const { rows: [artist] } = await getPool().query(
+    `SELECT t.artist_id, a.slug AS artist_slug
+     FROM energy_hour.track t JOIN energy_hour.artist a ON a.id=t.artist_id WHERE t.id=$1`, [trackId]
   );
-  const row = rows[0];
-  if (!row || !row.title || !row.slug) throw new Error("Låten saknar titel och kan inte publiceras.");
-
-  const mediaPublicBase = process.env.ADMIN_MEDIA_PUBLIC_BASE_URL || "https://media.the-energy-hour.com";
-  let lyricsUrl;
-  if (row.lyrics) {
-    await getS3().send(new PutObjectCommand({
-      Bucket: bucket,
-      Key: `lyrics/${row.slug}.txt`,
-      Body: row.lyrics,
-      ContentType: "text/plain; charset=utf-8",
-      CacheControl: "no-cache"
-    }));
-    lyricsUrl = `${mediaPublicBase}/lyrics/${row.slug}.txt`;
-  }
-
+  if (!artist) throw new Error("Låten saknas.");
   const lockClient = await getPool().connect();
   try {
-    await lockClient.query("SELECT pg_advisory_lock($1)", [PLAYLIST_LOCK_KEY]);
-    const tracks = await fetchCurrentPlaylist(bucket);
-    // A track entering the playlist for the first time goes first: the app
-    // lists newest first, and media-job later updates the entry in place
-    // (Map.set on an existing key keeps its position).
+    await playlistLock(lockClient, artist, true);
+    const { rows: [row] } = await lockClient.query(
+      `SELECT t.*, a.slug AS artist_slug,
+         coalesce((SELECT json_object_agg(platform,url) FROM energy_hour.track_link l WHERE l.track_id=t.id),'{}'::json) AS links,
+         r.release_type,r.release_date,r.label,r.isrc,r.barcode
+       FROM energy_hour.track t
+       JOIN energy_hour.artist a ON a.id=t.artist_id
+       LEFT JOIN energy_hour.track_release r ON r.track_id=t.id
+       WHERE t.id=$1`,
+      [trackId]
+    );
+    if (!row?.title || !row.slug) throw new Error("Låten saknar titel och kan inte publiceras.");
+    const key = playlistKey(artist.artist_slug);
+    const tracks = await fetchCurrentPlaylist(bucket, key);
+    // First publication goes first; refreshing an existing ID preserves its position.
     const isNew = !tracks.some((entry) => entry.id === trackId);
     const byId = new Map((isNew ? [[trackId, {}]] : []).concat(tracks.map((entry) => [entry.id, entry])));
     const existing = byId.get(trackId) || {};
+    const mediaBase = process.env.ADMIN_MEDIA_PUBLIC_BASE_URL || "https://media.the-energy-hour.com";
+    const lyrics = lyricsLocation(row, existing.lyrics, mediaBase);
+    if (row.lyrics) {
+      await getS3().send(new PutObjectCommand({
+        Bucket: bucket,
+        Key: lyrics.key,
+        Body: row.lyrics,
+        ContentType: "text/plain; charset=utf-8",
+        CacheControl: "no-cache"
+      }));
+    }
+    if (lyrics.key && lyrics.key !== row.lyrics_object_key) {
+      await lockClient.query("UPDATE energy_hour.track SET lyrics_object_key=$1 WHERE id=$2", [lyrics.key, trackId]);
+    }
     byId.set(trackId, {
       ...existing,
       id: row.id,
@@ -495,7 +519,7 @@ async function publishTrackEntry(trackId) {
       story: row.story || "",
       credits: row.credits || "",
       featured: row.featured === true,
-      lyrics: lyricsUrl || existing.lyrics || "",
+      lyrics: lyrics.url,
       release: {
         type: row.release_type || undefined,
         date: row.release_date || undefined,
@@ -507,15 +531,9 @@ async function publishTrackEntry(trackId) {
       // imported too), so a link removed in admin leaves the playlist.
       links: row.links || {}
     });
-    await getS3().send(new PutObjectCommand({
-      Bucket: bucket,
-      Key: PLAYLIST_KEY,
-      Body: JSON.stringify([...byId.values()], null, 2) + "\n",
-      ContentType: "application/json; charset=utf-8",
-      CacheControl: "no-cache"
-    }));
+    await writePlaylist(artist.artist_slug, [...byId.values()], (key, body) => putPlaylist(bucket, key, body));
   } finally {
-    await lockClient.query("SELECT pg_advisory_unlock($1)", [PLAYLIST_LOCK_KEY]).catch(() => {});
+    await playlistLock(lockClient, artist, false).catch(() => {});
     lockClient.release();
   }
 }

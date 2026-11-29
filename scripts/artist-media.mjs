@@ -1,0 +1,63 @@
+export const LEGACY_ARTIST = "the-energy-hour";
+const PLAYLIST_LOCK_KEY = 1000000000000;
+const PLAYLIST_LOCK_NAMESPACE = 131;
+
+export function playlistMode() {
+  const mode = process.env.TEH_PLAYLIST_MODE ?? "root";
+  if (mode !== "root" && mode !== "mirror" && mode !== "prefixed") {
+    throw new Error(`Invalid TEH_PLAYLIST_MODE: ${mode}`);
+  }
+  return mode;
+}
+
+export function playlistKey(artistSlug) {
+  return artistSlug === LEGACY_ARTIST && playlistMode() !== "prefixed"
+    ? "playlist.json"
+    : `${artistSlug}/playlist.json`;
+}
+
+export function playlistMirrorKey(artistSlug) {
+  if (artistSlug !== LEGACY_ARTIST) return null;
+  const mode = playlistMode();
+  if (mode === "root") return null;
+  return mode === "mirror" ? `${LEGACY_ARTIST}/playlist.json` : "playlist.json";
+}
+
+export async function writePlaylist(artistSlug, tracks, put) {
+  const body = JSON.stringify(tracks, null, 2) + "\n";
+  await put(playlistKey(artistSlug), body);
+  const mirror = playlistMirrorKey(artistSlug);
+  if (mirror) await put(mirror, body);
+}
+
+export function playlistLock(client, artist, acquire) {
+  const operation = acquire ? "pg_advisory_lock" : "pg_advisory_unlock";
+  return artist.artist_slug === LEGACY_ARTIST
+    ? client.query(`SELECT ${operation}($1::bigint)`, [PLAYLIST_LOCK_KEY])
+    : client.query(`SELECT ${operation}($1::int, hashtext($2))`, [PLAYLIST_LOCK_NAMESPACE, artist.artist_id]);
+}
+
+export function lyricsLocation(track, existingUrl, mediaBase) {
+  const base = new URL(mediaBase);
+  const basePath = base.pathname.replace(/\/$/, "");
+  const prefix = `${track.artist_slug}/lyrics/`;
+  const validKey = (key) => {
+    const directory = track.artist_slug === LEGACY_ARTIST && key.startsWith("lyrics/") ? "lyrics/" : prefix;
+    return key.startsWith(directory) && /^[a-z0-9_-]+\.txt$/i.test(key.slice(directory.length));
+  };
+
+  if (existingUrl) {
+    const url = new URL(existingUrl);
+    const key = url.pathname.slice(basePath.length + 1);
+    if (url.origin !== base.origin || !url.pathname.startsWith(`${basePath}/`) || !validKey(key)) {
+      throw new Error(`Invalid published lyrics URL for track ${track.id}`);
+    }
+    return { key, url: existingUrl };
+  }
+
+  const key = track.lyrics_object_key || (track.lyrics
+    ? track.artist_slug === LEGACY_ARTIST && playlistMode() !== "prefixed" ? `lyrics/${track.slug}.txt` : `${prefix}${track.id}.txt`
+    : "");
+  if (key && !validKey(key)) throw new Error(`Invalid lyrics key for track ${track.id}`);
+  return { key, url: key ? `${mediaBase.replace(/\/$/, "")}/${key}` : "" };
+}

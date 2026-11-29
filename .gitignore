@@ -15,4 +15,5 @@ __pycache__/
 # scripts/legacy-playlist/, is published there by media-job).
 /public/playlist.json
 /public/lyrics/
+/public/*/lyrics/
 /public/content-version.txt

@@ -11,6 +11,10 @@ const ARTIST_SLUG = process.env.ARTIST || "the-energy-hour";
 if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(ARTIST_SLUG)) throw new Error(`Invalid ARTIST "${ARTIST_SLUG}".`);
 const ARTIST = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "artists", ARTIST_SLUG, "artist.json"), "utf8"));
 
+const PLAYLIST_PATH = ARTIST_SLUG === "the-energy-hour" && process.env.TEH_PLAYLIST_MODE === "prefixed"
+  ? `${ARTIST_SLUG}/playlist.json`
+  : ARTIST.playlistPath || `${ARTIST_SLUG}/playlist.json`;
+
 const SITE_URL = ARTIST.siteUrl;
 const ARTIST_NAME = ARTIST.name;
 const ARTIST_PERSON = ARTIST.person;
@@ -57,7 +61,24 @@ function isoDuration(seconds) {
   return `PT${Math.floor(total / 60)}M${total % 60}S`;
 }
 
+function lyricsFilePath(pointer) {
+  let url;
+  try {
+    url = new URL(pointer);
+  } catch {
+    return "";
+  }
+  const artistPrefix = `/${ARTIST_SLUG}/lyrics/`;
+  const prefix = url.pathname.startsWith(artistPrefix) ? artistPrefix : "/lyrics/";
+  if (prefix === "/lyrics/" && ARTIST_SLUG !== "the-energy-hour") return "";
+  if (!url.pathname.startsWith(prefix)) return "";
+  const filename = url.pathname.slice(prefix.length);
+  return /^[^/\\]+\.txt$/.test(filename) ? url.pathname.slice(1) : "";
+}
+
 module.exports = {
+  PLAYLIST_PATH,
+  lyricsFilePath,
   ARTIST,
   SITE_URL,
   ARTIST_NAME,

@@ -103,9 +103,14 @@ resource "scaleway_object_bucket_policy" "media" {
         Principal = {
           SCW = "application_id:${scaleway_iam_application.admin.id}"
         }
-        Action   = ["s3:PutObject", "s3:GetObject"]
-        Effect   = "Allow"
-        Resource = ["${var.media_bucket_name}/playlist.json", "${var.media_bucket_name}/lyrics/*"]
+        Action = ["s3:PutObject", "s3:GetObject"]
+        Effect = "Allow"
+        Resource = [
+          "${var.media_bucket_name}/playlist.json",
+          "${var.media_bucket_name}/lyrics/*",
+          "${var.media_bucket_name}/the-energy-hour/playlist.json",
+          "${var.media_bucket_name}/the-energy-hour/lyrics/*",
+        ]
       },
       {
         # Hard delete: media-job names processed audio/cover/thumbnail objects
@@ -115,9 +120,13 @@ resource "scaleway_object_bucket_policy" "media" {
         Principal = {
           SCW = "application_id:${scaleway_iam_application.admin.id}"
         }
-        Action   = ["s3:DeleteObject"]
-        Effect   = "Allow"
-        Resource = ["${var.media_bucket_name}/*-*.*"]
+        Action = ["s3:DeleteObject"]
+        Effect = "Allow"
+        Resource = [
+          "${var.media_bucket_name}/*-*.*",
+          "${var.media_bucket_name}/lyrics/*",
+          "${var.media_bucket_name}/the-energy-hour/lyrics/*",
+        ]
       }
     ]
   })

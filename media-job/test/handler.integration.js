@@ -120,47 +120,71 @@ test("run() only processes submitted tracks, and derives the thumbnail from the 
   }
 });
 
-test("run() backfills energy and colour for an already published track, keeping published_at", async () => {
-  const owner = new pg.Pool({ connectionString: OWNER_URL, ssl: false });
-  const s3 = s3Client();
-  await s3.send(new CreateBucketCommand({ Bucket: SOURCE_BUCKET })).catch(() => {});
-  await s3.send(new CreateBucketCommand({ Bucket: TARGET_BUCKET })).catch(() => {});
-  const { readFileSync } = await import("node:fs");
+for (const existingEnergy of [false, true]) {
+  const name = existingEnergy
+    ? "run() keeps the published energy URL when backfilling only cover colour in root mode"
+    : "run() backfills energy and colour for an already published track, keeping published_at";
+  test(name, async () => {
+    const owner = new pg.Pool({ connectionString: OWNER_URL, ssl: false });
+    const s3 = s3Client();
+    await s3.send(new CreateBucketCommand({ Bucket: SOURCE_BUCKET })).catch(() => {});
+    await s3.send(new CreateBucketCommand({ Bucket: TARGET_BUCKET })).catch(() => {});
+    const { readFileSync } = await import("node:fs");
 
-  const id = randomUUID();
-  const audioKey = `${id}-aaaa1111.m4a`;
-  const coverKey = `${id}-cover-bbbb2222.jpg`;
-  await s3.send(new PutObjectCommand({ Bucket: TARGET_BUCKET, Key: audioKey, Body: readFileSync(makeWavFile()), ContentType: "audio/mp4" }));
-  await s3.send(new PutObjectCommand({ Bucket: TARGET_BUCKET, Key: coverKey, Body: makePngBuffer(600, 600), ContentType: "image/jpeg" }));
-  const publishedAt = new Date("2026-01-02T03:04:05Z");
-  await owner.query(
-    `INSERT INTO energy_hour.track(id,title,slug,status,submitted_at,published_at,audio_object_key,cover_object_key,duration_seconds)
-     VALUES($1,$2,$3,'published',now(),$4,$5,$6,1)`,
-    [id, `Backfill ${id}`, `backfill-${id}`, publishedAt, audioKey, coverKey]
-  );
-
-  try {
-    setJobEnv();
-    const { run } = await import("../src/handler.js");
-    // Earlier tests or local data may hold other backfill candidates, so run
-    // until this track has been handled (each run takes one batch).
-    let row;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      await run();
-      ({ rows: [row] } = await owner.query("SELECT status,published_at,cover_color,energy_object_key FROM energy_hour.track WHERE id=$1", [id]));
-      if (row.status === "published" && row.energy_object_key) break;
+    const id = randomUUID();
+    const audioKey = `${id}-aaaa1111.m4a`;
+    const coverKey = `${id}-cover-bbbb2222.jpg`;
+    await s3.send(new PutObjectCommand({ Bucket: TARGET_BUCKET, Key: audioKey, Body: readFileSync(makeWavFile()), ContentType: "audio/mp4" }));
+    await s3.send(new PutObjectCommand({ Bucket: TARGET_BUCKET, Key: coverKey, Body: makePngBuffer(600, 600), ContentType: "image/jpeg" }));
+    const energyKey = existingEnergy ? `${id}-energy-01234567.json` : null;
+    const energyUrl = `https://media.the-energy-hour.com/${energyKey}`;
+    if (existingEnergy) {
+      await s3.send(new PutObjectCommand({ Bucket: TARGET_BUCKET, Key: energyKey, Body: "{}" }));
+      const object = await s3.send(new GetObjectCommand({ Bucket: TARGET_BUCKET, Key: "playlist.json" }))
+        .catch((error) => {
+          if (error.name !== "NoSuchKey") throw error;
+          return null;
+        });
+      const existing = object ? JSON.parse(await object.Body.transformToString()) : [];
+      await s3.send(new PutObjectCommand({
+        Bucket: TARGET_BUCKET, Key: "playlist.json", Body: JSON.stringify([...existing, { id, energy: energyUrl }])
+      }));
     }
-    assert.equal(row.status, "published");
-    assert.equal(row.published_at.toISOString(), publishedAt.toISOString());
-    assert.match(row.cover_color, /^#[0-9a-f]{6}$/);
-    assert.match(row.energy_object_key, /-energy-[0-9a-f]{8}\.json$/);
+    const publishedAt = new Date("2026-01-02T03:04:05Z");
+    await owner.query(
+      `INSERT INTO energy_hour.track(id,title,slug,status,submitted_at,published_at,audio_object_key,cover_object_key,duration_seconds,energy_object_key)
+       VALUES($1,$2,$3,'published',now(),$4,$5,$6,1,$7)`,
+      [id, `Backfill ${id}`, `backfill-${id}`, publishedAt, audioKey, coverKey, energyKey]
+    );
 
-    const playlist = JSON.parse(Buffer.from(await (await s3.send(new GetObjectCommand({ Bucket: TARGET_BUCKET, Key: "playlist.json" }))).Body.transformToByteArray()).toString("utf8"));
-    const entry = playlist.find((item) => item.id === id);
-    assert.equal(entry.color, row.cover_color);
-    assert.ok(entry.energy.endsWith(row.energy_object_key));
-  } finally {
-    await owner.query("DELETE FROM energy_hour.track WHERE id=$1", [id]);
-    await owner.end();
-  }
-});
+    try {
+      setJobEnv();
+      process.env.TEH_PLAYLIST_MODE = "root";
+      const { run } = await import("../src/handler.js");
+      // Earlier tests or local data may hold other backfill candidates, so run
+      // until this track has been handled (each run takes one batch).
+      let row;
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        await run();
+        ({ rows: [row] } = await owner.query("SELECT status,published_at,cover_color,energy_object_key FROM energy_hour.track WHERE id=$1", [id]));
+        if (row.status === "published" && row.cover_color && row.energy_object_key) break;
+      }
+      assert.equal(row.status, "published");
+      assert.equal(row.published_at.toISOString(), publishedAt.toISOString());
+      assert.match(row.cover_color, /^#[0-9a-f]{6}$/);
+      assert.match(row.energy_object_key, /-energy-[0-9a-f]{8}\.json$/);
+
+      const playlist = JSON.parse(Buffer.from(await (await s3.send(new GetObjectCommand({ Bucket: TARGET_BUCKET, Key: "playlist.json" }))).Body.transformToByteArray()).toString("utf8"));
+      const entry = playlist.find((item) => item.id === id);
+      assert.equal(entry.color, row.cover_color);
+      assert.ok(entry.energy.endsWith(row.energy_object_key));
+      if (existingEnergy) {
+        assert.equal(row.energy_object_key, energyKey);
+        assert.equal(entry.energy, energyUrl);
+      }
+    } finally {
+      await owner.query("DELETE FROM energy_hour.track WHERE id=$1", [id]);
+      await owner.end();
+    }
+  });
+}

@@ -78,7 +78,7 @@ function orUndefined(value) {
  * entry. The site fetches playlist.json and lyrics directly from the media
  * bucket at runtime (see src/app.js), so every URL here must be absolute.
  */
-export function buildPlaylistEntry(row, mediaBase) {
+export function buildPlaylistEntry(row, mediaBase, lyricsUrl = "") {
   const mediaUrl = (key) => (key ? `${mediaBase}/${key}` : "");
   return {
     title: row.title,
@@ -88,7 +88,7 @@ export function buildPlaylistEntry(row, mediaBase) {
     thumbnail: mediaUrl(row.thumbnail_object_key),
     teaser: row.teaser || "",
     story: row.story || "",
-    lyrics: row.lyrics ? mediaUrl(`lyrics/${row.slug}.txt`) : "",
+    lyrics: lyricsUrl,
     credits: row.credits || "",
     release: {
       type: orUndefined(row.release_type),

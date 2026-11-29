@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import pg from "pg";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
@@ -12,16 +13,9 @@ import { validatePlaylistEntry } from "./playlist-validation.js";
 
 const BATCH_SIZE = Number(process.env.MEDIA_JOB_BATCH_SIZE || 5);
 const MEDIA_PUBLIC_BASE = process.env.MEDIA_JOB_PUBLIC_BASE_URL || "https://media.the-energy-hour.com";
-const PLAYLIST_KEY = "playlist.json";
-// playlist.json now has two independent writers - this and admin's
-// "Publicera"/edit flow (admin/src/handler.js's publishTrackEntry), which
-// writes an initial "bearbetning pågår" stub the moment a track is
-// submitted, before this job ever processes it. Must be the exact same
-// constant in both places so they serialize against each other instead of
-// racing on the same object. Picked far outside hashtext()'s 32-bit range
-// so it can never collide with this file's own per-track advisory locks
-// (pg_advisory_lock(hashtext(track_id)), used in processTrack).
-const PLAYLIST_LOCK_KEY = 1000000000000;
+const { LEGACY_ARTIST, playlistKey, playlistLock, playlistMirrorKey, lyricsLocation, writePlaylist } = await import(
+  existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
+);
 
 function required(name) {
   if (!process.env[name]) throw new Error(`${name} is not set.`);
@@ -111,7 +105,8 @@ async function publishIfMissing(s3, bucket, key, buffer, contentType) {
 
 async function findCandidateTracks(pool) {
   const { rows } = await pool.query(
-    `SELECT id, title, duration_seconds, cover_object_key, thumbnail_object_key FROM energy_hour.track
+    `SELECT t.id, t.title, t.duration_seconds, t.cover_object_key, t.thumbnail_object_key, artist.slug AS artist_slug
+     FROM energy_hour.track t JOIN energy_hour.artist artist ON artist.id=t.artist_id
      WHERE status = 'uploaded'
        -- Gate on the admin's explicit "Publicera" (see admin/src/handler.js's
        -- submitTrack), not just a validated upload: without this, every
@@ -120,9 +115,9 @@ async function findCandidateTracks(pool) {
        AND submitted_at IS NOT NULL
        AND EXISTS (
          SELECT 1 FROM energy_hour.track_upload u
-         WHERE u.track_id = energy_hour.track.id AND u.kind = 'audio' AND u.state = 'validated'
+         WHERE u.track_id = t.id AND u.kind = 'audio' AND u.state = 'validated'
        )
-     ORDER BY created_at ASC
+     ORDER BY t.created_at ASC
      LIMIT $1`,
     [BATCH_SIZE]
   );
@@ -204,14 +199,15 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
     if (!uploads.audio) throw new ProcessingError("No validated audio upload found.");
 
     tempDir = await mkdtemp(path.join(tmpdir(), "media-job-"));
-    const audio = await processAudio(s3, sourceBucket, targetBucket, track.id, uploads.audio, track.title, Number(track.duration_seconds), tempDir);
-    const energyKey = await publishEnergy(s3, targetBucket, track.id, audio.path);
+    const mediaId = `${track.artist_slug}/${track.id}`;
+    const audio = await processAudio(s3, sourceBucket, targetBucket, mediaId, uploads.audio, track.title, Number(track.duration_seconds), tempDir);
+    const energyKey = await publishEnergy(s3, targetBucket, mediaId, audio.path);
 
     let cover = null;
     if (uploads.cover) {
-      cover = await processImage(s3, sourceBucket, targetBucket, track.id, uploads.cover, "cover");
+      cover = await processImage(s3, sourceBucket, targetBucket, mediaId, uploads.cover, "cover");
     } else if (!track.cover_object_key) {
-      cover = await processFallbackImage(s3, targetBucket, track.id, track.title, "cover");
+      cover = await processFallbackImage(s3, targetBucket, mediaId, track.title, "cover");
     }
 
     let thumbnail = null;
@@ -219,9 +215,9 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
       // Derived from the same uploaded cover image, just resized to the
       // thumbnail's own target width - not a separate upload (see
       // docs/TRACK_UPLOAD_PLAN.md, "Uploadflödet").
-      thumbnail = await processImage(s3, sourceBucket, targetBucket, track.id, uploads.cover, "thumbnail");
+      thumbnail = await processImage(s3, sourceBucket, targetBucket, mediaId, uploads.cover, "thumbnail");
     } else if (!track.thumbnail_object_key) {
-      thumbnail = await processFallbackImage(s3, targetBucket, track.id, track.title, "thumbnail");
+      thumbnail = await processFallbackImage(s3, targetBucket, mediaId, track.title, "thumbnail");
     }
 
     const color = await coverColor(cover ? cover.buffer : await downloadObject(s3, targetBucket, track.cover_object_key));
@@ -280,7 +276,9 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
 async function findBackfillTracks(pool, limit) {
   if (limit <= 0) return [];
   const { rows } = await pool.query(
-    `SELECT id, title, audio_object_key, cover_object_key, thumbnail_object_key FROM energy_hour.track t
+    `SELECT t.id, t.title, t.audio_object_key, t.cover_object_key, t.thumbnail_object_key,
+       t.energy_object_key, artist.slug AS artist_slug
+     FROM energy_hour.track t JOIN energy_hour.artist artist ON artist.id=t.artist_id
      WHERE status = 'published'
        AND audio_object_key IS NOT NULL
        AND (cover_color IS NULL OR energy_object_key IS NULL)
@@ -288,7 +286,7 @@ async function findBackfillTracks(pool, limit) {
          SELECT 1 FROM energy_hour.admin_audit a
          WHERE a.track_id = t.id AND a.action = 'derive-failed' AND a.created_at > now() - interval '1 day'
        )
-     ORDER BY created_at ASC
+     ORDER BY t.created_at ASC
      LIMIT $1`,
     [limit]
   );
@@ -304,10 +302,13 @@ async function backfillTrack(pool, s3, targetBucket, track) {
   }
   let tempDir;
   try {
-    tempDir = await mkdtemp(path.join(tmpdir(), "media-job-"));
-    const audioPath = path.join(tempDir, path.basename(track.audio_object_key));
-    await writeFile(audioPath, await downloadObject(s3, targetBucket, track.audio_object_key));
-    const energyKey = await publishEnergy(s3, targetBucket, track.id, audioPath);
+    let energyKey = track.energy_object_key;
+    if (!energyKey) {
+      tempDir = await mkdtemp(path.join(tmpdir(), "media-job-"));
+      const audioPath = path.join(tempDir, path.basename(track.audio_object_key));
+      await writeFile(audioPath, await downloadObject(s3, targetBucket, track.audio_object_key));
+      energyKey = await publishEnergy(s3, targetBucket, `${track.artist_slug}/${track.id}`, audioPath);
+    }
     const imageKey = track.cover_object_key || track.thumbnail_object_key;
     const color = imageKey ? await coverColor(await downloadObject(s3, targetBucket, imageKey)) : pickCoverColor([]);
     await lockClient.query(
@@ -335,74 +336,122 @@ async function backfillTrack(pool, s3, targetBucket, track) {
   }
 }
 
-async function fetchCurrentPlaylist(s3, bucket) {
+function putPlaylist(s3, bucket, key, body) {
+  return s3.send(new PutObjectCommand({
+    Bucket: bucket,
+    Key: key,
+    Body: body,
+    ContentType: "application/json; charset=utf-8",
+    CacheControl: "no-cache"
+  }));
+}
+
+async function readPlaylist(s3, bucket, key) {
   try {
-    const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: PLAYLIST_KEY }));
-    const bytes = await object.Body.transformToByteArray();
-    const tracks = JSON.parse(Buffer.from(bytes).toString("utf8"));
-    return Array.isArray(tracks) ? tracks : [];
+    const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    return object.Body.transformToString();
   } catch (error) {
-    if (error.name === "NoSuchKey" || error.Code === "NoSuchKey") return [];
+    if (error.name === "NoSuchKey" || error.Code === "NoSuchKey") return null;
     throw error;
   }
 }
 
-async function loadReadyTrackRows(pool) {
-  const { rows } = await pool.query(`
-    SELECT t.*,
+// Repair an interrupted mirror write even when there are no ready tracks.
+// Run under the same lock as writes so a repair cannot copy a stale version.
+async function reconcileLegacyPlaylist(pool, s3, bucket) {
+  const mirror = playlistMirrorKey(LEGACY_ARTIST);
+  if (!mirror) return;
+  const artist = { artist_slug: LEGACY_ARTIST };
+  const client = await pool.connect();
+  try {
+    await playlistLock(client, artist, true);
+    const key = playlistKey(LEGACY_ARTIST);
+    const source = await readPlaylist(s3, bucket, key);
+    if (source === null && key === "playlist.json") return;
+    if (source === null || !Array.isArray(JSON.parse(source))) {
+      throw new Error(`Invalid or missing authoritative playlist: ${key}`);
+    }
+    if (source !== await readPlaylist(s3, bucket, mirror)) {
+      await putPlaylist(s3, bucket, mirror, source);
+    }
+  } finally {
+    await playlistLock(client, artist, false).catch(() => {});
+    client.release();
+  }
+}
+
+async function loadReadyTrackRows(client, ids = null) {
+  const { rows } = await client.query(`
+    SELECT t.*, artist.slug AS artist_slug,
       coalesce((SELECT json_object_agg(platform,url) FROM energy_hour.track_link l WHERE l.track_id=t.id),'{}'::json) AS links,
       r.release_type, r.release_date, r.label, r.isrc, r.barcode
     FROM energy_hour.track t
+    JOIN energy_hour.artist artist ON artist.id=t.artist_id
     LEFT JOIN energy_hour.track_release r ON r.track_id = t.id
-    WHERE t.status = 'ready'
+    WHERE t.status = 'ready' AND ($2::text[] IS NULL OR t.id = ANY($2))
     ORDER BY t.created_at ASC
-    LIMIT $1`, [BATCH_SIZE]);
+    LIMIT $1`, [BATCH_SIZE, ids]);
   return rows;
 }
 
-// Publishing is "efter uppladdning ... automatiskt" (per the plan): no
-// separate site rebuild - the live site fetches playlist.json and lyrics
-// straight from the media bucket at runtime (see src/app.js), so writing
-// the updated file here *is* the publish step. Batches every ready track
-// into a single read-modify-write of playlist.json, held under
-// PLAYLIST_LOCK_KEY so it can't race admin's own writes to the same object
-// (see docs/TRACK_UPLOAD_PLAN.md, "Publicering").
+// Both writers serialize the read, lyrics write and playlist update per artist.
 async function publishReadyTracks(pool, s3, targetBucket) {
   const rows = await loadReadyTrackRows(pool);
-  if (!rows.length) return [];
+  const results = [];
+  for (const group of Map.groupBy(rows, (row) => row.artist_id).values()) {
+    results.push(...await publishArtistTracks(pool, s3, targetBucket, group));
+  }
+  return results;
+}
 
+async function publishArtistTracks(pool, s3, targetBucket, candidates) {
+  const artist = candidates[0];
   const lockClient = await pool.connect();
-  await lockClient.query("SELECT pg_advisory_lock($1)", [PLAYLIST_LOCK_KEY]);
   try {
-    const tracks = await fetchCurrentPlaylist(s3, targetBucket);
+    await playlistLock(lockClient, artist, true);
+    const rows = await loadReadyTrackRows(lockClient, candidates.map((row) => row.id));
+    if (!rows.length) return [];
+    const key = playlistKey(artist.artist_slug);
+    const source = await readPlaylist(s3, targetBucket, key);
+    if (source === null && key === `${LEGACY_ARTIST}/playlist.json`) {
+      throw new Error(`Missing authoritative playlist: ${key}`);
+    }
+    const tracks = source === null ? [] : JSON.parse(source);
+    if (!Array.isArray(tracks)) throw new Error(`Invalid playlist: ${key}`);
+    const newEntries = [];
     const byId = new Map(tracks.map((entry) => [entry.id, entry]));
     const results = [];
     const failedIds = [];
 
     for (const row of rows) {
-      const entry = buildPlaylistEntry(row, MEDIA_PUBLIC_BASE);
-      const validationErrors = validatePlaylistEntry(entry, MEDIA_PUBLIC_BASE);
-      if (validationErrors.length) {
-        // Per docs/TRACK_UPLOAD_PLAN.md: "Validering mot playlist.schema.json
-        // innan något publiceras." A validation error is a data problem, not a
-        // transient one, so the track is marked 'failed' (not retried as-is
-        // by the next cron tick) rather than just skipped.
-        console.error(`Playlist entry for track ${row.id} failed schema validation`, validationErrors);
-        failedIds.push({ id: row.id, reason: `Ogiltig metadata: ${validationErrors.join("; ")}` });
-        results.push({ id: row.id, ok: false, reason: "Ogiltig metadata, se failure_reason." });
-        continue;
-      }
       try {
+        const lyrics = lyricsLocation(row, byId.get(row.id)?.lyrics, MEDIA_PUBLIC_BASE);
+        const entry = buildPlaylistEntry(row, MEDIA_PUBLIC_BASE, lyrics.url);
+        const validationErrors = validatePlaylistEntry(entry, MEDIA_PUBLIC_BASE);
+        if (validationErrors.length) {
+          // Per docs/TRACK_UPLOAD_PLAN.md: "Validering mot playlist.schema.json
+          // innan något publiceras." A validation error is a data problem, not a
+          // transient one, so the track is marked 'failed' (not retried as-is
+          // by the next cron tick) rather than just skipped.
+          console.error(`Playlist entry for track ${row.id} failed schema validation`, validationErrors);
+          failedIds.push({ id: row.id, reason: `Ogiltig metadata: ${validationErrors.join("; ")}` });
+          results.push({ id: row.id, ok: false, reason: "Ogiltig metadata, se failure_reason." });
+          continue;
+        }
         if (row.lyrics) {
           await s3.send(new PutObjectCommand({
             Bucket: targetBucket,
-            Key: `lyrics/${row.slug}.txt`,
+            Key: lyrics.key,
             Body: row.lyrics,
             ContentType: "text/plain; charset=utf-8",
             CacheControl: "no-cache"
           }));
         }
-        byId.set(row.id, entry);
+        if (lyrics.key && lyrics.key !== row.lyrics_object_key) {
+          await lockClient.query("UPDATE energy_hour.track SET lyrics_object_key=$1 WHERE id=$2", [lyrics.key, row.id]);
+        }
+        if (byId.has(row.id)) byId.set(row.id, entry);
+        else newEntries.unshift(entry);
         results.push({ id: row.id, ok: true, published: true });
       } catch (error) {
         console.error(`Publishing failed for track ${row.id}`, error);
@@ -411,11 +460,11 @@ async function publishReadyTracks(pool, s3, targetBucket) {
     }
 
     for (const failed of failedIds) {
-      await pool.query(
+      await lockClient.query(
         "UPDATE energy_hour.track SET status='failed', failure_reason=$1, updated_at=now() WHERE id=$2",
         [failed.reason, failed.id]
       );
-      await pool.query(
+      await lockClient.query(
         "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'publish-track-failed',$2)",
         [randomUUID(), failed.id]
       );
@@ -423,19 +472,14 @@ async function publishReadyTracks(pool, s3, targetBucket) {
 
     const publishedIds = results.filter((result) => result.ok).map((result) => result.id);
     if (publishedIds.length) {
-      await s3.send(new PutObjectCommand({
-        Bucket: targetBucket,
-        Key: PLAYLIST_KEY,
-        Body: JSON.stringify([...byId.values()], null, 2) + "\n",
-        ContentType: "application/json; charset=utf-8",
-        CacheControl: "no-cache"
-      }));
-      await pool.query(
+      await writePlaylist(artist.artist_slug, [...newEntries, ...byId.values()],
+        (key, body) => putPlaylist(s3, targetBucket, key, body));
+      await lockClient.query(
         "UPDATE energy_hour.track SET status='published', published_at=coalesce(published_at, now()), updated_at=now() WHERE id = ANY($1)",
         [publishedIds]
       );
       for (const id of publishedIds) {
-        await pool.query(
+        await lockClient.query(
           "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'publish-track',$2)",
           [randomUUID(), id]
         );
@@ -443,7 +487,7 @@ async function publishReadyTracks(pool, s3, targetBucket) {
     }
     return results;
   } finally {
-    await lockClient.query("SELECT pg_advisory_unlock($1)", [PLAYLIST_LOCK_KEY]).catch(() => {});
+    await playlistLock(lockClient, artist, false).catch(() => {});
     lockClient.release();
   }
 }
@@ -458,6 +502,7 @@ export async function run() {
   const sourceBucket = required("MEDIA_JOB_SOURCE_BUCKET");
   const targetBucket = required("MEDIA_JOB_TARGET_BUCKET");
   try {
+    await reconcileLegacyPlaylist(pool, s3, targetBucket);
     const tracks = await findCandidateTracks(pool);
     const results = [];
     for (const track of tracks) {

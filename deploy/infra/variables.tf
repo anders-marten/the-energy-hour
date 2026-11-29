@@ -55,3 +55,14 @@ variable "admin_tem_from" {
   type    = string
   default = "noreply@mail.the-energy-hour.com"
 }
+
+variable "teh_playlist_mode" {
+  description = "The Energy Hour playlist authority and mirroring mode for admin and media-job."
+  type        = string
+  default     = "root"
+
+  validation {
+    condition     = contains(["root", "mirror", "prefixed"], var.teh_playlist_mode)
+    error_message = "teh_playlist_mode must be root, mirror, or prefixed."
+  }
+}

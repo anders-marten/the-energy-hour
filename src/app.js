@@ -39,8 +39,10 @@ import { loadTrackStats, startListenSession, statsEnabled, trackListening } from
 // The artist's media origin, artist name and accent come from the page head,
 // which the build writes from artists/<slug>/artist.json (see
 // scripts/generate-seo-content.js, renderArtistHead).
+const mediaLink = document.querySelector("link[data-media-base]");
 const MEDIA_BASE = import.meta.env.VITE_MEDIA_BASE_URL
-  || (document.querySelector("link[data-media-base]")?.getAttribute("href") || "").replace(/\/+$/, "");
+  || (mediaLink?.getAttribute("href") || "").replace(/\/+$/, "");
+const PLAYLIST_PATH = mediaLink?.dataset.playlistPath || "playlist.json";
 const ARTIST_NAME = document.querySelector('meta[name="apple-mobile-web-app-title"]')?.content || document.title;
 const ACCENT = () => getComputedStyle(document.querySelector("#teh-design") || document.documentElement).getPropertyValue("--accent").trim() || "#f8f5ef";
 
@@ -806,7 +808,7 @@ function syncTrackRows(tracks) {
 
 async function loadPlaylist() {
   try {
-    const response = await fetch(`${MEDIA_BASE}/playlist.json`, { cache: "no-cache" });
+    const response = await fetch(`${MEDIA_BASE}/${PLAYLIST_PATH}`, { cache: "no-cache" });
     if (!response.ok) throw new Error(`Playlist request failed with ${response.status}`);
     const loaded = normalizePlaylist(await response.json());
     playlist = loaded.length ? loaded : fallbackPlaylist;

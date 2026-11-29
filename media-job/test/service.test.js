@@ -50,7 +50,7 @@ test("builds an absolute-URL playlist entry from a track row", () => {
     credits: "", release_type: "Single", release_date: "2026-01-01", label: null, isrc: null, barcode: null,
     audio_object_key: "t1-aaaa1111.m4a", cover_object_key: "t1-cover-bbbb2222.jpg", thumbnail_object_key: null,
     duration_seconds: "123.4", featured: true, links: { spotify: "https://open.spotify.com/x" }
-  }, "https://media.the-energy-hour.com");
+  }, "https://media.the-energy-hour.com", "https://media.the-energy-hour.com/lyrics/test.txt");
 
   assert.equal(entry.audio, "https://media.the-energy-hour.com/t1-aaaa1111.m4a");
   assert.equal(entry.cover, "https://media.the-energy-hour.com/t1-cover-bbbb2222.jpg");

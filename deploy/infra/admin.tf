@@ -172,6 +172,7 @@ resource "scaleway_function" "admin" {
   timeout      = 30
 
   environment_variables = {
+    TEH_PLAYLIST_MODE   = var.teh_playlist_mode
     ADMIN_S3_REGION     = var.region
     ADMIN_S3_ENDPOINT   = "https://s3.${var.region}.scw.cloud"
     ADMIN_UPLOAD_BUCKET = scaleway_object_bucket.admin_uploads.name

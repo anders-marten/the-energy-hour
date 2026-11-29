@@ -45,6 +45,8 @@ jobs:
           node-version: 24
       - name: Compare published data with the live site
         id: compare
+        env:
+          TEH_PLAYLIST_MODE: ${{ vars.TEH_PLAYLIST_MODE || 'root' }}
         run: |
           if [ "${{ github.event_name }}" != "schedule" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -299,6 +301,7 @@ jobs:
 
       - name: Build
         env:
+          TEH_PLAYLIST_MODE: ${{ vars.TEH_PLAYLIST_MODE || 'root' }}
           # Turns on listening events and play counts (see stats/).
           VITE_STATS_URL: ${{ env.STATS_URL }}
         run: npm run build

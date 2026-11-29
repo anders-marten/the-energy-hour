@@ -5,6 +5,7 @@
   "location": "Stockholm, Sweden",
   "siteUrl": "https://the-energy-hour.com",
   "mediaBaseUrl": "https://media.the-energy-hour.com",
+  "playlistPath": "playlist.json",
   "playlistDataUrl": "https://s3.fr-par.scw.cloud/the-energy-hour-media",
   "taglineLines": [
     "From outer space",
