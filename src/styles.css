@@ -87,6 +87,20 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
 #teh-design .feature-audio-seek::-moz-range-progress { height:4px; border-radius:2px; background:var(--accent); }
 #teh-design .feature-audio-seek::-webkit-slider-thumb { -webkit-appearance:none; width:14px; height:14px; margin-top:-5px; border-radius:50%; background:#fff; }
 #teh-design .feature-audio-seek::-moz-range-thumb { width:14px; height:14px; border:0; border-radius:50%; background:#fff; }
+/* The desktop cover player's seek bar is the track's waveform too, drawn
+   the same way as in the compact player panel (drawWave in app.js), with
+   the slider on top kept for dragging, keyboard and screen readers. */
+#teh-design .feature-seek-wrap { position:relative; flex:1; min-width:0; display:flex; align-items:center; }
+#teh-design .feature-seek-wrap .feature-audio-seek { width:100%; }
+#teh-design .feature-wave { position:absolute; inset:0; width:100%; height:100%; display:none; pointer-events:none; }
+#teh-design .has-wave .feature-wave { display:block; }
+#teh-design .has-wave .feature-audio-seek { height:32px; }
+#teh-design .has-wave .feature-audio-seek::-webkit-slider-runnable-track { background:transparent; }
+#teh-design .has-wave .feature-audio-seek::-moz-range-track, #teh-design .has-wave .feature-audio-seek::-moz-range-progress { background:transparent; }
+#teh-design .has-wave .feature-audio-seek::-webkit-slider-thumb { opacity:0; }
+#teh-design .has-wave .feature-audio-seek::-moz-range-thumb { opacity:0; }
+#teh-design .has-wave .feature-audio-seek:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
+#teh-design .has-wave:has(.feature-audio-seek:disabled) .feature-wave { opacity:.45; }
 #teh-design .feature-audio-time { flex:0 0 auto; font-size:13px; font-variant-numeric:tabular-nums; color:#f8f5ef; }
 #teh-design .feature-discover { margin-top:16px; padding:0 20px; border-radius:24px; background:#fff; color:#080808; font-size:15px; font-weight:750; text-align:center; }
 #teh-design .feature-copy { margin-top:20px; }
@@ -260,7 +274,9 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
   #teh-design:has(#teh-tracks) header { display:none; }
   #teh-design:has(#teh-tracks) main { padding:12px 8px 20px; background:#050505; }
   #teh-design #teh-tracks > .intro, #teh-design #teh-tracks > .desktop-track-heading, #teh-design .desktop-wording { display:none; }
-  #teh-design .desktop-right > .desktop-track-heading { display:none; }
+  /* Hidden visually only: screen readers still get the h1 > h2 "Tracks" >
+     h3 (story/lyrics) outline of the track list. */
+  #teh-design .desktop-right > .desktop-track-heading { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; border:0; }
   #teh-design .desktop-right > .intro { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; padding:0; }
   #teh-design .mobile-feature, #teh-design .mobile-wording { display:block; }
   #teh-design .mobile-feature { margin:0 8px 12px; }
