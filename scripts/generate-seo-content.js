@@ -123,6 +123,7 @@ function normalizeTracks(items) {
         duration: typeof item.duration === "number" ? item.duration : 0,
         release: item.release && typeof item.release === "object" ? item.release : null,
         featured: item.featured === true,
+        color: typeof item.color === "string" && /^#[0-9a-f]{6}$/.test(item.color) ? item.color : "",
         links: getLinks(item)
       };
       track.lyricsText = getLyricsText(track);

@@ -183,6 +183,7 @@ test("shared track-page renderer accepts explicit slug and lyrics data", async (
 test("track page links to its neighbours and to the streaming services", async () => {
   const { trackPage } = await import("../src/track-page.js");
   const html = trackPage({
+    id: "t 1",
     title: "Middle",
     teaser: "",
     story: "",
@@ -190,8 +191,12 @@ test("track page links to its neighbours and to the streaming services", async (
     links: { spotify: "https://open.spotify.com/track/abc", soundcloud: "https://soundcloud.com/x/middle", youtube: "javascript:alert(1)" }
   }, { slug: "middle", previous: { title: "Newer <b>", slug: "newer" }, next: { title: "Older", slug: "older" } });
 
-  assert.match(html, /<a rel="prev" href="https:\/\/the-energy-hour\.com\/tracks\/newer\/"><small>Previous track<\/small>Newer &lt;b&gt;<\/a>/);
-  assert.match(html, /<a rel="next" href="https:\/\/the-energy-hour\.com\/tracks\/older\/">/);
+  assert.match(html, /<a class="track-card" rel="prev" href="https:\/\/the-energy-hour\.com\/tracks\/newer\/">/);
+  assert.match(html, /<strong>Newer &lt;b&gt;<\/strong>/);
+  assert.match(html, /<a class="track-card" rel="next" href="https:\/\/the-energy-hour\.com\/tracks\/older\/">/);
+  assert.match(html, /<a class="open-app" href="\/\?track=t%201">/);
+  // The app link and the neighbours come right after the player.
+  assert.ok(html.indexOf('class="open-app"') < html.indexOf("Listen on"));
   assert.match(html, /<h2>Listen on<\/h2>/);
   assert.match(html, /href="https:\/\/open\.spotify\.com\/track\/abc"/);
   assert.match(html, /href="https:\/\/soundcloud\.com\/x\/middle"/);

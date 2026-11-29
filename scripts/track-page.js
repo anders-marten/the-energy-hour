@@ -127,13 +127,23 @@ function listenLinksHtml(links = {}) {
 }
 
 // Links to the neighbouring tracks (in the app's playlist order), so every
-// track page is reachable from the others and not only via the sitemap.
+// track page is reachable from the others and not only via the sitemap, and
+// a listener who lands here sees right away that there is more to hear.
 function trackNavHtml(previous, next) {
   if (!previous && !next) return "";
-  const link = (item, rel, label) => item
-    ? `<a rel="${rel}" href="${escapeHtml(trackUrl(item.slug))}"><small>${label}</small>${escapeHtml(item.title)}</a>`
-    : "<span></span>";
-  return `<nav class="tracks" aria-label="More tracks">${link(previous, "prev", "Previous track")}${link(next, "next", "Next track")}</nav>`;
+  const link = (item, rel, label) => {
+    if (!item) return "<span></span>";
+    const art = absoluteUrl(item.image);
+    return `<a class="track-card" rel="${rel}" href="${escapeHtml(trackUrl(item.slug))}">`
+      + (art ? `<img src="${escapeHtml(art)}" alt="" width="56" height="56" loading="lazy">` : `<span class="no-art"></span>`)
+      + `<span><small>${label}</small><strong>${escapeHtml(item.title)}</strong></span></a>`;
+  };
+  return `<nav class="tracks" aria-label="More tracks">${link(previous, "prev", "← Previous track")}${link(next, "next", "Next track →")}</nav>`;
+}
+
+function openAppHtml(track) {
+  const href = track.id ? `/?track=${encodeURIComponent(track.id)}` : "/";
+  return `<a class="open-app" href="${escapeHtml(href)}"><strong>Open in the app</strong><small>Every track, with stories and lyrics</small></a>`;
 }
 
 function renderSchemaScript(graph) {
@@ -150,6 +160,10 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
   const image = absoluteUrl(track.cover || track.thumbnail) || `${SITE_URL}/images/og-image-2.jpg`;
   const t = escapeHtml(title);
   const d = escapeHtml(description);
+  // The cover colour the media job derives (see pickCoverColor in
+  // media-job/src/service.js), as the same soft glow the app's player panel
+  // uses; tracks without one keep the plain dark background.
+  const glow = /^#[0-9a-f]{6}$/.test(track.color || "") ? track.color : "#26222d";
   const schema = renderSchemaScript([artistSchema(), recordingSchema(track, slug, lyricsText)]);
 
   const audioSection = track.audio
@@ -178,7 +192,7 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
   ${schema}
   <style>
     :root { color-scheme: dark; }
-    body { margin: 0; background: #050505; color: #eee; font: 16px/1.5 system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; background: #050505 radial-gradient(130% 900px at 50% 0%, ${glow} 0%, ${glow} 20%, #050505 75%) no-repeat; color: #eee; font: 16px/1.5 system-ui, sans-serif; }
     main { max-width: 640px; margin: 0 auto; padding: 32px 20px 64px; }
     .cover { display: block; width: 100%; max-width: 320px; height: auto; margin: 0 auto 24px; border-radius: 12px; }
     h1 { font-size: 1.6rem; margin: 0 0 4px; }
@@ -189,11 +203,19 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
     .credits { color: #999; font-size: 0.9rem; }
     a { color: #7fb0ff; }
     .listen { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; list-style: none; }
-    .tracks { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 40px; padding-top: 20px; border-top: 1px solid #222; }
-    .tracks a { text-decoration: none; }
-    .tracks a[rel="next"] { text-align: right; }
-    .tracks small { display: block; color: #999; font-size: 0.8rem; }
-    .back { display: inline-block; margin-top: 32px; }
+    .tracks { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 0 8px; }
+    .track-card { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px; border-radius: 14px; background: rgb(255 255 255 / 7%); color: #f8f5ef; text-decoration: none; }
+    .track-card:hover { background: rgb(255 255 255 / 12%); }
+    .track-card[rel="next"] { flex-direction: row-reverse; text-align: right; }
+    .track-card img, .track-card .no-art { flex: 0 0 56px; width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: #26222d; }
+    .track-card > span { min-width: 0; }
+    .track-card small { display: block; color: #ff987e; font-size: 0.8rem; }
+    .track-card strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    @media (max-width: 420px) { .tracks { grid-template-columns: 1fr; } .track-card[rel="next"] { flex-direction: row; text-align: left; } }
+    .open-app { display: block; margin: 0 0 12px; padding: 14px 20px; border-radius: 16px; background: #ff987e; color: #1b1110; text-align: center; text-decoration: none; }
+    .open-app strong { display: block; font-size: 1.05rem; }
+    .open-app small { display: block; font-size: 0.85rem; opacity: 0.8; }
+    .open-app:hover { background: #ffad98; }
   </style>
 </head>
 <body>
@@ -202,12 +224,12 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
     <h1>${escapeHtml(track.title)}</h1>
     ${track.teaser ? `<p class="teaser">${escapeHtml(track.teaser)}</p>` : ""}
     ${audioSection}
+    ${openAppHtml(track)}
+    ${trackNavHtml(previous, next)}
     ${track.story ? `<h2>Story</h2>\n      ${paragraphsHtml(track.story)}` : ""}
     ${lyricsText ? `<h2>Lyrics</h2>\n      ${paragraphsHtml(lyricsText)}` : ""}
     ${track.credits ? `<p class="credits">${escapeHtml(track.credits)}</p>` : ""}
     ${listenLinksHtml(track.links)}
-    ${trackNavHtml(previous, next)}
-    <a class="back" href="/">Listen to all tracks in the app</a>
   </main>
 </body>
 </html>

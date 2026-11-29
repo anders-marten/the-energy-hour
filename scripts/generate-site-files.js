@@ -65,7 +65,7 @@ for (const track of tracks) {
   const slug = slugs.get(track.id);
   const dir = path.join(distDir, "tracks", slug);
   fs.mkdirSync(dir, { recursive: true });
-  const neighbour = (other) => other && { title: other.title, slug: slugs.get(other.id) };
+  const neighbour = (other) => other && { title: other.title, slug: slugs.get(other.id), image: other.thumbnail || other.cover };
   const index = tracks.indexOf(track);
   fs.writeFileSync(path.join(dir, "index.html"), trackPage(track, {
     slug,
