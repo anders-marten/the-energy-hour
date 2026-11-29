@@ -175,7 +175,7 @@ function renderTrackList(tracks) {
       </div>
       <div class="feature-copy">
         <h2 id="teh-feature-title">${featuredTitle}</h2><p id="teh-feature-teaser">${featuredTeaser}</p>
-        <button class="feature-discover cursor-interaction" id="teh-feature-discover" data-discover="${escapeHtml(featured.id)}" type="button" aria-label="Discover the story of ${featuredTitle}"${(featured.story || featured.lyrics) ? "" : " hidden"}>Discover the story <span aria-hidden="true">↗</span></button>
+        <button class="feature-discover cursor-interaction" id="teh-feature-discover" data-discover="${escapeHtml(featured.id)}" type="button" aria-label="Discover the story of ${featuredTitle}"${(featured.story || featured.lyrics) ? "" : " hidden"}>Discover the story <svg class="icon icon-inline" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
     </div>`;
 
@@ -204,11 +204,11 @@ function renderTrackList(tracks) {
               ? `<img src="${escapeHtml(art)}" alt="" loading="lazy">`
               : `<div class="neutral-thumb" role="img" aria-label=""></div>`}
           </div>
-          <button class="track cursor-interaction" data-play="${escapeHtml(track.id)}" type="button" aria-label="Play ${title}"><span aria-hidden="true">▶</span></button>
+          <button class="track cursor-interaction" data-play="${escapeHtml(track.id)}" type="button" aria-label="Play ${title}"><span aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10-6.4a1 1 0 0 0 0-1.7l-10-6.4A1 1 0 0 0 8 5.6z"/></svg></span></button>
         </div>
         <div><strong class="track-name">${title}</strong>${teaser ? `<p>${teaser}</p>` : ""}</div>
         ${hasDiscover
-          ? `<button class="quiet cursor-interaction" data-discover="${escapeHtml(track.id)}" type="button" aria-label="Discover the story of ${title}"><span class="desktop-wording">Discover ↗</span><span class="mobile-wording">Discover</span></button>`
+          ? `<button class="quiet cursor-interaction" data-discover="${escapeHtml(track.id)}" type="button" aria-label="Discover the story of ${title}"><span class="desktop-wording">Discover <svg class="icon icon-inline" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="mobile-wording">Discover</span></button>`
           : ""}
         ${seoCopy}
       </article>`;

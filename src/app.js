@@ -65,12 +65,24 @@ audio.preload = "auto";
 // Registered before the player's own "ended" handler, which moves on to the next track.
 trackListening(audio);
 
+// Inline SVG instead of the ▶/Ⅱ text glyphs, which render differently (and
+// sometimes as emoji) across platforms. Sized by the button's font-size.
+const PLAY_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10-6.4a1 1 0 0 0 0-1.7l-10-6.4A1 1 0 0 0 8 5.6z"/></svg>';
+const PAUSE_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>';
+function setPlayIcon(element, playing) {
+  if (!element) return;
+  const icon = playing ? "pause" : "play";
+  if (element.dataset.icon === icon) return;
+  element.dataset.icon = icon;
+  element.innerHTML = playing ? PAUSE_ICON : PLAY_ICON;
+}
+
 const featureAudio = document.createElement("div");
 featureAudio.className = "feature-audio";
 featureAudio.innerHTML = `
   <img class="feature-audio-art" alt="">
   <div class="feature-audio-controls">
-    <button class="feature-audio-toggle cursor-interaction" type="button" aria-label="Play"><span aria-hidden="true">▶</span></button>
+    <button class="feature-audio-toggle cursor-interaction" type="button" aria-label="Play"><span aria-hidden="true">${PLAY_ICON}</span></button>
     <input class="feature-audio-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Seek">
     <span class="feature-audio-time" aria-hidden="true">0:00 / 0:00</span>
   </div>`;
@@ -401,7 +413,7 @@ function updatePlayerUi() {
   if (track && nowDiscover) nowDiscover.hidden = !(track.story || track.lyrics);
   if (track) {
     featureAudioToggle.disabled = !usesAudio(track);
-    featureAudioToggle.querySelector("span").textContent = isPlaying ? "Ⅱ" : "▶";
+    setPlayIcon(featureAudioToggle.querySelector("span"), isPlaying);
     featureAudioToggle.setAttribute("aria-label", (isPlaying ? "Pause " : "Play ") + track.title);
     featureAudio.classList.toggle("is-loading", playPending && !isPlaying);
   }
@@ -426,7 +438,7 @@ function updatePlayerUi() {
   for (const id of ["teh-toggle", "teh-full-toggle"]) {
     const button = document.querySelector("#" + id);
     button.disabled = !usesAudio(track);
-    button.textContent = isPlaying ? "Ⅱ" : "▶";
+    setPlayIcon(button, isPlaying);
     button.setAttribute("aria-label", (isPlaying ? "Pause " : "Play ") + track.title);
   }
 
@@ -436,7 +448,7 @@ function updatePlayerUi() {
     button.disabled = !usesAudio(buttonTrack);
     button.classList.toggle("is-playing", active);
     button.classList.toggle("is-loading", button.dataset.play === track.id && playPending && !isPlaying);
-    button.querySelector("span")?.replaceChildren(document.createTextNode(active ? "Ⅱ" : "▶"));
+    setPlayIcon(button.querySelector("span"), active);
     button.setAttribute("aria-label", (active ? "Pause " : "Play ") + (buttonTrack?.title || "track"));
   });
 
@@ -444,7 +456,7 @@ function updatePlayerUi() {
   if (discoverTrack) {
     const active = discoverTrack.id === track.id && isPlaying;
     const sheetPlay = document.querySelector("#teh-play");
-    sheetPlay.textContent = active ? "Ⅱ" : "▶";
+    setPlayIcon(sheetPlay, active);
     sheetPlay.setAttribute("aria-label", active ? "Pause " + discoverTrack.title : "Play " + discoverTrack.title);
   }
 }
