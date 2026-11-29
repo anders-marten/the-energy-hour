@@ -114,6 +114,17 @@ jobs:
         working-directory: media-job
       - run: npm test
         working-directory: media-job
+      # The integration test runs run() against the same stack as local
+      # development (admin/compose.local.yaml): Postgres migrated with the
+      # real migrations, and an S3-compatible object store.
+      - name: Start local database and object store
+        env:
+          ADMIN_OWNER_DATABASE_URL: postgresql://postgres:local-owner-password@127.0.0.1:5434/energy_hour
+        run: |
+          docker compose -f admin/compose.local.yaml up -d --wait
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8791/ && break; sleep 1; done
+          psql "$ADMIN_OWNER_DATABASE_URL" -q -X -v ON_ERROR_STOP=1 -c "CREATE ROLE energy_hour_media_job_app LOGIN PASSWORD 'mediajobpw'"
+          admin/scripts/migrate-local.sh
       - run: npm run test:integration
         working-directory: media-job
 

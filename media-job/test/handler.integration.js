@@ -3,8 +3,9 @@
 // this test reuses the same instance, plus a one-time manually created
 // energy_hour_media_job_app role, see admin/migrations/003_track_processing.sql).
 // Like admin/test/storage.integration.js, this assumes that stack is
-// already running; it is not part of `npm test` or CI, only
-// `npm run test:integration`.
+// already running; it is not part of `npm test`, only
+// `npm run test:integration`. CI starts the stack itself (see the
+// media-job-test job in .github/workflows/deploy.yml).
 import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
