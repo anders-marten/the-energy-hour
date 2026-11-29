@@ -156,9 +156,9 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
   /* With Discover open, the sheet and the footer are one card: the sheet
      sits on the same insets with the footer inside its bottom, and the
      footer keeps its frame, so its top edge reads as a divider. */
-  #teh-mobile-preview #teh-design #teh-song { inset:auto 8px var(--player-bottom); width:auto; max-height:calc(92dvh - var(--player-bottom)); padding-bottom:calc(var(--player-panel-h) + 4px); border:1px solid #4a4453; border-radius:22px; background:#26222d; }
+  #teh-mobile-preview #teh-design #teh-song { inset:auto 8px var(--player-bottom); width:auto; max-height:calc(92dvh - var(--player-bottom)); padding-bottom:calc(var(--player-panel-h) + 4px); border:1px solid #4a4453; border-radius:22px; background:radial-gradient(140% 60% at 50% 0%, var(--cover-color) 0%, var(--cover-color) 20%, #26222d 75%); }
   /* The card has the control panel's colour, so the two read as one. */
-  #teh-design #teh-song .sheet-handle { background:#26222d; }
+  #teh-design #teh-song .sheet-handle { background:transparent; }
   #teh-design:has(#teh-song[open]) #teh-player { border-radius:0 0 22px 22px; box-shadow:none; }
   /* --sheet-top (animated from app.js) moves the card's top edge down while
      it opens, closes or is dragged; the content moves down with the edge. */
@@ -193,6 +193,10 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
 #teh-design .sheet-backdrop.is-visible { opacity:1; }
 
 #teh-design #teh-song { position:fixed; inset:auto 0 var(--player-h); z-index:25; width:100%; max-width:100%; max-height:calc(85vh - var(--player-h)); max-height:calc(92dvh - var(--player-h)); margin:0; padding:0 22px 4px; border:1px solid var(--rule); border-bottom:0; border-radius:22px 22px 0 0; background:#17151b; color:#f8f5ef; overflow:hidden; overscroll-behavior:contain; }
+/* A soft glow in the cover colour of the sheet's track (set on the sheet in
+   openDiscover), fading down into the sheet's own colour. */
+#teh-design #teh-song { background:radial-gradient(150% 70% at 50% 0%, var(--cover-color) 0%, var(--cover-color) 20%, #17151b 75%); transition:--cover-color .6s ease; }
+#teh-design #teh-song .sheet-handle { background:transparent; }
 #teh-design #teh-song::backdrop { background:rgb(0 0 0 / 62%); opacity:0; transition:opacity .25s ease; }
 #teh-design #teh-song.is-visible::backdrop { opacity:1; }
 #teh-design #teh-song[open] { display:grid; grid-template-rows:auto auto auto minmax(180px,1fr); }

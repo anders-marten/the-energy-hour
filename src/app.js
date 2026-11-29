@@ -537,6 +537,10 @@ async function openDiscover(trackId) {
   }
   sheetClosing = false;
   sheetTrackId = trackId;
+  // The sheet glows in its own track's cover colour, which need not be the
+  // playing track's (see #teh-song in styles.css).
+  if (track.color) sheet.style.setProperty("--cover-color", track.color);
+  else sheet.style.removeProperty("--cover-color");
   document.querySelector("#teh-title").textContent = track.title;
   document.querySelector("#teh-teaser").textContent = track.teaser;
   document.querySelector("#teh-soundcloud").href = track.links.soundcloud || "";
