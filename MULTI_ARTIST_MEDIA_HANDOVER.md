@@ -1,6 +1,6 @@
 # Handover: media and playlist per artist (AND-131)
 
-Status: stages 1 and 2 verified locally. Production rollout pending. Date: 2026-11-29. The initial handover covered commit `232c8b1` on `main`. The local implementation and verification below are in the working tree.
+Status: `739ff00` deployed and verified in production on 2026-11-29. The artist-prefixed playlist is authoritative and the root media playlist remains mirrored.
 Linear: [AND-131](https://linear.app/ungap-ab/issue/AND-131), project [Trakks – flera artister](https://linear.app/ungap-ab/project/trakks-flera-artister-fbb3d22dbec0).
 
 This is the third and last step of phase 1 (The Energy Hour becomes artist number one, with no visible change). After it, admin (AND-132) and the per-artist build (AND-133) can start.
@@ -22,9 +22,9 @@ This is the third and last step of phase 1 (The Energy Hour becomes artist numbe
 
 Give every artist its own place for the playlist, lyrics and new media files, without moving or breaking anything The Energy Hour has published.
 
-### Where things are today
+### Layout before AND-131
 
-Everything is in the root of one media bucket (`scaleway_object_bucket.media`, served as `https://media.the-energy-hour.com` through an Edge Services pipeline, `deploy/infra/media.tf`):
+Before AND-131, all objects lived in the root of one media bucket (`scaleway_object_bucket.media`, served as `https://media.the-energy-hour.com` through an Edge Services pipeline, `deploy/infra/media.tf`):
 
 | What | Key | Written by | Read by |
 |---|---|---|---|
@@ -33,7 +33,7 @@ Everything is in the root of one media bucket (`scaleway_object_bucket.media`, s
 | Audio, cover, thumbnail, energy | `<trackId>-<hash8>.m4a`, `<trackId>-cover-<hash8>.jpg`, `-thumbnail-`, `-energy-<hash8>.json` (`buildMediaObjectKey`, media-job `handler.js` ~l.157–188) | media-job | app, track pages (absolute URLs in the playlist) |
 | Deleted with a track | `lyrics/<slug>.txt`, `tracks/<slug>/index.html`, media keys | admin `deleteTrack` (~l.397–415) | |
 
-Both writers of `playlist.json` take the same Postgres advisory lock, `PLAYLIST_LOCK_KEY = 1000000000000` (admin `handler.js` l.21, media-job `handler.js` l.24), around a read-modify-write.
+Both writers used the same Postgres advisory lock (`1000000000000`) around each read-modify-write. The Energy Hour retains that lock through the cutover. The shared implementation is in `scripts/artist-media.mjs`.
 
 ### Two-stage rollout
 
@@ -89,14 +89,20 @@ A read-only check of The Energy Hour's published media playlist found 64 tracks 
 - **Tests:** `npm test` and `npm run test:integration` in `admin/` and `media-job/` (the integration tests need the local stack). CI runs the same (`.github/workflows/deploy.yml`, job `media-job-test` starts the stack).
 - **Build comparison:** keep proving that the-energy-hour.com is unchanged. Capture one playlist and its referenced lyrics as a fixture and build both revisions from that same input. Copy the baseline `dist/` aside and compare with `diff -rq` (expect the playlist schema change, asset hashes and deliberate head changes). `npm run build` rewrites the tracked `index.html` (generated blocks from live data): run `git checkout -- index.html` afterwards, or keep only deliberate changes to the `ARTIST_HEAD` block.
 
-## Production rollout
+## Production verification — 2026-11-29
 
-1. **Prepare production configuration before enabling mirroring.** The local Terraform changes give admin scoped writes to `the-energy-hour/playlist.json` and `the-energy-hour/lyrics/*`, and explicit delete access to both legacy and prefixed lyrics. Apply and verify those permissions before enabling `mirror`. The media-job policy already grants reads and writes across the media bucket. Terraform's `teh_playlist_mode` sets `TEH_PLAYLIST_MODE` for both writers and defaults to `root`. The GitHub Actions repository variable `TEH_PLAYLIST_MODE` controls both reader steps (scheduled fingerprint and site build), also defaulting to `root` when unset. Keep both settings at `root` for the first production release. Add equivalent scoped permissions before enabling admin publishing for any additional artist.
-2. **Deploy compatible code in root mode.** A push to `main` runs tests, applies migration `008_lyrics_object_key.sql` before deploying admin, then builds the site. Verify admin is serving the new release and the site still uses the root playlist. After the migration succeeds, Anders builds and pushes the media-job image separately with `media-job/scripts/build-and-push.sh` and his registry credentials. Confirm a scheduled run uses the new image and completes in root mode before moving on. Keep new-artist publishing disabled until its access is ready.
-3. **Seed and verify the prefix while the root is authoritative.** Set Terraform's `teh_playlist_mode` to `mirror` for both writers. Keep the site build and fingerprint on root. Let media-job seed the prefix under the existing lock. Compare the two bucket objects directly, bypassing the CDN, and check that both contain the same playlist bytes and legacy URLs. Check that the prefixed object is also readable at the public media URL. Both writers must be confirmed on the compatible release before cutover.
-4. **Switch authority with a short write pause.** Stop admin mutations and pause the media-job schedule and manual starts. Wait for in-flight requests and job runs to drain. Check parity again, then configure both writers to `prefixed` while writes are paused. Keep the same advisory lock. Resume writes only after confirming both runtimes use that mode. Verify that a publication or edit writes the prefix first and updates the root mirror. Keep the root available for clients running the earlier app.
-5. **Switch site consumers together.** Set the GitHub Actions repository variable `TEH_PLAYLIST_MODE` to `prefixed` for both reader steps, then trigger an explicit release build. Identical playlist contents can produce the same fingerprint, so the scheduled refresh alone may never publish the new app configuration. Check the generated page points the app at the prefixed media URL, `the-energy-hour.com/playlist.json` still serves the site copy for stats, and canonical URLs and JSON-LD match the baseline. Ensure no already queued root-mode build can publish after the prefixed release.
-6. **Keep the root mirror during the compatibility window.** Monitor job errors, mirror parity and site refreshes. To fall back, first confirm or repair parity from the prefix while it is still authoritative. Pause and drain both writers before moving both back to `mirror`, then switch both build consumers and explicitly rebuild if rolling back the reader path too. Keep the compatible binaries so persisted prefixed lyrics keys remain supported. Retiring root writes and migrating The Energy Hour to the per-artist lock are separate follow-ups.
+- **Root-mode release.** `739ff00` reached `main`. Migration `008_lyrics_object_key.sql` applied, admin reached `ready` and returned HTTP 200 from `/health`, and the deployed site read the root playlist. A separate Scaleway media-job run verified the packaged handler and shared module against the commit's file hashes and completed successfully in `root` mode. [Release workflow](https://github.com/anders-marten/the-energy-hour/actions/runs/46299154675)
+- **Mirror creation.** Terraform applied scoped admin writes for the prefixed playlist and lyrics, plus explicit delete access for legacy and prefixed lyrics. Admin and media-job moved to `mirror`. Scaleway run `f9735a14-6872-4561-befd-6dbca37eaa41` seeded the prefix. Direct object-storage reads matched byte for byte, and the prefix was publicly readable via the media domain.
+- **Authority switch.** Admin access and job starts were paused. The admin request timeout elapsed and no active or queued job runs remained. After checking parity again, both writers were switched to `prefixed`. Admin access and the two-minute schedule were restored. Scaleway run `36c55d7b-2dfa-45c7-903b-ef94920278c1` verified under the shared lock that the code wrote the unchanged payload to the prefix first and mirrored it to the root. The two objects still matched byte for byte.
+- **Reader switch.** The GitHub Actions repository variable `TEH_PLAYLIST_MODE` was set to `prefixed`. An explicit production build succeeded. Chrome requested `https://media.the-energy-hour.com/the-energy-hour/playlist.json` and received HTTP 200. The prefix, media root mirror, and `https://the-energy-hour.com/playlist.json` for stats were identical byte for byte, with 64 tracks. The stats endpoint responded. The first scheduled check ran in `prefixed` mode and its fingerprint matched the live site. Both writers were confirmed in `prefixed` after the release. [Explicit build](https://github.com/anders-marten/the-energy-hour/actions/runs/46301103559) · [Scheduled check](https://github.com/anders-marten/the-energy-hour/actions/runs/46301426473)
+
+## Remaining work
+
+- **Keep the media root mirror active until further notice.** Admin and media-job run with `TEH_PLAYLIST_MODE=prefixed`, which writes `the-energy-hour/playlist.json` first and mirrors it to the media bucket's `playlist.json`. Media-job also checks and repairs the mirror on its regular runs. Keep the site-local `/playlist.json` for stats.
+- **Preserve the current production mode in future Terraform applies.** Pass `-var=teh_playlist_mode=prefixed` or supply the equivalent setting in production variables. Terraform defaults to `root`. The CI reader setting is the separate repository variable `TEH_PLAYLIST_MODE=prefixed`.
+- **Retire root writes only after a separate decision.** Monitor mirror parity and job errors in the meantime. If a rollback is needed, verify or repair parity from the prefix first. Pause and drain both writers before moving them together to `mirror`. If rolling back the reader path too, switch the repository variable and trigger an explicit rebuild. Keep the compatible code that supports existing prefixed lyrics keys.
+- **Keep The Energy Hour on the existing advisory lock until a coordinated follow-up.** Other artists already use per-artist locks. Any future lock switch for The Energy Hour must apply to both writers after old instances have drained.
+- **Continue with AND-132 and AND-133.** Artist selection in admin and per-artist builds and deployment are separate tasks. Add scoped admin bucket permissions for each additional artist before enabling its publishing.
 
 ## Working conventions
 
@@ -105,9 +111,9 @@ A read-only check of The Energy Hour's published media playlist found 64 tracks 
 - Ask Anders before every commit and deploy, and before running anything against production.
 - Never enter real credentials; local test values from `admin/scripts/serve-local.js` are fine.
 
-## Done when
+## Acceptance checks
 
-- New tracks get media, lyrics and an entry in `<artist>/playlist.json`, under a per-artist lock.
+- New tracks get media, lyrics and an entry in `<artist>/playlist.json`, under the matching playlist lock. The Energy Hour keeps its existing lock during the compatibility window.
 - The Energy Hour works without interruption: the app, the track pages and the build read the new path, the existing media stays where it is, and the build comparison shows no change to URLs, canonical URLs or JSON-LD.
 - Tests cover a second (test) artist: its tracks never end up in The Energy Hour's playlist, and two artists can publish a track with the same slug without their lyrics colliding.
 - A test exercises overlapping admin and media-job updates for the same artist. Both updates survive, updating an existing entry preserves its position, and a newly published track goes first.
