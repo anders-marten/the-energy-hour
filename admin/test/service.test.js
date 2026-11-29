@@ -74,6 +74,39 @@ test("rejects invalid metadata", () => {
   assert.throws(() => validateTrackUpdate({ title: "Valid", release: { isrc: "not-an-isrc" } }));
 });
 
+test("normalizes and validates release data", () => {
+  const { release } = validateTrackUpdate({
+    release: { type: "Single", date: "2026-11-20", label: " THE ENERGY HOUR ", isrc: "qt-af9-26-39918", barcode: "7000 7494 1161" }
+  });
+  assert.deepEqual(release, { type: "Single", date: "2026-11-20", label: "THE ENERGY HOUR", isrc: "QTAF92639918", barcode: "700074941161" });
+  assert.deepEqual(validateTrackUpdate({ release: {} }).release, { type: "", date: "", label: "", isrc: "", barcode: "" });
+  assert.throws(() => validateTrackUpdate({ release: { type: "Mixtape" } }), /releasetyp/);
+  assert.throws(() => validateTrackUpdate({ release: { date: "20 nov 2026" } }), /ÅÅÅÅ-MM-DD/);
+  assert.throws(() => validateTrackUpdate({ release: { barcode: "12ab" } }), /streckkod/);
+});
+
+test("accepts only https links for known platforms and drops empty ones", () => {
+  const { links } = validateTrackUpdate({
+    links: { spotify: " https://open.spotify.com/track/abc ", appleMusic: "", soundcloud: "https://soundcloud.com/x/y" }
+  });
+  assert.deepEqual(links, { spotify: "https://open.spotify.com/track/abc", soundcloud: "https://soundcloud.com/x/y" });
+  assert.deepEqual(validateTrackUpdate({ links: {} }).links, {});
+  assert.throws(() => validateTrackUpdate({ links: { spotify: "http://open.spotify.com/track/abc" } }), /https/);
+  assert.throws(() => validateTrackUpdate({ links: { youtube: "javascript:alert(1)" } }), /https/);
+  assert.throws(() => validateTrackUpdate({ links: { tidal: "not a url" } }), /Ogiltig länk för TIDAL/);
+  assert.throws(() => validateTrackUpdate({ links: { myspace: "https://myspace.com/x" } }), /Okänd länktyp/);
+});
+
+test("admin HTML has fields for links, release and the featured track", async () => {
+  const html = await readFile(new URL("../public/admin.html", import.meta.url), "utf8");
+  for (const platform of ["spotify", "appleMusic", "youtube", "soundcloud", "tidal", "musicbrainz"]) {
+    assert.match(html, new RegExp(`data-link="${platform}"`));
+  }
+  for (const id of ["release-type", "release-date", "release-label", "release-isrc", "release-barcode", "featured"]) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+});
+
 test("derives slug from the title when no explicit slug is given", () => {
   const patch = validateTrackUpdate({ title: "Rock & Roll Night!" });
   assert.equal(patch.slug, "rock-and-roll-night");

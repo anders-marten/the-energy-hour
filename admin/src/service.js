@@ -119,6 +119,20 @@ function slugify(title) {
 // save one field at a time (PATCH semantics), and never requires a title -
 // publish-readiness (title + validated audio) is instead checked once, at
 // submit time, in handler.js.
+// The streaming and reference links a track can have (playlist.json's
+// "links"), with the names the admin shows for them.
+export const LINK_PLATFORMS = {
+  spotify: "Spotify",
+  appleMusic: "Apple Music",
+  youtube: "YouTube",
+  soundcloud: "SoundCloud",
+  tidal: "TIDAL",
+  musicbrainz: "MusicBrainz"
+};
+
+// schema.org's MusicAlbumReleaseType values, as used on the track pages.
+export const RELEASE_TYPES = ["Single", "EP", "Album"];
+
 export function validateTrackUpdate(input) {
   const result = {};
   if (input?.title !== undefined) {
@@ -149,13 +163,37 @@ export function validateTrackUpdate(input) {
   if (input?.credits !== undefined) result.credits = String(input.credits || "").trim();
   if (input?.featured !== undefined) result.featured = input.featured === true;
   if (input?.release !== undefined) {
-    const release = input.release && typeof input.release === "object" ? input.release : {};
+    const raw = input.release && typeof input.release === "object" ? input.release : {};
+    const text = (value) => String(value ?? "").trim();
+    const release = {
+      type: text(raw.type),
+      date: text(raw.date),
+      label: text(raw.label),
+      isrc: text(raw.isrc).replace(/[\s-]/g, "").toUpperCase(),
+      barcode: text(raw.barcode).replace(/\s/g, "")
+    };
+    if (release.type && !RELEASE_TYPES.includes(release.type)) throw new Error("Ogiltig releasetyp.");
+    if (release.date && !/^\d{4}-\d{2}-\d{2}$/.test(release.date)) throw new Error("Releasedatum ska skrivas ÅÅÅÅ-MM-DD.");
+    if (release.label.length > 200) throw new Error("Skivbolaget är för långt.");
     if (release.isrc && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(release.isrc)) throw new Error("Ogiltig ISRC.");
-    if (release.barcode && !/^\d{8,14}$/.test(release.barcode)) throw new Error("Ogiltigt streckkod.");
+    if (release.barcode && !/^\d{8,14}$/.test(release.barcode)) throw new Error("Ogiltig streckkod.");
     result.release = release;
   }
   if (input?.links !== undefined) {
-    result.links = input.links && typeof input.links === "object" ? input.links : {};
+    const raw = input.links && typeof input.links === "object" ? input.links : {};
+    const links = {};
+    for (const [platform, value] of Object.entries(raw)) {
+      const url = String(value ?? "").trim();
+      if (!url) continue;
+      if (!LINK_PLATFORMS[platform]) throw new Error(`Okänd länktyp: ${platform}.`);
+      let parsed;
+      try { parsed = new URL(url); } catch { throw new Error(`Ogiltig länk för ${LINK_PLATFORMS[platform]}.`); }
+      // The links are shown on the track pages and in the app, so only
+      // https is accepted.
+      if (parsed.protocol !== "https:") throw new Error(`Länken för ${LINK_PLATFORMS[platform]} måste börja med https://.`);
+      links[platform] = url;
+    }
+    result.links = links;
   }
   return result;
 }

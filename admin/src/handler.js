@@ -202,6 +202,12 @@ async function listTracks() {
     FROM energy_hour.track t
     LEFT JOIN energy_hour.track_release r ON r.track_id=t.id
     ORDER BY t.created_at DESC`);
+  // Each track's position in the published playlist.json, so the admin
+  // lists tracks in the same order as the app. Best effort: the list still
+  // works (in creation order) if the playlist cannot be read.
+  const playlist = await fetchCurrentPlaylist(required("ADMIN_MEDIA_BUCKET")).catch(() => []);
+  const positions = new Map(playlist.map((entry, index) => [entry.id, index]));
+  for (const row of rows) row.playlist_position = positions.has(row.id) ? positions.get(row.id) : null;
   return json(200, { tracks: rows });
 }
 
@@ -230,6 +236,7 @@ async function updateTrack(event, trackId) {
 
   const client = await getPool().connect();
   let submittedAt;
+  let unfeaturedPublished = [];
   // A derived slug (the admin UI never sends an explicit one - see
   // validateTrackUpdate) can collide with another track that happens to
   // share a title, or a filename-derived one repeated for a different song
@@ -259,6 +266,17 @@ async function updateTrack(event, trackId) {
           return json(409, { error: "Titeln kan inte ändras efter publicering." });
         }
 
+        // Only one track is featured (the app opens on it, and the site
+        // build puts it at the top of the home page): featuring this one
+        // un-features the others, whose published entries are refreshed
+        // after the commit below.
+        if (patch.featured === true) {
+          const { rows: unfeatured } = await client.query(
+            "UPDATE energy_hour.track SET featured=false, updated_at=now() WHERE featured AND id<>$1 RETURNING id, submitted_at",
+            [trackId]
+          );
+          unfeaturedPublished = unfeatured.filter((row) => row.submitted_at).map((row) => row.id);
+        }
         const columns = ["title", "slug", "teaser", "story", "lyrics", "credits", "featured"];
         const sets = columns.filter((column) => patch[column] !== undefined);
         if (sets.length) {
@@ -275,11 +293,8 @@ async function updateTrack(event, trackId) {
         }
         if (patch.links) {
           await client.query("DELETE FROM energy_hour.track_link WHERE track_id=$1", [trackId]);
+          // Already validated (https, known platform) by validateTrackUpdate.
           for (const [platform, url] of Object.entries(patch.links)) {
-            if (!url) continue;
-            let parsed;
-            try { parsed = new URL(url); } catch { continue; }
-            if (!["http:", "https:"].includes(parsed.protocol)) continue;
             await client.query("INSERT INTO energy_hour.track_link(track_id,platform,url) VALUES($1,$2,$3)", [trackId, platform, url]);
           }
         }
@@ -308,6 +323,7 @@ async function updateTrack(event, trackId) {
   // (which only ever looks at tracks it hasn't published yet - see
   // publishReadyTracks in media-job/src/handler.js).
   if (submittedAt) await publishTrackEntry(trackId);
+  for (const id of unfeaturedPublished) await publishTrackEntry(id);
 
   const { rows } = await getPool().query(
     "SELECT id,title,slug,teaser,story,lyrics,credits,featured,status,submitted_at FROM energy_hour.track WHERE id=$1",
@@ -452,7 +468,11 @@ async function publishTrackEntry(trackId) {
   try {
     await lockClient.query("SELECT pg_advisory_lock($1)", [PLAYLIST_LOCK_KEY]);
     const tracks = await fetchCurrentPlaylist(bucket);
-    const byId = new Map(tracks.map((entry) => [entry.id, entry]));
+    // A track entering the playlist for the first time goes first: the app
+    // lists newest first, and media-job later updates the entry in place
+    // (Map.set on an existing key keeps its position).
+    const isNew = !tracks.some((entry) => entry.id === trackId);
+    const byId = new Map((isNew ? [[trackId, {}]] : []).concat(tracks.map((entry) => [entry.id, entry])));
     const existing = byId.get(trackId) || {};
     byId.set(trackId, {
       ...existing,
@@ -471,7 +491,9 @@ async function publishTrackEntry(trackId) {
         isrc: row.isrc || undefined,
         barcode: row.barcode || undefined
       },
-      links: row.links && Object.keys(row.links).length ? row.links : existing.links || {}
+      // The database is the source of truth (the legacy tracks' links were
+      // imported too), so a link removed in admin leaves the playlist.
+      links: row.links || {}
     });
     await getS3().send(new PutObjectCommand({
       Bucket: bucket,

@@ -736,7 +736,10 @@ function resolveInitialTrackIndex() {
     const index = playlist.findIndex((track) => track.id === queryTrackId);
     if (index !== -1) return index;
   }
-  return 0;
+  // The track featured in admin, the same one the site build puts at the
+  // top of the home page (see scripts/generate-seo-content.js).
+  const featured = playlist.findIndex((track) => track.featured);
+  return featured !== -1 ? featured : 0;
 }
 
 // The track list is static HTML written at build time (see
