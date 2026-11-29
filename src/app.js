@@ -358,6 +358,8 @@ function updatePlayerUi() {
     const buttonTrack = playlist.find((item) => item.id === button.dataset.play);
     const active = button.dataset.play === track.id && isPlaying;
     button.disabled = !usesAudio(buttonTrack);
+    button.classList.toggle("is-playing", active);
+    button.classList.toggle("is-loading", button.dataset.play === track.id && playPending && !isPlaying);
     button.querySelector("span")?.replaceChildren(document.createTextNode(active ? "Ⅱ" : "▶"));
     button.setAttribute("aria-label", (active ? "Pause " : "Play ") + (buttonTrack?.title || "track"));
   });
@@ -650,7 +652,17 @@ trackList.addEventListener("click", (event) => {
     return;
   }
   const discoverButton = event.target.closest("[data-discover]");
-  if (discoverButton) openDiscover(discoverButton.dataset.discover);
+  if (discoverButton) {
+    openDiscover(discoverButton.dataset.discover);
+    return;
+  }
+  // The rest of the row (title, teaser) is a larger target for the same
+  // play/pause as the cover. Pointer only: the cover's button stays the one
+  // keyboard and screen reader stop, so the row adds no extra tab stop.
+  // Selecting text in the row does not start playback.
+  if (event.target.closest("a, button, input") || String(getSelection?.() || "")) return;
+  const rowPlay = event.target.closest(".row")?.querySelector("[data-play]");
+  if (rowPlay && !rowPlay.disabled) showTrackById(rowPlay.dataset.play, true);
 });
 
 document.querySelector("#teh-toggle").addEventListener("click", toggleCurrentTrack);
