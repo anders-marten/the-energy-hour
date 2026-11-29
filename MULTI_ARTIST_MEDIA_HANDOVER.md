@@ -1,13 +1,13 @@
 # Handover: media and playlist per artist (AND-131)
 
-Status: AND-131 (`739ff00`) and AND-132 (`c294a9d`) were deployed and verified in production on 2026-11-29. The artist-prefixed playlist is authoritative and the root media playlist remains mirrored. AND-133 is next.
+Status: AND-131 (`739ff00`), AND-132 (`c294a9d`) and the AND-133 build pipeline (`00dcc98`) were verified in production on 2026-11-29. The artist-prefixed playlist is authoritative and the root media playlist remains mirrored. Trakks artist builds are saved as GitHub Actions artifacts pending hosting and deployment.
 Linear: [AND-131](https://linear.app/ungap-ab/issue/AND-131), project [Trakks – flera artister](https://linear.app/ungap-ab/project/trakks-flera-artister-fbb3d22dbec0).
 
-This handover covers artist-specific media (AND-131), artist-scoped admin (AND-132), and the work remaining for per-artist production builds (AND-133).
+This handover covers artist-specific media (AND-131), artist-scoped admin (AND-132), and per-artist builds and publication (AND-133).
 
 ## Background: where the platform is going
 
-- The platform behind the-energy-hour.com becomes **Trakks**: hand-picked hobby musicians get their own site at `<artist>.trakks.org` (FUNKMA and Hjalmar first), with the same app, admin and SEO. `trakks.org` is registered at Scaleway, with DNS at Scaleway and no records yet.
+- The platform behind the-energy-hour.com becomes **Trakks**. Artists share the app, admin and SEO and get a site under `trakks.org/<artist>/`. The first Trakks paths are `/hjalmar/` and `/funkma/`. The domain is registered at Scaleway and hosting is pending.
 - **the-energy-hour.com stays exactly as it is.** It is an artist with its own domain on the same platform. Its URLs, canonical URLs, JSON-LD `@id`s, sitemap and llms.txt must not change, because it is indexed by Google and AI services. Every step so far was checked against a build of the previous site.
 - Anders runs every artist himself for now (no self sign-up). Collaborations are published twice, so each track belongs to exactly one artist.
 
@@ -103,6 +103,13 @@ A read-only check of The Energy Hour's published media playlist found 64 tracks 
 - The operator completed the passphrase and email-code sign-in. In Chrome, the authenticated admin showed The Energy Hour and Hjalmar in the artist picker, 64 tracks for The Energy Hour, and the superadmin-only **Ny artist** and **Redigera artist** controls. The two-artist membership and mutation isolation checks ran against the local stack and in CI.
 - `ARTIST=<slug> npm run build:profile` reads a database profile into one snapshot for the local build. A DB-only test artist produced its own canonical links, JSON-LD and track page. With the same local playlist and lyrics fixture, The Energy Hour's prefixed before/after builds were byte-identical. Production continues to build The Energy Hour from its checked-in configuration.
 
+## AND-133 production verification — 2026-11-29
+
+- Migration `011_artist_build_activation.sql` was recorded in production before the push. GitHub Actions reads enabled artist profiles through `ARTIST_PROFILE_DATABASE_URL` in the `production` environment using a dedicated database reader and TLS. The reader currently uses Scaleway's broader read-only permission, which also allows reads of `admin_user`. The database-driven matrix selected `hjalmar` and `the-energy-hour`. [Initial workflow](https://github.com/anders-marten/the-energy-hour/actions/runs/46317161072)
+- Hjalmar's `artist-site-hjalmar` artifact was downloaded and checked. It contained the homepage with canonical `https://trakks.org/hjalmar/`, a one-track playlist and `content-version.txt`. GitHub Actions also saved `artist-version-hjalmar`. The Trakks output remained in GitHub Actions. [Hjalmar site artifact](https://github.com/anders-marten/the-energy-hour/actions/runs/46317161072/artifacts/15332566095) · [Hjalmar fingerprint artifact](https://github.com/anders-marten/the-energy-hour/actions/runs/46317161072/artifacts/15332880413)
+- The first attempt uploaded The Energy Hour and purged Scaleway Edge Services. AWS rejected the CloudFront job's OIDC role assumption because the trust policy expected `repo:anders-marten/the-energy-hour:ref:refs/heads/main`, while the job uses `repo:anders-marten/the-energy-hour:environment:production`. The trust policy for `the-energy-hour-github-cloudfront-invalidate` now matches that exact environment subject. GitHub allows only `main` in `production`, and the AWS role retains its permissions on the existing distribution. [GitHub OIDC reference](https://docs.github.com/en/actions/reference/security/oidc)
+- The rerun succeeded. AWS confirmed that invalidation `I912DUDBAUHAX0K8E35KER5FEH` for `/*` on distribution `E27BVM56VP6GE4` reached `Completed`. The Energy Hour served build `00dcc98` with its existing homepage canonical and the artist-prefixed playlist path. The track page `/tracks/tokyo/` and stats API responded. The site-local `/playlist.json`, prefixed media playlist and media root mirror matched byte for byte and contained 64 tracks. [Successful rerun](https://github.com/anders-marten/the-energy-hour/actions/runs/46317161072/attempts/2)
+
 ## Remaining work
 
 - **Keep the media root mirror active until further notice.** Admin and media-job run with `TEH_PLAYLIST_MODE=prefixed`, which writes `the-energy-hour/playlist.json` first and mirrors it to the media bucket's `playlist.json`. Media-job also checks and repairs the mirror on its regular runs. Keep the site-local `/playlist.json` for stats.
@@ -110,12 +117,12 @@ A read-only check of The Energy Hour's published media playlist found 64 tracks 
 - **Retire root writes only after a separate decision.** Monitor mirror parity and job errors in the meantime. If a rollback is needed, verify or repair parity from the prefix first. Pause and drain both writers before moving them together to `mirror`. If rolling back the reader path too, switch the repository variable and trigger an explicit rebuild. Keep the compatible code that supports existing prefixed lyrics keys.
 - **Keep The Energy Hour on the existing advisory lock until a coordinated follow-up.** Other artists already use per-artist locks. Any future lock switch for The Energy Hour must apply to both writers after old instances have drained.
 
-### Before and during AND-133
+### Before publication on trakks.org
 
-- Confirm the hosting and CDN decision before wiring production targets. Each artist needs an explicit domain, destination, cache invalidation target and media/CORS configuration. Confirm the remaining artist-specific assets from AND-129, including icons and Open Graph images. [Hosting and CDN decision](https://linear.app/ungap-ab/issue/AND-128/utred-hosting-och-cdn-for-trakksorg) · [Artist configuration](https://linear.app/ungap-ab/issue/AND-129/artistkonfiguration-flytta-det-hardkodade-om-the-energy-hour-till-en)
-- Decide how CI discovers deployable artists and reads or exports database profiles. The local profile builder is available. Production still needs a deployment mapping and a GitHub Actions matrix with isolated build outputs. Preserve The Energy Hour's established domain, routes, canonical links and JSON-LD.
-- Compare fingerprints per artist and deploy and purge only the sites that changed on scheduled runs. A push should build every configured artist. Keep The Energy Hour's media root mirror active during this work.
-- Scope stats origin checks and track validation to the corresponding artist and record the artist on listening events as described in AND-133. Keep The Energy Hour's site-local `/playlist.json` available to stats during the transition. Add scoped admin bucket permissions for each additional artist before enabling its publishing. [AND-133](https://linear.app/ungap-ab/issue/AND-133/bygge-och-deploy-per-artist-i-github-actions)
+- Update AND-128 for the path model. Choose the origin and CDN for `trakks.org`, specify apex HTTPS and certificate renewal, map `/<artist>/` and nested track routes to their generated `index.html`, and define cache invalidation by artist prefix. Document the media origin, CORS, expected cost and OpenTofu resources. Provision and verify the chosen setup through AND-134. [AND-128](https://linear.app/ungap-ab/issue/AND-128/utred-hosting-och-cdn-for-trakksorg) · [AND-134](https://linear.app/ungap-ab/issue/AND-134/dns-certifikat-och-infrastruktur-for-trakksorg-opentofu)
+- Add a Trakks deployment step to the existing matrix. Sync each build to its own prefix, purge that prefix and record the fingerprint after successful publication. Verify the pilot's homepage, track pages, assets, canonical URLs and cache behavior over public HTTPS. Confirm remaining artist-specific icons and Open Graph images. [AND-133](https://linear.app/ungap-ab/issue/AND-133/bygge-och-deploy-per-artist-i-github-actions) · [AND-129](https://linear.app/ungap-ab/issue/AND-129/artistkonfiguration-flytta-det-hardkodade-om-the-energy-hour-till-en)
+- Scope stats origin checks and track validation by artist and record the artist on listening events. Keep The Energy Hour's site-local `/playlist.json` available to stats. Verify scoped admin bucket permissions and a readable media playlist for each artist before enabling publication.
+- Replace the temporary database-wide read permission with `CONNECT` and the required artist column grants when available. Remove the temporary Scaleway admin elevation on `energy_hour_admin_app` if it is still present.
 
 ## Working conventions
 
