@@ -36,7 +36,13 @@ import { loadTrackStats, startListenSession, statsEnabled, trackListening } from
 // always reading the real production data - same pattern as
 // MEDIA_JOB_PUBLIC_BASE_URL (media-job) and PLAYLIST_DATA_BASE_URL
 // (scripts/fetch-playlist-data.js). Never set in production.
-const MEDIA_BASE = import.meta.env.VITE_MEDIA_BASE_URL || "https://media.the-energy-hour.com";
+// The artist's media origin, artist name and accent come from the page head,
+// which the build writes from artists/<slug>/artist.json (see
+// scripts/generate-seo-content.js, renderArtistHead).
+const MEDIA_BASE = import.meta.env.VITE_MEDIA_BASE_URL
+  || (document.querySelector("link[data-media-base]")?.getAttribute("href") || "").replace(/\/+$/, "");
+const ARTIST_NAME = document.querySelector('meta[name="apple-mobile-web-app-title"]')?.content || document.title;
+const ACCENT = () => getComputedStyle(document.querySelector("#teh-design") || document.documentElement).getPropertyValue("--accent").trim() || "#f8f5ef";
 
 /** @type {Track[]} */
 const fallbackPlaylist = [
@@ -247,7 +253,7 @@ function setMediaSession(track) {
   const art = track.cover || track.thumbnail;
   navigator.mediaSession.metadata = new MediaMetadata({
     title: track.title,
-    artist: "The Energy Hour",
+    artist: ARTIST_NAME,
     artwork: art ? [{ src: new URL(art, location.href).href, sizes: "512x512" }] : []
   });
 }
@@ -366,6 +372,7 @@ function drawWave(progress) {
 }
 
 function drawWaveOn(canvas, progress) {
+  const accent = ACCENT();
   const ratio = window.devicePixelRatio || 1;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -387,7 +394,7 @@ function drawWaveOn(canvas, progress) {
     const end = Math.max(start + 1, Math.min(currentEnergy.length, Math.ceil((bar + 1) * perBar)));
     for (let i = start; i < end; i += 1) sum += currentEnergy[i];
     const barHeight = Math.max(2, (sum / (end - start) / 255) * height);
-    context.fillStyle = bar < played ? "#ffa733" : "rgba(248, 245, 239, 0.35)";
+    context.fillStyle = bar < played ? accent : "rgba(248, 245, 239, 0.35)";
     context.beginPath();
     context.roundRect(bar * (WAVE_BAR + WAVE_GAP), (height - barHeight) / 2, WAVE_BAR, barHeight, 1);
     context.fill();

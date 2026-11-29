@@ -2,6 +2,7 @@
 // It expects all mutable track data to be passed in; it never reads files or
 // resolves content through the build-time filesystem.
 const {
+  ARTIST,
   SITE_URL,
   ARTIST_NAME,
   ARTIST_PERSON,
@@ -12,6 +13,11 @@ const {
   trackUrl,
   isoDuration
 } = require("./site-content");
+
+// The artist's accent colour, validated so it is safe inside CSS and JS.
+const hexColour = (value, fallback) => (/^#[0-9a-f]{6}$/i.test(value || "") ? value : fallback);
+const ACCENT = hexColour(ARTIST.accentColor, "#f8f5ef");
+const ACCENT_HOVER = hexColour(ARTIST.accentHoverColor, ACCENT);
 
 function escapeHtml(value) {
   return String(value)
@@ -47,7 +53,7 @@ function artistSchema() {
     name: ARTIST_NAME,
     url: SITE_URL,
     description: ARTIST_SUMMARY,
-    genre: ["Electronic", "Synth", "Funk", "Pop", "Rave"],
+    genre: ARTIST.genres,
     foundingLocation: { "@type": "Place", name: ARTIST_LOCATION },
     member: { "@type": "Person", name: ARTIST_PERSON },
     sameAs: ARTIST_SAME_AS
@@ -193,7 +199,7 @@ const WAVE_PLAYER_SCRIPT = `(() => {
       let sum = 0;
       for (let i = start; i < end; i++) sum += energy[i];
       const bh = Math.max(2, (sum / (end - start) / 255) * h);
-      c.fillStyle = bar < played ? "#ffa733" : "rgba(248, 245, 239, 0.35)";
+      c.fillStyle = bar < played ? "${ACCENT}" : "rgba(248, 245, 239, 0.35)";
       c.beginPath();
       if (c.roundRect) c.roundRect(bar * 5, (h - bh) / 2, 3, bh, 1); else c.rect(bar * 5, (h - bh) / 2, 3, bh);
       c.fill();
@@ -275,9 +281,9 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
     .player audio { width: 100%; }
     .player.is-enhanced audio { display: none; }
     .wave-controls { display: flex; align-items: center; gap: 12px; width: 100%; }
-    .wave-controls .play { flex: 0 0 48px; width: 48px; height: 48px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #ffa733; color: #1b1110; cursor: pointer; }
+    .wave-controls .play { flex: 0 0 48px; width: 48px; height: 48px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: ${ACCENT}; color: #1b1110; cursor: pointer; }
     .wave-controls .play svg { width: 22px; height: 22px; fill: currentColor; }
-    .wave-controls .play:focus-visible, .wave input:focus-visible { outline: 2px solid #ffa733; outline-offset: 2px; }
+    .wave-controls .play:focus-visible, .wave input:focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 2px; }
     .wave { position: relative; flex: 1; min-width: 0; height: 36px; }
     .wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
     .wave input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
@@ -294,13 +300,13 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
     .track-card[rel="next"] { flex-direction: row-reverse; text-align: right; }
     .track-card img, .track-card .no-art { flex: 0 0 56px; width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: #26222d; }
     .track-card > span { min-width: 0; }
-    .track-card small { display: block; color: #ffa733; font-size: 0.8rem; }
+    .track-card small { display: block; color: ${ACCENT}; font-size: 0.8rem; }
     .track-card strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     @media (max-width: 420px) { .tracks { grid-template-columns: 1fr; } .track-card[rel="next"] { flex-direction: row; text-align: left; } }
-    .open-app { display: block; margin: 0 0 12px; padding: 14px 20px; border-radius: 16px; background: #ffa733; color: #1b1110; text-align: center; text-decoration: none; }
+    .open-app { display: block; margin: 0 0 12px; padding: 14px 20px; border-radius: 16px; background: ${ACCENT}; color: #1b1110; text-align: center; text-decoration: none; }
     .open-app strong { display: block; font-size: 1.05rem; }
     .open-app small { display: block; font-size: 0.85rem; opacity: 0.8; }
-    .open-app:hover { background: #ffb95c; }
+    .open-app:hover { background: ${ACCENT_HOVER}; }
   </style>
 </head>
 <body>

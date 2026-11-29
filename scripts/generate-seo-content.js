@@ -6,6 +6,7 @@ const indexPath = path.join(rootDir, "index.html");
 const playlistPath = path.join(rootDir, "public", "playlist.json");
 
 const {
+  ARTIST,
   SITE_URL,
   ARTIST_NAME,
   ARTIST_PERSON,
@@ -133,12 +134,7 @@ function normalizeTracks(items) {
     .filter((item) => item.title && item.id);
 }
 
-const SOCIAL_LINKS = [
-  { label: "Spotify", url: "https://open.spotify.com/artist/0QpQBk3Gu2aW99YiDHOBLe", icon: "/images/spotify-logo-white.png" },
-  { label: "SoundCloud", url: "https://soundcloud.com/the_energy_hour", icon: "/images/soundcloud-logo-white.png" },
-  { label: "YouTube Music", url: "https://music.youtube.com/@TheEnergyHour-MusicLabel", icon: "/images/youtube-music-logo-white.svg" },
-  { label: "GitHub", url: "https://github.com/anders-marten/the-energy-hour", icon: "/images/github-logo-white.png" }
-];
+const SOCIAL_LINKS = ARTIST.socialLinks || [];
 
 const APP_VERSION = require("../package.json").version;
 
@@ -181,7 +177,7 @@ function renderTrackList(tracks) {
       </div>
     </div>`;
 
-  const intro = `<div class="intro"><p>THE ENERGY HOUR</p><h1>From outer space<br> to my heart</h1></div>
+  const intro = `<div class="intro"><p>${escapeHtml(ARTIST_NAME.toUpperCase())}</p><h1>${ARTIST.taglineLines.map(escapeHtml).join("<br> ")}</h1></div>
     <h2 class="desktop-track-heading">Tracks</h2>`;
 
   const rows = tracks.map((track) => {
@@ -238,7 +234,7 @@ function artistSchema() {
     name: ARTIST_NAME,
     url: SITE_URL,
     description: ARTIST_SUMMARY,
-    genre: ["Electronic", "Synth", "Funk", "Pop", "Rave"],
+    genre: ARTIST.genres,
     foundingLocation: { "@type": "Place", name: ARTIST_LOCATION },
     member: { "@type": "Person", name: ARTIST_PERSON },
     sameAs: ARTIST_SAME_AS
@@ -312,6 +308,63 @@ function renderMusicSchema(tracks) {
   return renderSchemaScript([artist, ...tracks.map((track) => recordingSchema(track, slugs.get(track.id)))]);
 }
 
+// The page title, the meta/Open Graph/Twitter tags, the home-screen tags
+// and the artist's accent colour, all from artists/<slug>/artist.json. The
+// media origin is marked (data-media-base) so the app reads it from here.
+function renderArtistHead() {
+  const title = escapeHtml(`${ARTIST_NAME} – ${ARTIST.taglineLines.join(" ")}`);
+  const name = escapeHtml(ARTIST_NAME);
+  const description = escapeHtml(ARTIST.description);
+  const image = escapeHtml(absoluteUrl(ARTIST.ogImage));
+  const site = escapeHtml(SITE_URL);
+  return [
+    `<meta name="theme-color" content="${escapeHtml(ARTIST.themeColor)}" />`,
+    `<meta name="mobile-web-app-capable" content="yes" />`,
+    `<meta name="apple-mobile-web-app-capable" content="yes" />`,
+    `<meta name="apple-mobile-web-app-title" content="${name}" />`,
+    `<meta name="apple-mobile-web-app-status-bar-style" content="default" />`,
+    `<meta name="description"\n    content="${description}" />`,
+    `<title>${title}</title>`,
+    `<link rel="canonical" href="${site}" />`,
+    ``,
+    `<meta property="og:title" content="${title}" />`,
+    `<meta property="og:description"\n    content="${description}" />`,
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:url" content="${site}" />`,
+    `<meta property="og:image" content="${image}" />`,
+    ``,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${title}" />`,
+    `<meta name="twitter:description"\n    content="${description}" />`,
+    `<meta name="twitter:image" content="${image}" />`,
+    `<link rel="icon" href="/images/favicon.ico" sizes="any" />`,
+    `<link rel="icon" href="/images/favicon-16.png" sizes="16x16" type="image/png" />`,
+    `<link rel="icon" href="/images/favicon-32.png" sizes="32x32" type="image/png" />`,
+    `<link rel="icon" href="/images/icon-192.png" sizes="192x192" type="image/png" />`,
+    `<link rel="icon" href="/images/icon-512.png" sizes="512x512" type="image/png" />`,
+    `<link rel="apple-touch-icon" href="/images/icon-180.png" sizes="180x180" />`,
+    `<link rel="manifest" href="/manifest.webmanifest" />`,
+    `<link rel="preconnect" href="${escapeHtml(ARTIST.mediaBaseUrl)}" data-media-base />`,
+    `<style>#teh-design { --accent: ${escapeHtml(ARTIST.accentColor)}; }</style>`
+  ].join("\n  ").replace(/\n {2}\n/g, "\n\n");
+}
+
+// The web app manifest, from the same configuration.
+function renderManifest() {
+  return JSON.stringify({
+    name: ARTIST_NAME,
+    short_name: ARTIST_NAME,
+    start_url: "/",
+    display: "standalone",
+    background_color: ARTIST.themeColor,
+    theme_color: ARTIST.themeColor,
+    icons: [
+      { src: "/images/icon-192.png", sizes: "192x192", type: "image/png" },
+      { src: "/images/icon-512.png", sizes: "512x512", type: "image/png" }
+    ]
+  }, null, 2) + "\n";
+}
+
 function replaceGeneratedBlock(source, name, content) {
   const start = `<!-- ${name}_START -->`;
   const end = `<!-- ${name}_END -->`;
@@ -334,13 +387,17 @@ module.exports = {
   artistSchema,
   recordingSchema,
   renderSchemaScript,
-  replaceGeneratedBlock
+  replaceGeneratedBlock,
+  renderArtistHead,
+  renderManifest
 };
 
 if (require.main === module) {
   const tracks = loadTracks();
   let indexHtml = fs.readFileSync(indexPath, "utf8");
+  indexHtml = replaceGeneratedBlock(indexHtml, "ARTIST_HEAD", renderArtistHead());
   indexHtml = replaceGeneratedBlock(indexHtml, "MUSIC_SCHEMA", renderMusicSchema(tracks));
+  fs.writeFileSync(path.join(rootDir, "public", "manifest.webmanifest"), renderManifest());
   indexHtml = replaceGeneratedBlock(indexHtml, "TRACK_LIST", renderTrackList(tracks));
   fs.writeFileSync(indexPath, indexHtml);
   console.log(`Generated SEO content for ${tracks.length} tracks.`);

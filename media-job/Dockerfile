@@ -10,5 +10,7 @@ COPY media-job/package.json media-job/package-lock.json ./
 RUN npm ci --omit=dev
 COPY media-job/src ./src
 COPY scripts/track-page.js scripts/site-content.js ./src/
+# site-content.js reads the artist configuration from ../artists.
+COPY artists ./artists
 
 ENTRYPOINT ["node", "src/handler.js"]

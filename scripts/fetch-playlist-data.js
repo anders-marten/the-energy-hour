@@ -27,7 +27,9 @@ const fs = require("fs");
 const path = require("path");
 const { createHash } = require("crypto");
 
-const DATA_BASE_URL = process.env.PLAYLIST_DATA_BASE_URL || "https://s3.fr-par.scw.cloud/the-energy-hour-media";
+const { ARTIST } = require("./site-content");
+
+const DATA_BASE_URL = process.env.PLAYLIST_DATA_BASE_URL || ARTIST.playlistDataUrl;
 const publicDir = path.join(__dirname, "..", "public");
 
 async function fetchText(url) {

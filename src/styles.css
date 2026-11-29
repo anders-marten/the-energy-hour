@@ -12,7 +12,8 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
   color: #f8f5ef;
   background: #111014;
   font: 16px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --accent: #ffa733;
+  /* --accent comes from the artist's configuration (a <style> in the head,
+     written by scripts/generate-seo-content.js). */
   --muted: #c1bbc4;
   --rule: #39343e;
 }

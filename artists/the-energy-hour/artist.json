@@ -1,0 +1,61 @@
+{
+  "slug": "the-energy-hour",
+  "name": "The Energy Hour",
+  "person": "Anders Mårtén",
+  "location": "Stockholm, Sweden",
+  "siteUrl": "https://the-energy-hour.com",
+  "mediaBaseUrl": "https://media.the-energy-hour.com",
+  "playlistDataUrl": "https://s3.fr-par.scw.cloud/the-energy-hour-media",
+  "taglineLines": [
+    "From outer space",
+    "to my heart"
+  ],
+  "description": "The Energy Hour is an electronic music project from Stockholm blending rave roots, synth textures, funk, pop, and AI-assisted songwriting.",
+  "summary": "The Energy Hour is the electronic music project of Anders Mårtén from Stockholm. It grew out of a background in violin, folk music and symphonic orchestra, and the Stockholm rave scene of Anders' university years, and was recently reignited by new AI tools, which also sparked an interest in writing lyrics.",
+  "bio": [
+    "From a young age, I have been deeply involved in music. I began playing the violin at twelve, performing in school concerts, exploring folk music, and participating in a symphonic orchestra.",
+    "During my university years, I became active in the school's DJ community and began creating dance and rave music. Those were the golden days of the rave scene in Stockholm—dancing in the woods until the early morning hours.",
+    "Recently, my passion for music has been reignited by new AI tools, which have opened up fresh sources of inspiration and sparked a growing interest in writing lyrics."
+  ],
+  "genres": [
+    "Electronic",
+    "Synth",
+    "Funk",
+    "Pop",
+    "Rave"
+  ],
+  "sameAs": [
+    "https://soundcloud.com/the_energy_hour",
+    "https://open.spotify.com/artist/0QpQBk3Gu2aW99YiDHOBLe",
+    "https://music.youtube.com/@TheEnergyHour-MusicLabel",
+    "https://www.youtube.com/@TheEnergyHour-MusicLabel",
+    "https://musicbrainz.org/artist/c4079535-c5f4-44b2-92fa-196476d36ce9",
+    "https://www.wikidata.org/wiki/Q142282293"
+  ],
+  "socialLinks": [
+    {
+      "label": "Spotify",
+      "url": "https://open.spotify.com/artist/0QpQBk3Gu2aW99YiDHOBLe",
+      "icon": "/images/spotify-logo-white.png"
+    },
+    {
+      "label": "SoundCloud",
+      "url": "https://soundcloud.com/the_energy_hour",
+      "icon": "/images/soundcloud-logo-white.png"
+    },
+    {
+      "label": "YouTube Music",
+      "url": "https://music.youtube.com/@TheEnergyHour-MusicLabel",
+      "icon": "/images/youtube-music-logo-white.svg"
+    },
+    {
+      "label": "GitHub",
+      "url": "https://github.com/anders-marten/the-energy-hour",
+      "icon": "/images/github-logo-white.png"
+    }
+  ],
+  "ogImage": "/images/og-image-2.jpg",
+  "accentColor": "#ffa733",
+  "accentHoverColor": "#ffb95c",
+  "themeColor": "#000000"
+}
