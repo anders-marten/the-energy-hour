@@ -4,20 +4,43 @@ set -euo pipefail
 : "${AWS_ACCESS_KEY_ID:?Missing Trakks object storage access key}"
 : "${AWS_SECRET_ACCESS_KEY:?Missing Trakks object storage secret key}"
 : "${BUNNY_API_KEY:?Missing Bunny API key}"
-case "${ARTIST:-}" in
-  hjalmar|funkma) ;;
-  *) echo 'Unsupported Trakks production artist' >&2; exit 1 ;;
-esac
+: "${ARTIST:?Missing artist slug}"
+if [[ ! "$ARTIST" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ || "${#ARTIST}" -gt 63 || "$ARTIST" == the-energy-hour ]]; then
+  echo 'Invalid Trakks artist slug' >&2
+  exit 1
+fi
 site="https://trakks.org/$ARTIST"
-destination="s3://trakks-and134-hjalmar-pilot/published/$ARTIST"
+canonical="$site/"
+prefix=published
+if [[ -z "${TRAKKS_TEST_SUFFIX:-}" ]]; then
+  case "$ARTIST" in
+    hjalmar|funkma) ;;
+    *) echo 'Unsupported Trakks production artist' >&2; exit 1 ;;
+  esac
+fi
+if [[ -n "${TRAKKS_TEST_SUFFIX:-}" ]]; then
+  [[ "$TRAKKS_TEST_SUFFIX" =~ ^[a-f0-9]{10}$ ]]
+  site="https://trakks-routing-$TRAKKS_TEST_SUFFIX.b-cdn.net/$ARTIST"
+  prefix="routing-sandbox-$TRAKKS_TEST_SUFFIX"
+fi
+destination="s3://trakks-and134-hjalmar-pilot/$prefix/$ARTIST"
 origin=https://s3.fr-par.scw.cloud
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 test -s dist/index.html
-grep -Fq "rel=\"canonical\" href=\"$site/\"" dist/index.html
+grep -Fq "rel=\"canonical\" href=\"$canonical\"" dist/index.html
 grep -Eq '^[a-f0-9]{64}$' dist/content-version.txt
-if grep -riEq --include='*.html' 'noindex' dist; then
+if [[ -n "${TRAKKS_TEST_SUFFIX:-}" ]]; then
+  python3 - <<'PY'
+from pathlib import Path
+for page in Path("dist").rglob("*.html"):
+    html = page.read_text(encoding="utf-8")
+    if "</head>" not in html:
+        raise ValueError(f"No head element in {page}")
+    page.write_text(html.replace("</head>", '<meta name="robots" content="noindex">\n</head>', 1), encoding="utf-8")
+PY
+elif grep -riEq --include='*.html' 'noindex' dist; then
   echo 'Refusing to publish HTML containing noindex' >&2
   exit 1
 fi
@@ -40,7 +63,7 @@ verify_page() {
   local file=$1 route=$2
   curl -fsS --max-time 15 -D "$tmp/headers" -o "$tmp/page" "$site/$route"
   cmp "$file" "$tmp/page"
-  if grep -iEq '^x-robots-tag:.*noindex' "$tmp/headers"; then
+  if [[ -z "${TRAKKS_TEST_SUFFIX:-}" ]] && grep -iEq '^x-robots-tag:.*noindex' "$tmp/headers"; then
     echo "Unexpected noindex header on $site/$route" >&2
     return 1
   fi

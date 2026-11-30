@@ -1,0 +1,149 @@
+name: Verify scheduled Trakks publication in test
+
+on:
+  workflow_dispatch:
+    inputs:
+      changed_artist:
+        description: Slug of the only test artist whose content changed
+        required: true
+        type: string
+      control_artist:
+        description: Slug of an unchanged test artist with assets/probe.js in the test CDN
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trakks-routing-sandbox
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    environment: trakks-pilot
+    timeout-minutes: 15
+    services:
+      profiles:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: trakks_test
+          POSTGRES_PASSWORD: local-test-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d trakks_test"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+    env:
+      TRAKKS_TEST_SUFFIX: cec7aafe3b
+      PLAYLIST_DATA_BASE_URL: ${{ vars.TRAKKS_TEST_PLAYLIST_DATA_BASE_URL }}
+      EXPECTED_ARTIST: ${{ inputs.changed_artist }}
+      CONTROL_ARTIST: ${{ inputs.control_artist }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm ci --ignore-scripts
+        working-directory: admin
+
+      - name: Seed the isolated test profile database
+        env:
+          TEST_PROFILES: ${{ vars.TRAKKS_TEST_ARTIST_PROFILES }}
+          ARTIST_PROFILE_DATABASE_URL: postgresql://postgres:local-test-only@127.0.0.1:${{ job.services.profiles.ports[5432] }}/trakks_test
+        run: |
+          set -euo pipefail
+          : "${TEST_PROFILES:?Configure the test artist profiles}"
+          psql "$ARTIST_PROFILE_DATABASE_URL" -X -v ON_ERROR_STOP=1 -v profiles="$TEST_PROFILES" <<'SQL'
+          CREATE SCHEMA energy_hour;
+          CREATE TABLE energy_hour.artist (
+            slug text PRIMARY KEY, name text NOT NULL, build_enabled boolean NOT NULL,
+            tagline text, bio text, links text[] NOT NULL DEFAULT '{}', accent_color text
+          );
+          INSERT INTO energy_hour.artist (slug, name, build_enabled)
+          SELECT slug, name, true FROM json_to_recordset(:'profiles'::json) AS profile(slug text, name text);
+          SQL
+          echo "ARTIST_PROFILE_DATABASE_URL=$ARTIST_PROFILE_DATABASE_URL" >> "$GITHUB_ENV"
+
+      - name: Run schedule selection against published test fingerprints
+        id: select
+        run: |
+          set -euo pipefail
+          : "${ARTIST_PROFILE_DATABASE_URL:?The test profile database is unavailable}"
+          : "${PLAYLIST_DATA_BASE_URL:?Configure the test playlist origin}"
+          for slug in "$EXPECTED_ARTIST" "$CONTROL_ARTIST"; do
+            [[ "$slug" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ && "${#slug}" -le 63 && "$slug" != the-energy-hour ]]
+          done
+          test "$EXPECTED_ARTIST" != "$CONTROL_ARTIST"
+
+          base="https://trakks-routing-$TRAKKS_TEST_SUFFIX.b-cdn.net"
+          versions="$RUNNER_TEMP/test-versions"
+          export ARTIST_BUILD_TARGETS_FILE="$RUNNER_TEMP/test-targets.json"
+          node admin/scripts/list-build-targets.js |
+            jq '{include: [.include[] | select(.profile)]}' > "$ARTIST_BUILD_TARGETS_FILE"
+          jq -e --arg changed "$EXPECTED_ARTIST" --arg control "$CONTROL_ARTIST" '
+            [.include[].artist] as $artists |
+            ($artists | index($changed)) != null and ($artists | index($control)) != null
+          ' "$ARTIST_BUILD_TARGETS_FILE" >/dev/null
+
+          while read -r artist; do
+            [[ "$artist" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ && "${#artist}" -le 63 ]]
+            mkdir -p "$versions/$artist"
+            marker="$versions/$artist/content-version.txt"
+            curl -fsS --max-time 15 "$base/$artist/content-version.txt" -o "$marker"
+            grep -Eq '^[a-f0-9]{64}$' "$marker"
+          done < <(jq -r '.include[].artist' "$ARTIST_BUILD_TARGETS_FILE")
+
+          diagnostics="$RUNNER_TEMP/schedule-diagnostics"
+          matrix=$(node scripts/select-artist-builds.js schedule "$versions" 2>"$diagnostics")
+          cat "$diagnostics"
+          test ! -s "$diagnostics"
+          echo "Selected builds and publications: $matrix"
+          jq -e --arg artist "$EXPECTED_ARTIST" '.include == [{artist: $artist, profile: true}]' <<< "$matrix" >/dev/null
+          echo "artist=$(jq -r '.include[0].artist' <<< "$matrix")" >> "$GITHUB_OUTPUT"
+
+      - name: Build only the selected artist
+        env:
+          ARTIST: ${{ steps.select.outputs.artist }}
+        run: npm run build:profile
+
+      - name: Verify artist-scoped publication and cache purge
+        env:
+          ARTIST: ${{ steps.select.outputs.artist }}
+          BUNNY_API_KEY: ${{ secrets.BUNNY_API_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.TRAKKS_PILOT_S3_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.TRAKKS_PILOT_S3_SECRET_KEY }}
+          AWS_DEFAULT_REGION: fr-par
+        run: |
+          set -euo pipefail
+          host="trakks-routing-$TRAKKS_TEST_SUFFIX.b-cdn.net"
+          ip=$(getent ahostsv4 "$host" | awk 'NR == 1 {ip = $1} END {print ip}')
+          test -n "$ip"
+          control="https://$host/$CONTROL_ARTIST/assets/probe.js"
+          probe() {
+            curl -fsS --max-time 15 --resolve "$host:443:$ip" -D "$1" -o "$2" "$control"
+          }
+          cache_signature() {
+            grep -iE '^cdn-(cache|cachedat|edgestorageid):' "$1" | tr -d '\r' | sort
+          }
+          probe "$RUNNER_TEMP/warm.headers" "$RUNNER_TEMP/warm.js"
+          probe "$RUNNER_TEMP/before.headers" "$RUNNER_TEMP/before.js"
+          grep -qi '^cdn-cache: HIT' "$RUNNER_TEMP/before.headers"
+          grep -qi '^cdn-cachedat:' "$RUNNER_TEMP/before.headers"
+          grep -qi '^cdn-edgestorageid:' "$RUNNER_TEMP/before.headers"
+          cache_signature "$RUNNER_TEMP/before.headers" > "$RUNNER_TEMP/before.cache"
+
+          bash deploy/trakks-pilot/publish-artist.sh
+
+          for attempt in {1..5}; do
+            probe "$RUNNER_TEMP/after.headers" "$RUNNER_TEMP/after.js"
+            cache_signature "$RUNNER_TEMP/after.headers" > "$RUNNER_TEMP/after.cache"
+            if cmp -s "$RUNNER_TEMP/before.cache" "$RUNNER_TEMP/after.cache"; then break; fi
+          done
+          diff -u "$RUNNER_TEMP/before.cache" "$RUNNER_TEMP/after.cache"
+          cmp "$RUNNER_TEMP/before.js" "$RUNNER_TEMP/after.js"
+          curl -fsS --max-time 15 "https://$host/$ARTIST/" -o "$RUNNER_TEMP/published.html"
+          grep -q 'name="robots" content="noindex"' "$RUNNER_TEMP/published.html"
+          echo "Published only $ARTIST. $CONTROL_ARTIST retained the same cached object."
