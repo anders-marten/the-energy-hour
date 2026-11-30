@@ -1,0 +1,114 @@
+name: Publish Trakks pilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful Deploy to Scaleway run on main with a Hjalmar artifact
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: trakks-hjalmar-pilot
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: trakks-pilot
+    strategy:
+      matrix:
+        artist: [hjalmar]
+    env:
+      ARTIST: ${{ matrix.artist }}
+      PILOT_CDN: https://trakks-hjalmar-pilot.b-cdn.net
+      PILOT_BUCKET: trakks-and134-hjalmar-pilot
+      S3_ENDPOINT: https://s3.fr-par.scw.cloud
+    steps:
+      - name: Verify source build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .head_repository.full_name == $repo and .head_branch == "main" and
+              .path == ".github/workflows/deploy.yml" and .conclusion == "success"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: artist-site-${{ matrix.artist }}
+          path: dist
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+      - name: Mark pilot pages
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          run = os.environ["GITHUB_RUN_ID"]
+          assert run.isdecimal()
+          for page in Path("dist").rglob("*.html"):
+              html = page.read_text(encoding="utf-8")
+              if "</head>" not in html:
+                  raise ValueError(f"No head element in {page}")
+              tags = f'<meta name="robots" content="noindex">\n<meta name="trakks-pilot-run" content="{run}">\n'
+              page.write_text(html.replace("</head>", tags + "</head>", 1), encoding="utf-8")
+          PY
+
+      - name: Upload artist prefix and purge Bunny cache
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.TRAKKS_PILOT_S3_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.TRAKKS_PILOT_S3_SECRET_KEY }}
+          AWS_DEFAULT_REGION: fr-par
+          BUNNY_API_KEY: ${{ secrets.BUNNY_API_KEY }}
+        run: |
+          : "${AWS_ACCESS_KEY_ID:?Missing pilot S3 access key}"
+          : "${AWS_SECRET_ACCESS_KEY:?Missing pilot S3 secret key}"
+          : "${BUNNY_API_KEY:?Missing Bunny API key}"
+          aws s3 sync dist/assets/ "s3://$PILOT_BUCKET/$ARTIST/assets/" \
+            --endpoint-url "$S3_ENDPOINT" --acl public-read \
+            --cache-control 'public,max-age=31536000,immutable' --only-show-errors
+          aws s3 sync dist/ "s3://$PILOT_BUCKET/$ARTIST/" \
+            --endpoint-url "$S3_ENDPOINT" --acl public-read \
+            --exclude 'assets/*' --exclude content-version.txt \
+            --cache-control 'public,max-age=60' --only-show-errors
+          purge() {
+            printf 'AccessKey: %s\n' "$BUNNY_API_KEY" |
+              curl -fsS --max-time 30 --header @- --request POST --get \
+                --data-urlencode "url=$1" --data-urlencode 'async=false' \
+                https://api.bunny.net/purge
+          }
+          host=${PILOT_CDN#https://}
+          ip=$(getent ahostsv4 "$host" | awk 'NR == 1 { first = $1 } END { print first }')
+          test -n "$ip"
+          control="$PILOT_CDN/funkma/and134-direct-fixed-node-probe.txt"
+          probe_control() {
+            curl -fsS --max-time 15 --resolve "$host:443:$ip" \
+              --dump-header "$1" --output "$2" "$control"
+          }
+          probe_control /tmp/trakks-control-warm.h /tmp/trakks-control-warm.txt
+          probe_control /tmp/trakks-control-before.h /tmp/trakks-control-before.txt
+          grep -qi '^cdn-cache: HIT' /tmp/trakks-control-before.h
+          purge "$PILOT_CDN/$ARTIST/*"
+          probe_control /tmp/trakks-control-after.h /tmp/trakks-control-after.txt
+          grep -qi '^cdn-cache: HIT' /tmp/trakks-control-after.h
+          cmp /tmp/trakks-control-before.txt /tmp/trakks-control-after.txt
+          track=$(find dist/tracks -name index.html -print -quit)
+          test -n "$track"
+          slug=$(basename "$(dirname "$track")")
+          curl -fsS --max-time 15 "$PILOT_CDN/$ARTIST/" | grep -o 'name="robots" content="noindex"'
+          curl -fsS --max-time 15 "$PILOT_CDN/$ARTIST/tracks/$slug/" --output /tmp/trakks-pilot-track.html
+          cmp "$track" /tmp/trakks-pilot-track.html
+          missing=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$PILOT_CDN/$ARTIST/tracks/pilot-check-missing-$GITHUB_RUN_ID/")
+          test "$missing" = 404
+          aws s3 cp dist/content-version.txt "s3://$PILOT_BUCKET/$ARTIST/content-version.txt" \
+            --endpoint-url "$S3_ENDPOINT" --acl public-read \
+            --cache-control 'no-cache' --only-show-errors
+          purge "$PILOT_CDN/$ARTIST/content-version.txt"
+          test "$(curl -fsS --max-time 15 "$PILOT_CDN/$ARTIST/content-version.txt")" = "$(cat dist/content-version.txt)"
