@@ -43,7 +43,8 @@ jobs:
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       changed: ${{ steps.select.outputs.changed }}
-      hjalmar_selected: ${{ steps.select.outputs.hjalmar_selected }}
+      trakks_publish_matrix: ${{ steps.select.outputs.trakks_publish_matrix }}
+      trakks_publish_changed: ${{ steps.select.outputs.trakks_publish_changed }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,8 +73,8 @@ jobs:
             -o "$dir/the-energy-hour/content-version.txt" || rm -f "$dir/the-energy-hour/content-version.txt"
           while read -r artist; do
             mkdir -p "$dir/$artist"
-            if [ "$artist" = hjalmar ]; then
-              curl -fsS --max-time 20 https://trakks.org/hjalmar/content-version.txt \
+            if [[ "$artist" == hjalmar || "$artist" == funkma ]]; then
+              curl -fsS --max-time 20 "https://trakks.org/$artist/content-version.txt" \
                 -o "$dir/$artist/content-version.txt" || rm -f "$dir/$artist/content-version.txt"
               continue
             fi
@@ -108,7 +109,9 @@ jobs:
           matrix=$(node scripts/select-artist-builds.js "$GITHUB_EVENT_NAME" "${ARTIST_BUILD_VERSIONS_DIR:-}")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "changed=$(jq -r '.include | length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
-          echo "hjalmar_selected=$(jq -r 'any(.include[]; .artist == "hjalmar")' <<< "$matrix")" >> "$GITHUB_OUTPUT"
+          publish=$(jq -c '{include: [.include[] | select(.profile and (.artist == "hjalmar" or .artist == "funkma"))]}' <<< "$matrix")
+          echo "trakks_publish_matrix=$publish" >> "$GITHUB_OUTPUT"
+          echo "trakks_publish_changed=$(jq -r '.include | length > 0' <<< "$publish")" >> "$GITHUB_OUTPUT"
           echo "Selected builds: $matrix"
 
   # Unit tests, and the SQL against a throwaway PostgreSQL 16, on every push.
@@ -484,26 +487,31 @@ jobs:
             --paths "/*" \
             --query Invalidation.Id --output text
 
-  publish-hjalmar:
+  publish-trakks:
     needs: [site-check, deploy]
     if: >-
       !cancelled() && needs.deploy.result == 'success' &&
-      needs.site-check.outputs.hjalmar_selected == 'true'
+      needs.site-check.outputs.trakks_publish_changed == 'true'
     runs-on: ubuntu-latest
+    name: Publish ${{ matrix.artist }}
     environment: trakks-pilot
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.site-check.outputs.trakks_publish_matrix) }}
     concurrency:
-      group: trakks-hjalmar-production
+      group: trakks-${{ matrix.artist }}-production
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: artist-site-hjalmar
+          name: artist-site-${{ matrix.artist }}
           path: dist
-      - name: Publish Hjalmar and verify Bunny
+      - name: Publish artist and verify Bunny
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.TRAKKS_PILOT_S3_ACCESS_KEY }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.TRAKKS_PILOT_S3_SECRET_KEY }}
           AWS_DEFAULT_REGION: fr-par
           BUNNY_API_KEY: ${{ secrets.BUNNY_API_KEY }}
-        run: bash deploy/trakks-pilot/publish-hjalmar.sh
+          ARTIST: ${{ matrix.artist }}
+        run: bash deploy/trakks-pilot/publish-artist.sh

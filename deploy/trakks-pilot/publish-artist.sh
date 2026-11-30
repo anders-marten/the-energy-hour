@@ -4,13 +4,18 @@ set -euo pipefail
 : "${AWS_ACCESS_KEY_ID:?Missing Trakks object storage access key}"
 : "${AWS_SECRET_ACCESS_KEY:?Missing Trakks object storage secret key}"
 : "${BUNNY_API_KEY:?Missing Bunny API key}"
-site=https://trakks.org/hjalmar
-destination=s3://trakks-and134-hjalmar-pilot/published/hjalmar
+case "${ARTIST:-}" in
+  hjalmar|funkma) ;;
+  *) echo 'Unsupported Trakks production artist' >&2; exit 1 ;;
+esac
+site="https://trakks.org/$ARTIST"
+destination="s3://trakks-and134-hjalmar-pilot/published/$ARTIST"
 origin=https://s3.fr-par.scw.cloud
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 test -s dist/index.html
+grep -Fq "rel=\"canonical\" href=\"$site/\"" dist/index.html
 grep -Eq '^[a-f0-9]{64}$' dist/content-version.txt
 if grep -riEq --include='*.html' 'noindex' dist; then
   echo 'Refusing to publish HTML containing noindex' >&2
@@ -29,6 +34,7 @@ purge() {
       --data-urlencode "url=$1" --data-urlencode 'async=false' https://api.bunny.net/purge
 }
 
+echo "Purging $site/*"
 purge "$site/*"
 verify_page() {
   local file=$1 route=$2
