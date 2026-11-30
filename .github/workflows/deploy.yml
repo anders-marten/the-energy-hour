@@ -87,7 +87,7 @@ jobs:
             echo "::warning::Could not verify Trakks media grants. Deferring Trakks publication."
             echo '[]' > "$ready"
           fi
-          jq --slurpfile ready "$ready" '{include: [.include[] | select(.profile | not)] + $ready[0]}' \
+          jq --slurpfile ready "$ready" '{include: ([.include[] | select(.profile | not)] + $ready[0])}' \
             "$ARTIST_BUILD_TARGETS_FILE" > "$RUNNER_TEMP/ready-build-targets.json"
           echo "ARTIST_BUILD_TARGETS_FILE=$RUNNER_TEMP/ready-build-targets.json" >> "$GITHUB_ENV"
       - name: Restore published fingerprints
