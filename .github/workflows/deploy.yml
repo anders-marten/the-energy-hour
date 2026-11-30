@@ -546,6 +546,7 @@ jobs:
 
   publish-trakks-directory:
     needs: build-trakks-directory
+    if: ${{ !cancelled() && needs.build-trakks-directory.result == 'success' }}
     runs-on: ubuntu-latest
     environment: trakks-pilot
     concurrency:
