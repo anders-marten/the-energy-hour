@@ -43,6 +43,7 @@ jobs:
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       changed: ${{ steps.select.outputs.changed }}
+      hjalmar_selected: ${{ steps.select.outputs.hjalmar_selected }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -107,6 +108,7 @@ jobs:
           matrix=$(node scripts/select-artist-builds.js "$GITHUB_EVENT_NAME" "${ARTIST_BUILD_VERSIONS_DIR:-}")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "changed=$(jq -r '.include | length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
+          echo "hjalmar_selected=$(jq -r 'any(.include[]; .artist == "hjalmar")' <<< "$matrix")" >> "$GITHUB_OUTPUT"
           echo "Selected builds: $matrix"
 
   # Unit tests, and the SQL against a throwaway PostgreSQL 16, on every push.
@@ -485,8 +487,8 @@ jobs:
   publish-hjalmar:
     needs: [site-check, deploy]
     if: >-
-      needs.deploy.result == 'success' &&
-      contains(fromJSON(needs.site-check.outputs.matrix).include.*.artist, 'hjalmar')
+      !cancelled() && needs.deploy.result == 'success' &&
+      needs.site-check.outputs.hjalmar_selected == 'true'
     runs-on: ubuntu-latest
     environment: trakks-pilot
     concurrency:
