@@ -113,6 +113,15 @@ resource "scaleway_object_bucket_policy" "media" {
         ]
       },
       {
+        Sid = "AdminPublishHjalmarPlaylist"
+        Principal = {
+          SCW = "application_id:${scaleway_iam_application.admin.id}"
+        }
+        Action   = ["s3:PutObject"]
+        Effect   = "Allow"
+        Resource = ["${var.media_bucket_name}/hjalmar/playlist.json"]
+      },
+      {
         # Hard delete: media-job names processed audio/cover/thumbnail objects
         # <track-id>-<8-char-hash>.<ext>. Keep delete separate from write access
         # and outside the separate website bucket.
