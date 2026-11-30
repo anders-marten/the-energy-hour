@@ -39,7 +39,6 @@ jobs:
     environment: production
     permissions:
       contents: read
-      actions: read
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       changed: ${{ steps.select.outputs.changed }}
@@ -62,10 +61,37 @@ jobs:
           targets="$RUNNER_TEMP/artist-build-targets.json"
           node admin/scripts/list-build-targets.js > "$targets"
           echo "ARTIST_BUILD_TARGETS_FILE=$targets" >> "$GITHUB_ENV"
-      - name: Restore comparison fingerprints
-        if: github.event_name == 'schedule'
+      - name: Install Scaleway CLI for policy check
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/scw" "https://github.com/scaleway/scaleway-cli/releases/download/v${SCW_CLI_VERSION}/scaleway-cli_${SCW_CLI_VERSION}_linux_amd64"
+          echo "${SCW_CLI_SHA256}  $RUNNER_TEMP/scw" | sha256sum -c -
+          chmod 755 "$RUNNER_TEMP/scw"
+      - name: Check media policy readiness
         env:
-          GH_TOKEN: ${{ github.token }}
+          SCW_ACCESS_KEY: ${{ secrets.MEDIA_POLICY_ACCESS_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.MEDIA_POLICY_SECRET_KEY }}
+          SCW_DEFAULT_ORGANIZATION_ID: 4ee114eb-0bd3-4132-a3a6-41b583031ad0
+        run: |
+          set -euo pipefail
+          ready="$RUNNER_TEMP/trakks-ready.json"
+          if ! "$RUNNER_TEMP/scw" object bucket-policy get the-energy-hour-media \
+            project-id=2b51727e-5099-4e8e-ba86-70dab30a8261 region=fr-par -o json |
+            jq -e --slurpfile targets "$ARTIST_BUILD_TARGETS_FILE" '
+              if type == "string" then fromjson else . end |
+              [.Statement[] | select(.Sid == "AdminPublishStub" and .Effect == "Allow" and
+                (.Action | index("s3:PutObject")) != null) | .Resource[]] as $keys |
+              [$targets[0].include[] | select(.profile) | .artist as $slug |
+                select(($keys | index("the-energy-hour-media/" + $slug + "/playlist.json")) != null and
+                       ($keys | index("the-energy-hour-media/" + $slug + "/lyrics/*")) != null)]
+            ' > "$ready"; then
+            echo "::warning::Could not verify Trakks media grants. Deferring Trakks publication."
+            echo '[]' > "$ready"
+          fi
+          jq --slurpfile ready "$ready" '{include: [.include[] | select(.profile | not)] + $ready[0]}' \
+            "$ARTIST_BUILD_TARGETS_FILE" > "$RUNNER_TEMP/ready-build-targets.json"
+          echo "ARTIST_BUILD_TARGETS_FILE=$RUNNER_TEMP/ready-build-targets.json" >> "$GITHUB_ENV"
+      - name: Restore published fingerprints
+        if: github.event_name == 'schedule'
         run: |
           dir="$RUNNER_TEMP/artist-versions"
           mkdir -p "$dir/the-energy-hour"
@@ -73,26 +99,8 @@ jobs:
             -o "$dir/the-energy-hour/content-version.txt" || rm -f "$dir/the-energy-hour/content-version.txt"
           while read -r artist; do
             mkdir -p "$dir/$artist"
-            if [[ "$artist" == hjalmar || "$artist" == funkma ]]; then
-              curl -fsS --max-time 20 "https://trakks.org/$artist/content-version.txt" \
-                -o "$dir/$artist/content-version.txt" || rm -f "$dir/$artist/content-version.txt"
-              continue
-            fi
-            if ! artifact=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" \
-              -f "name=artist-version-$artist" -f per_page=100 |
-              jq -sr --arg branch "$GITHUB_REF_NAME" '
-                map(.artifacts[]) | map(select(.expired == false and .workflow_run.head_branch == $branch)) |
-                max_by(.created_at, .id) | .id // empty'); then
-              echo "::warning::Could not look up the previous fingerprint for $artist"
-              continue
-            fi
-            if [ -n "$artifact" ]; then
-              if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$dir/$artist/version.zip" ||
-                 ! unzip -p "$dir/$artist/version.zip" content-version.txt > "$dir/$artist/content-version.txt"; then
-                rm -f "$dir/$artist/content-version.txt"
-                echo "::warning::Could not restore the previous fingerprint for $artist"
-              fi
-            fi
+            curl -fsS --max-time 20 "https://trakks.org/$artist/content-version.txt" \
+              -o "$dir/$artist/content-version.txt" || rm -f "$dir/$artist/content-version.txt"
           done < <(jq -r '.include[] | select(.profile) | .artist' "$ARTIST_BUILD_TARGETS_FILE")
           echo "ARTIST_BUILD_VERSIONS_DIR=$dir" >> "$GITHUB_ENV"
       - name: Select artist builds
@@ -109,7 +117,7 @@ jobs:
           matrix=$(node scripts/select-artist-builds.js "$GITHUB_EVENT_NAME" "${ARTIST_BUILD_VERSIONS_DIR:-}")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "changed=$(jq -r '.include | length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
-          publish=$(jq -c '{include: [.include[] | select(.profile and (.artist == "hjalmar" or .artist == "funkma"))]}' <<< "$matrix")
+          publish=$(jq -c '{include: [.include[] | select(.profile)]}' <<< "$matrix")
           echo "trakks_publish_matrix=$publish" >> "$GITHUB_OUTPUT"
           echo "trakks_publish_changed=$(jq -r '.include | length > 0' <<< "$publish")" >> "$GITHUB_OUTPUT"
           echo "Selected builds: $matrix"
@@ -411,14 +419,6 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-      - name: Save Trakks build fingerprint
-        if: matrix.profile
-        uses: actions/upload-artifact@v4
-        with:
-          name: artist-version-${{ matrix.artist }}
-          path: dist/content-version.txt
-          if-no-files-found: error
-
       - name: Sync production bucket
         if: matrix.artist == 'the-energy-hour'
         env:
@@ -490,7 +490,7 @@ jobs:
   publish-trakks:
     needs: [site-check, deploy]
     if: >-
-      !cancelled() && needs.deploy.result == 'success' &&
+      !cancelled() && (needs.deploy.result == 'success' || needs.deploy.result == 'failure') &&
       needs.site-check.outputs.trakks_publish_changed == 'true'
     runs-on: ubuntu-latest
     name: Publish ${{ matrix.artist }}

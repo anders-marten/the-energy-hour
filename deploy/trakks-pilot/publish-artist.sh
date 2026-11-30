@@ -12,12 +12,6 @@ fi
 site="https://trakks.org/$ARTIST"
 canonical="$site/"
 prefix=published
-if [[ -z "${TRAKKS_TEST_SUFFIX:-}" ]]; then
-  case "$ARTIST" in
-    hjalmar|funkma) ;;
-    *) echo 'Unsupported Trakks production artist' >&2; exit 1 ;;
-  esac
-fi
 if [[ -n "${TRAKKS_TEST_SUFFIX:-}" ]]; then
   [[ "$TRAKKS_TEST_SUFFIX" =~ ^[a-f0-9]{10}$ ]]
   site="https://trakks-routing-$TRAKKS_TEST_SUFFIX.b-cdn.net/$ARTIST"
