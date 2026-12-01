@@ -280,8 +280,13 @@ test("the homepage carries install, share and structured-data tags and a crawlab
   assert.equal(SITE, "https://trakks.org/");
 });
 
-test("every home asset the build copies exists", async () => {
-  const { HOME_ASSETS } = await import("../scripts/trakks-directory-page.js");
+test("every home asset and font the build copies exists, and the page loads the fonts from the root", async () => {
+  const { HOME_ASSETS, HOME_FONTS } = await import("../scripts/trakks-directory-page.js");
   const { access } = await import("node:fs/promises");
   for (const name of HOME_ASSETS) await access(new URL(`../trakks-home/${name}`, import.meta.url));
+  for (const name of HOME_FONTS) await access(new URL(`../../src/fonts/${name}`, import.meta.url));
+  const html = await renderDirectoryPage([]);
+  for (const name of HOME_FONTS) assert.ok(html.includes(`url("/${name}")`), `no @font-face for ${name}`);
+  assert.match(html, /<h1 class="wordmark"><span>Trakks<\/span><span aria-hidden="true">Trakks<\/span><\/h1>/);
+  assert.doesNotMatch(html, /fonts\.googleapis|Georgia/, "no third-party fonts and no Georgia");
 });

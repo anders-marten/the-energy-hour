@@ -205,7 +205,19 @@ ${urls.map((url) => `  <url><loc>${escape(url)}</loc><lastmod>${today}</lastmod>
 }
 
 /** Static files copied next to the homepage (see admin/trakks-home). */
-export const HOME_ASSETS = ["favicon.svg", "favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "og-image.jpg"];
+export const HOME_ASSETS = ["favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "og-image.jpg"];
+
+/** Self-hosted fonts (src/fonts), copied next to the homepage. */
+export const HOME_FONTS = ["bricolage-grotesque-latin.woff2", "bricolage-grotesque-latin-ext.woff2", "inter-latin.woff2", "inter-latin-ext.woff2"];
+const LATIN = "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD";
+const LATIN_EXT = "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF";
+const fontFaces = [
+  ["Bricolage Grotesque", "600 800", "bricolage-grotesque-latin.woff2", LATIN],
+  ["Bricolage Grotesque", "600 800", "bricolage-grotesque-latin-ext.woff2", LATIN_EXT],
+  ["Inter", "400 800", "inter-latin.woff2", LATIN],
+  ["Inter", "400 800", "inter-latin-ext.woff2", LATIN_EXT]
+].map(([family, weight, file, range]) =>
+  `@font-face { font-family: "${family}"; font-style: normal; font-weight: ${weight}; font-display: swap; src: url("/${file}") format("woff2"); unicode-range: ${range}; }`).join("\n    ");
 
 /** JSON for a <script type="application/json"> block. */
 const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
@@ -244,8 +256,10 @@ export async function renderDirectoryPage(artists) {
   <link rel="canonical" href="${SITE}">
   <title>${escape(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="preload" href="/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -269,7 +283,15 @@ export async function renderDirectoryPage(artists) {
   <script type="application/ld+json">${scriptJson(homeSchema(artists))}</script>
   <style>
     :root { color-scheme: dark; --ink: #f8f5ef; --muted: #c1bbc4; --panel: #26222d; --panel-edge: #4a4453; --rule: #39343e;
-      font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #000; color: var(--ink); }
+      --display: "Bricolage Grotesque", "Inter", system-ui, sans-serif;
+      font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; background: #000; color: var(--ink); }
+    ${fontFaces}
+    /* The wordmark: "Trakks" cut along a slanted line, like the covers in the
+       mosaic, with the lower half shifted and in amber. The second copy is
+       hidden from screen readers. */
+    .wordmark { position: relative; display: inline-block; margin: 0; font: 800 1.75rem/1 var(--display); font-variation-settings: "opsz" 96; letter-spacing: -.05em; color: var(--ink); }
+    .wordmark > span { display: block; clip-path: polygon(-5% -20%, 105% -20%, 105% 44%, -5% 56%); }
+    .wordmark > span + span { position: absolute; inset: 0; clip-path: polygon(-5% 60%, 105% 48%, 105% 120%, -5% 120%); transform: translate(.04em, .03em); color: #ffa733; }
     /* No scroll anchoring: when a tile unfolds the others move, and the
        browser would otherwise shift the page to follow one of them. */
     html { overflow-anchor: none; }
@@ -279,7 +301,7 @@ export async function renderDirectoryPage(artists) {
     .bar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 1rem;
       min-height: 54px; padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
       background: rgb(0 0 0 / 72%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-    .bar h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 1.75rem; letter-spacing: -.06em; }
+    .bar h1 { font-size: 1.85rem; }
     .bar p { margin: 0; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
     #mosaic { position: relative; overflow: hidden; transition: height .45s cubic-bezier(.2,.8,.2,1); }
     .tile { position: absolute; overflow: hidden; background: #111; cursor: pointer;
@@ -294,7 +316,7 @@ export async function renderDirectoryPage(artists) {
     .copy { flex: 1; min-width: 0; display: grid; gap: 1px; text-decoration: none; }
     .artist { font-size: .625rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: rgb(255 255 255 / 78%);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .title { font-size: .95rem; font-weight: 750; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .title { font-family: var(--display); font-size: .95rem; font-weight: 750; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
     .big .artist { font-size: .75rem; }
     .big .title { font-size: clamp(1.6rem, 2.5vw, 2rem); letter-spacing: -.03em; }
     .play, .player-play { flex: 0 0 auto; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
@@ -318,7 +340,7 @@ export async function renderDirectoryPage(artists) {
     .teaser { margin-top: 4px; font-size: .85rem; line-height: 1.4; color: #e4ddd6; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
     .tile-progress { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: .7rem; color: #d0cad4; font-variant-numeric: tabular-nums; }
     .discover { justify-self: start; display: inline-flex; align-items: center; gap: 4px; margin-top: 12px; height: 34px; padding: 0 16px; border: 0;
-      border-radius: 24px; background: #fff; color: #080808; font: 750 .8rem/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
+      border-radius: 24px; background: #fff; color: #080808; font: 750 .8rem/1 "Inter", system-ui, sans-serif; cursor: pointer; }
     .discover svg { width: 14px; height: 14px; }
     /* The back of a cover ("Upptäck historien"): in the open tile on wide
        screens, over the whole page on phones. */
@@ -332,7 +354,7 @@ export async function renderDirectoryPage(artists) {
     .back-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px 28px; }
     .back-turn { position: absolute; top: 12px; right: 14px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px;
       border: 0; border-radius: 999px; background: rgb(255 255 255 / 14%); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-      color: var(--ink); font: 650 .78rem/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
+      color: var(--ink); font: 650 .78rem/1 "Inter", system-ui, sans-serif; cursor: pointer; }
     .back-turn svg { width: 14px; height: 14px; }
     .back-head { position: relative; display: flex; align-items: center; gap: 14px; padding-right: 130px; }
     .back-thumb { flex: 0 0 64px; width: 64px; height: 64px; object-fit: cover; clip-path: polygon(7% 0, 100% 0, 93% 100%, 0 100%); }
@@ -340,10 +362,10 @@ export async function renderDirectoryPage(artists) {
     .back .eq { display: none; }
     body:has(.tile.playing) .back .eq { display: inline-flex; }
     body:has(.tile.playing) .back .eq i { animation: eq 1s ease-in-out infinite; }
-    .back-title { margin: 2px 0 0; font-size: 1.75rem; font-weight: 800; line-height: 1.02; letter-spacing: -.035em; overflow-wrap: anywhere; }
+    .back-title { margin: 2px 0 0; font-family: var(--display); font-size: 1.75rem; font-weight: 800; line-height: 1.02; letter-spacing: -.035em; overflow-wrap: anywhere; }
     .back-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 4px; }
     .back-chip { padding: 6px 14px; border: 1px solid rgb(255 255 255 / 22%); border-radius: 999px; background: none; color: var(--ink);
-      font: 650 .8rem/1.2 system-ui, -apple-system, sans-serif; cursor: pointer; }
+      font: 650 .8rem/1.2 "Inter", system-ui, sans-serif; cursor: pointer; }
     .back-chip:hover { background: var(--ink); color: #111; }
     .back-teaser { margin: 14px 0 0; color: #e4ddd6; }
     .back-section { margin-top: 24px; }
@@ -357,7 +379,7 @@ export async function renderDirectoryPage(artists) {
     .back-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     .back-link { padding: 6px 12px; border-radius: 999px; background: rgb(0 0 0 / 35%); font-size: .8rem; text-decoration: none; }
     .back-artist { display: grid; padding-top: 22px; border-top: 1px solid rgb(255 255 255 / 14%); }
-    .back-artist-name { margin: 0 0 8px; font-family: Georgia, "Times New Roman", serif; font-size: 2.1rem; line-height: .95; letter-spacing: -.055em; }
+    .back-artist-name { margin: 0 0 8px; font-family: var(--display); font-size: 2.1rem; font-weight: 800; line-height: .95; letter-spacing: -.045em; }
     .back-about { font-size: .875rem; }
     .back-strip { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 14px; }
     .back-strip-item { position: relative; padding: 0; border: 0; aspect-ratio: 1; background: #111; cursor: pointer; }
@@ -387,12 +409,12 @@ export async function renderDirectoryPage(artists) {
     .artists h2 { margin: 0 0 12px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
     .artists ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
     .artists li a { display: grid; padding: 10px 16px; border: 1px solid var(--rule); border-radius: 14px; text-decoration: none; }
-    .artists .name { font-weight: 700; }
+    .artists .name { font-family: var(--display); font-weight: 750; }
     .artists .about { font-size: .85rem; color: var(--muted); }
     .catalog { padding: 0 max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); columns: 18rem; column-gap: 32px; }
     .catalog > h2 { column-span: all; margin: 0 0 12px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
     .catalog-artist { break-inside: avoid-column; margin-bottom: 20px; }
-    .catalog h3 { margin: 0 0 6px; font-family: Georgia, "Times New Roman", serif; font-size: 1.2rem; letter-spacing: -.03em; }
+    .catalog h3 { margin: 0 0 6px; font-family: var(--display); font-size: 1.2rem; font-weight: 800; letter-spacing: -.03em; }
     .catalog h3 a { text-decoration: none; }
     .catalog ol { margin: 0; padding-left: 1.4em; color: var(--muted); font-size: .85rem; line-height: 1.5; }
     .catalog li a { color: var(--ink); text-decoration: none; }
@@ -448,7 +470,7 @@ export async function renderDirectoryPage(artists) {
 </head>
 <body>
   <header class="bar">
-    <h1>Trakks</h1>
+    <h1 class="wordmark"><span>Trakks</span><span aria-hidden="true">Trakks</span></h1>
     <p>${escape(count(tracks.length, "spår", "spår"))} · ${escape(count(artists.length, "artist", "artister"))}</p>
   </header>
   <main>

@@ -596,7 +596,9 @@ jobs:
           publish robots.txt 'text/plain; charset=utf-8' 'public,max-age=3600'
           publish sitemap.xml 'application/xml; charset=utf-8' 'public,max-age=3600'
           publish llms.txt 'text/plain; charset=utf-8' 'public,max-age=3600'
-          publish favicon.svg 'image/svg+xml' 'public,max-age=86400'
+          for font in bricolage-grotesque-latin.woff2 bricolage-grotesque-latin-ext.woff2 inter-latin.woff2 inter-latin-ext.woff2; do
+            publish "$font" 'font/woff2' 'public,max-age=31536000'
+          done
           for icon in favicon-32.png apple-touch-icon.png icon-192.png icon-512.png icon-maskable-512.png; do
             publish "$icon" 'image/png' 'public,max-age=86400'
           done
