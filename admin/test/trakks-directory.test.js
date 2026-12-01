@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isNew, weightedOrder, pack, layout, unitsFor, MOSAIC, waveBars, formatTime } from "../scripts/trakks-mosaic.js";
+import { isNew, weightedOrder, pack, layout, unitsFor, MOSAIC, waveBars, controlsOnScreen } from "../../src/mosaic.js";
+import { formatTime } from "../scripts/trakks-mosaic.js";
 import { normalizeTracks, renderDirectoryPage, fetchArtistTracks, DEFAULT_ACCENT } from "../scripts/trakks-directory-page.js";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
@@ -75,6 +76,50 @@ test("a phone opens with a new track as a full-width hero", () => {
   assert.equal(first.cols.length, 1);
   assert.equal(first.cols[0].tiles[0].big, true);
   assert.equal(first.cols[0].tiles[0].track.id, "t0");
+});
+
+test("an open track unfolds in place and is the only big tile", () => {
+  const tracks = makeTracks(30, 6);
+  for (const units of [2, 4, 6]) {
+    for (const openIndex of [0, 1, 7, 13, 29]) {
+      const openId = `t${openIndex}`;
+      const bands = pack(tracks, units, NOW, openId);
+      const placed = bands.flatMap((band) => band.cols.flatMap((col) => col.tiles));
+      assert.equal(placed.length, tracks.length);
+      assert.equal(new Set(placed.map((tile) => tile.track.id)).size, tracks.length);
+      const bigs = placed.filter((tile) => tile.big);
+      assert.ok(bigs.length <= 1);
+      assert.ok(bigs.every((tile) => tile.track.id === openId && tile.open));
+      // It stays near its place in the order: no more than one band later.
+      const bandOf = bands.findIndex((band) => band.cols.some((col) => col.tiles.some((tile) => tile.track.id === openId)));
+      const naturalBand = Math.floor(openIndex / (units * 2));
+      assert.ok(bandOf <= naturalBand + 1, `units ${units}, open ${openIndex}: band ${bandOf}`);
+    }
+  }
+  // An unknown open id packs as if nothing were open.
+  assert.deepEqual(pack(tracks, 6, NOW, "missing"), pack(tracks, 6, NOW));
+});
+
+test("the open tile's layout leaves room for its controls and still tiles without gaps", () => {
+  const tracks = makeTracks(25, 4);
+  for (const width of [375, 1280]) {
+    const units = unitsFor(width);
+    const { height, tiles } = layout(pack(tracks, units, NOW, "t9"), width, units);
+    const open = tiles.find((tile) => tile.open);
+    assert.ok(open && open.box.w > width / units * 1.9);
+    const shapes = tiles.map((tile) => tile.polygon.map(([x, y]) => [x + tile.box.x, y + tile.box.y]));
+    const random = seeded(width);
+    for (let i = 0; i < 2000; i += 1) {
+      const point = [random() * width + 0.013, random() * height + 0.017];
+      assert.equal(shapes.filter((shape) => inside(point, shape)).length, 1);
+    }
+  }
+});
+
+test("the player steps aside only while the open tile's controls are on screen", () => {
+  assert.equal(controlsOnScreen({ top: 100, bottom: 475 }, 54, 812), true);
+  assert.equal(controlsOnScreen({ top: -300, bottom: 120 }, 54, 812), false, "controls scrolled up under the bar");
+  assert.equal(controlsOnScreen({ top: 700, bottom: 1075 }, 54, 812), false, "controls still below the screen");
 });
 
 test("the tiles cover the mosaic without gaps or overlaps", () => {
@@ -193,4 +238,6 @@ test("the page escapes artist text and embeds track data safely", async () => {
   assert.equal(JSON.parse(json)[0].title, "</script><b>");
   assert.match(html, /1 spår · 1 artist/);
   assert.doesNotMatch(html, /^export /m, "the inlined mosaic script has no export keywords");
+  assert.doesNotMatch(html, /^import /m, "the inlined mosaic script has no import lines");
+  assert.match(html, /function layout\(/, "the shared layout is inlined");
 });

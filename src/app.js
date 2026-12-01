@@ -26,6 +26,7 @@
  */
 
 import { loadTrackStats, startListenSession, statsEnabled, trackListening } from "./listening-stats.js";
+import { isNew, pack, layout, unitsFor, tileStyle, controlsOnScreen } from "./mosaic.js";
 
 // playlist.json and lyrics live in the media bucket, not the site's own
 // origin: publishing a track writes there directly (see media-job/), so
@@ -101,7 +102,8 @@ const featureAudioTime = featureAudio.querySelector(".feature-audio-time");
 // Narrow layout: the cover has no player controls; progress and seeking live
 // in a thin bar on the player footer's top edge instead.
 const playerSeek = document.querySelector("#teh-player-seek");
-const seekInputs = [featureAudioSeek, playerSeek].filter(Boolean);
+// The open mosaic tile (see renderMosaic) carries a seek bar of its own.
+const seekInputs = () => [featureAudioSeek, playerSeek, document.querySelector("#teh-mosaic .tile.open .tile-seek")].filter(Boolean);
 let seekingInput = null;
 // On iPhone a seek before the selected track's first play() is lost and can
 // leave the audio element in a broken state, even when Safari has already
@@ -126,7 +128,8 @@ let hasPlayed = false;
 let playPending = false;
 // The waveform canvases: the compact player panel's and the desktop cover
 // player's. Only the one in the current layout has a size and gets drawn.
-const waveCanvases = [document.querySelector("#teh-player-wave"), featureAudio.querySelector(".feature-wave")].filter(Boolean);
+const waveCanvases = () => [document.querySelector("#teh-player-wave"), featureAudio.querySelector(".feature-wave"),
+  document.querySelector("#teh-mosaic .tile.open .tile-wave")].filter(Boolean);
 const energyCache = new Map();
 let currentEnergy = null;
 let sheetSlide = null;
@@ -215,8 +218,8 @@ function updateAudioProgress() {
   const length = audioDuration();
   const position = seekingInput ? Number(seekingInput.value) : (audio.currentTime || 0);
   const canSeek = usesAudio() && audio.readyState >= HTMLMediaElement.HAVE_METADATA;
-  for (const input of seekInputs) {
-    input.disabled = !canSeek || (input === playerSeek && !hasStartedTrack);
+  for (const input of seekInputs()) {
+    input.disabled = !canSeek || (input !== featureAudioSeek && !hasStartedTrack);
     input.max = String(length);
     if (input !== seekingInput) input.value = String(position);
     input.style.setProperty("--progress", length ? `${(position / length) * 100}%` : "0%");
@@ -225,6 +228,11 @@ function updateAudioProgress() {
   featureAudioTime.textContent = `${formatTime(position)} / ${formatTime(length)}`;
   playerElapsed.textContent = formatTime(position);
   playerLength.textContent = formatTime(length);
+  const tileTimes = document.querySelector("#teh-mosaic .tile.open .tile-progress");
+  if (tileTimes) {
+    tileTimes.querySelector(".tile-elapsed").textContent = formatTime(position);
+    tileTimes.querySelector(".tile-length").textContent = formatTime(length);
+  }
   if ("mediaSession" in navigator && length && navigator.mediaSession.setPositionState) {
     try {
       navigator.mediaSession.setPositionState({ duration: length, position: Math.min(audio.currentTime || 0, length), playbackRate: audio.playbackRate || 1 });
@@ -354,13 +362,13 @@ function loadEnergy(url) {
 
 function showEnergy(track) {
   currentEnergy = null;
-  for (const canvas of waveCanvases) canvas.parentElement.classList.remove("has-wave");
-  if (!track?.energy || !waveCanvases.length) return;
+  for (const canvas of waveCanvases()) canvas.parentElement.classList.remove("has-wave");
+  if (!track?.energy) return;
   const url = track.energy;
   loadEnergy(url).then((values) => {
     if (!values?.length || getCurrentTrack()?.energy !== url) return;
     currentEnergy = values;
-    for (const canvas of waveCanvases) canvas.parentElement.classList.add("has-wave");
+    for (const canvas of waveCanvases()) canvas.parentElement.classList.add("has-wave");
     updateAudioProgress();
   });
 }
@@ -370,7 +378,7 @@ const WAVE_GAP = 2;
 
 function drawWave(progress) {
   if (!currentEnergy) return;
-  for (const canvas of waveCanvases) if (canvas.clientWidth) drawWaveOn(canvas, progress);
+  for (const canvas of waveCanvases()) if (canvas.clientWidth) drawWaveOn(canvas, progress);
 }
 
 function drawWaveOn(canvas, progress) {
@@ -403,10 +411,8 @@ function drawWaveOn(canvas, progress) {
   }
 }
 
-if ("ResizeObserver" in window) {
-  const waveResize = new ResizeObserver(() => updateAudioProgress());
-  for (const canvas of waveCanvases) waveResize.observe(canvas);
-}
+const waveResize = "ResizeObserver" in window ? new ResizeObserver(() => updateAudioProgress()) : null;
+for (const canvas of waveCanvases()) waveResize?.observe(canvas);
 
 function toggleCurrentTrack() {
   if (!getCurrentTrack()) return;
@@ -417,6 +423,7 @@ function toggleCurrentTrack() {
 }
 
 function updatePlayerUi() {
+  renderMosaic();
   const track = getCurrentTrack();
   const playerBar = document.querySelector("#teh-player");
   const featureTitle = document.querySelector("#teh-feature-title");
@@ -545,6 +552,11 @@ function setSection(name) {
 async function openDiscover(trackId) {
   const track = playlist.find((item) => item.id === trackId);
   if (!track) return;
+  // With the mosaic, the story is on the back of the open cover instead.
+  if (mosaic.isConnected) {
+    openStory(trackId);
+    return;
+  }
   // When the sheet is already open (Previous/Next), remember its height so the
   // change to the new track's content can be animated.
   const startHeight = sheet.open && !sheetClosing && !wide.matches ? sheet.getBoundingClientRect().height : 0;
@@ -555,6 +567,7 @@ async function openDiscover(trackId) {
   }
   sheetClosing = false;
   sheetTrackId = trackId;
+  setPlayerTucked(false);
   // The sheet glows in its own track's cover colour, which need not be the
   // playing track's (see #teh-song in styles.css).
   if (track.color) sheet.style.setProperty("--cover-color", track.color);
@@ -655,6 +668,7 @@ function collapsedSheetInset() {
 }
 
 function closeDiscover() {
+  if (storyOpen) closeStory();
   if (!sheet.open || sheetClosing) return;
   sheetClosing = true;
   setDiscoverExpanded(false);
@@ -730,6 +744,16 @@ function closeFull() {
 //     into the app for anything the above two can't resolve (for example,
 //     right after "Publicera", before the slug is guaranteed unique).
 function resolveInitialTrackIndex() {
+  const index = linkedTrackIndex();
+  deepLinked = index !== -1;
+  if (deepLinked) return index;
+  // The track featured in admin, the same one the site build puts at the
+  // top of the home page (see scripts/generate-seo-content.js).
+  const featured = playlist.findIndex((track) => track.featured);
+  return featured !== -1 ? featured : 0;
+}
+
+function linkedTrackIndex() {
   const metaTrackId = document.querySelector('meta[name="teh-track"]')?.content;
   if (metaTrackId) {
     const index = playlist.findIndex((track) => track.id === metaTrackId);
@@ -746,10 +770,7 @@ function resolveInitialTrackIndex() {
     const index = playlist.findIndex((track) => track.id === queryTrackId);
     if (index !== -1) return index;
   }
-  // The track featured in admin, the same one the site build puts at the
-  // top of the home page (see scripts/generate-seo-content.js).
-  const featured = playlist.findIndex((track) => track.featured);
-  return featured !== -1 ? featured : 0;
+  return -1;
 }
 
 // The track list is static HTML written at build time (see
@@ -807,17 +828,485 @@ function syncTrackRows(tracks) {
   for (const row of rows) container.insertBefore(row, anchor);
 }
 
+// The cover mosaic (layout in src/mosaic.js, shared with the Trakks homepage).
+// Once the playlist has loaded it takes the place of the featured cover and
+// the track rows, which stay in the HTML for search engines. The playing
+// track unfolds in place into a big tile with its text, waveform and
+// controls; while those controls are on screen the player panel waits below
+// the bottom edge, and it slides up as soon as they scroll away.
+const mosaic = document.createElement("div");
+mosaic.className = "mosaic";
+mosaic.id = "teh-mosaic";
+mosaic.setAttribute("aria-label", "Tracks");
+const playerBar = document.querySelector("#teh-player");
+const NEW_LABEL = "New";
+const STORY_ICON = '<svg class="icon icon-inline" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+// Set when the page was opened on a specific track (a /tracks/<slug>/ page or
+// ?track=<id>): that track starts unfolded.
+let deepLinked = false;
+let mosaicKey = "";
+let revealedId = null;
+
+function mountMosaic() {
+  if (mosaic.isConnected) return;
+  const container = document.querySelector("#teh-tracks .desktop-right");
+  if (!container) return;
+  container.prepend(mosaic);
+  root.append(storyPage);
+  root.classList.add("has-mosaic");
+  // Switching between the wide and narrow layout moves an open story between
+  // the tile and the full page.
+  wide.addEventListener("change", showStoryContent);
+  const crumb = document.querySelector("#teh-artist-crumb");
+  if (crumb) crumb.textContent = ARTIST_NAME;
+  let frame = 0;
+  new ResizeObserver(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      renderMosaic();
+      tuckPlayer();
+    });
+  }).observe(mosaic);
+  addEventListener("scroll", tuckPlayer, { passive: true });
+}
+
+function openTrackId() {
+  return (hasPlayed || deepLinked) ? getCurrentTrack()?.id ?? null : null;
+}
+
+function mosaicEntries() {
+  return playlist.map((track, index) => {
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(track.release?.date || "") ? track.release.date : null;
+    return { id: track.id, track, date, latest: index === 0 && !date };
+  });
+}
+
+function textElement(tag, className, value) {
+  const element = document.createElement(tag);
+  element.className = className;
+  element.textContent = value;
+  return element;
+}
+
+function buildTile(entry, open, insets, now) {
+  const { track } = entry;
+  const article = document.createElement("article");
+  article.dataset.id = track.id;
+  article.setAttribute("aria-label", track.title);
+  const image = document.createElement("img");
+  image.src = track.cover || track.thumbnail || "";
+  image.alt = "";
+  image.loading = "lazy";
+  image.decoding = "async";
+  article.append(image);
+  if (!open && isNew(entry, now)) {
+    const badge = textElement("span", "tile-new", NEW_LABEL);
+    badge.style.cssText = `top:${insets.badgeTop}px;left:${insets.badgeLeft}px`;
+    article.append(badge);
+  }
+  const meta = document.createElement("div");
+  meta.className = "tile-meta";
+  const copy = document.createElement("div");
+  copy.className = "tile-copy";
+  const label = textElement("span", "tile-artist", ARTIST_NAME);
+  if (open) label.insertAdjacentHTML("afterbegin", '<span class="tile-eq" aria-hidden="true"><i></i><i></i><i></i></span>');
+  copy.append(label, textElement("span", "tile-title", track.title));
+  if (open) {
+    if (track.teaser) copy.append(textElement("span", "tile-teaser", track.teaser));
+    const progress = document.createElement("span");
+    progress.className = "tile-progress";
+    progress.innerHTML = '<span class="tile-elapsed">0:00</span><span class="tile-seek-wrap"><canvas class="tile-wave" aria-hidden="true"></canvas>' +
+      '<input class="tile-seek" type="range" min="0" max="0" step="0.1" value="0" disabled></span><span class="tile-length">0:00</span>';
+    progress.querySelector(".tile-seek").setAttribute("aria-label", "Seek in " + track.title);
+    copy.append(progress);
+    if (track.story || track.lyrics) {
+      const discover = document.createElement("button");
+      discover.type = "button";
+      discover.className = "tile-discover cursor-interaction";
+      discover.dataset.discover = track.id;
+      discover.setAttribute("aria-label", "Discover the story of " + track.title);
+      discover.innerHTML = `Discover the story ${STORY_ICON}`;
+      copy.append(discover);
+    }
+  }
+  const play = document.createElement("button");
+  play.type = "button";
+  play.className = "tile-play cursor-interaction";
+  play.dataset.play = track.id;
+  play.innerHTML = '<span aria-hidden="true"></span>';
+  meta.append(copy, play);
+  article.append(meta);
+  return article;
+}
+
+function renderMosaic() {
+  if (!mosaic.isConnected) return;
+  const width = mosaic.clientWidth;
+  const openId = openTrackId();
+  const key = `${width}|${openId}|${playlist.length}`;
+  if (!width || key === mosaicKey) return;
+  mosaicKey = key;
+  const now = Date.now();
+  const entries = mosaicEntries();
+  const units = unitsFor(width);
+  const { height, tiles } = layout(pack(entries, units, now, openId), width, units);
+  const existing = new Map([...mosaic.children].map((node) => [node.dataset.id, node]));
+  for (const tile of tiles) {
+    const entry = tile.track;
+    let node = existing.get(entry.id);
+    existing.delete(entry.id);
+    // Tiles are kept between renders so they glide to their new places; one
+    // that opens or closes is rebuilt from its old place.
+    if (!node || node.classList.contains("open") !== tile.open || node.dataset.width !== String(width)) {
+      const fresh = buildTile(entry, tile.open, tile.insets, now);
+      if (node) {
+        fresh.style.cssText = node.style.cssText;
+        node.replaceWith(fresh);
+        fresh.getBoundingClientRect();
+      } else {
+        mosaic.append(fresh);
+      }
+      node = fresh;
+      const canvas = node.querySelector(".tile-wave");
+      if (canvas) {
+        if (currentEnergy) canvas.parentElement.classList.add("has-wave");
+        waveResize?.observe(canvas);
+      }
+    }
+    node.dataset.width = String(width);
+    node.className = "tile" + (tile.big ? " big" : "") + (tile.open ? " open" : "");
+    node.style.cssText = tileStyle(tile);
+    node.querySelector(".tile-meta").style.cssText =
+      `padding:0 ${tile.insets.right}px ${tile.insets.bottom}px ${tile.insets.left}px`;
+  }
+  for (const node of existing.values()) node.remove();
+  mosaic.style.height = `${height}px`;
+  updateAudioProgress();
+  // A track the listener just picked unfolds where it is; bring it into view
+  // once it has grown.
+  if (openId && hasPlayed && openId !== revealedId) {
+    revealedId = openId;
+    setTimeout(() => revealOpenTile(true), reducedMotion.matches ? 0 : 460);
+  }
+  if (storyOpen) showStoryContent();
+  tuckPlayer();
+}
+
+function openTileElement() {
+  return mosaic.querySelector(".tile.open");
+}
+
+function headerBottom() {
+  return document.querySelector("#teh-design > header")?.getBoundingClientRect().bottom || 0;
+}
+
+function revealOpenTile(smooth) {
+  const tile = openTileElement();
+  if (!tile) return;
+  revealedId = tile.dataset.id;
+  const top = headerBottom();
+  const rect = tile.getBoundingClientRect();
+  if (rect.top >= top && rect.bottom <= innerHeight) {
+    tuckPlayer();
+    return;
+  }
+  scrollBy({ top: rect.top - top - 8, behavior: smooth && !reducedMotion.matches ? "smooth" : "auto" });
+  setTimeout(tuckPlayer, smooth ? 500 : 0);
+}
+
+function setPlayerTucked(tucked) {
+  playerBar.classList.toggle("is-tucked", tucked);
+  playerBar.inert = tucked;
+}
+
+function tuckPlayer() {
+  if (!mosaic.isConnected) return;
+  const tile = openTileElement();
+  setPlayerTucked(Boolean(tile) && !storyOpen && !sheet.open && !full.open &&
+    controlsOnScreen(tile.getBoundingClientRect(), headerBottom(), innerHeight));
+}
+
+// "Discover the story" with the mosaic: the open cover turns over like a
+// record sleeve and its back carries the story, lyrics, facts and the artist.
+// In the wide layout the back stays in the tile's own slanted shape; on a
+// phone it fills the page. It follows the playing track, so Previous/Next
+// and the covers on the back keep it in step.
+const storyPage = document.createElement("section");
+storyPage.className = "story-page";
+storyPage.id = "teh-story-page";
+storyPage.setAttribute("aria-label", "Story");
+storyPage.hidden = true;
+let storyOpen = false;
+let storyTrackId = null;
+let storyRequest = 0;
+const TURN_ICON = '<svg class="icon icon-inline" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SERVICES = [["spotify", "Spotify"], ["appleMusic", "Apple Music"], ["tidal", "Tidal"], ["soundcloud", "SoundCloud"], ["youtube", "YouTube"], ["musicbrainz", "MusicBrainz"]];
+
+function artistAbout() {
+  return document.querySelector("#about p:not(.about-signature)")?.textContent.trim() || "";
+}
+
+function storySection(name, heading) {
+  const section = document.createElement("section");
+  section.className = "story-section";
+  section.dataset.part = name;
+  section.append(textElement("h4", "story-heading", heading));
+  return section;
+}
+
+/** The back of a cover: everything about the track, then the artist. */
+function buildStory(track, { page }) {
+  const back = document.createElement("div");
+  back.className = "story" + (page ? " story-full" : "");
+  back.dataset.track = track.id;
+  const scroller = document.createElement("div");
+  scroller.className = "story-scroll";
+
+  const turn = document.createElement("button");
+  turn.type = "button";
+  turn.className = "story-turn cursor-interaction";
+  turn.innerHTML = page ? `Close ${TURN_ICON}` : `Turn back ${TURN_ICON}`;
+  turn.addEventListener("click", () => closeStory());
+
+  if (page) {
+    const cover = document.createElement("img");
+    cover.className = "story-cover";
+    cover.src = track.cover || track.thumbnail || "";
+    cover.alt = track.title + " cover";
+    scroller.append(cover);
+  }
+  const head = document.createElement("div");
+  head.className = "story-head";
+  if (!page) {
+    const thumb = document.createElement("img");
+    thumb.className = "story-thumb";
+    thumb.src = track.thumbnail || track.cover || "";
+    thumb.alt = "";
+    head.append(thumb);
+  }
+  const titleBlock = document.createElement("div");
+  const label = textElement("span", "tile-artist", ARTIST_NAME);
+  label.insertAdjacentHTML("afterbegin", '<span class="tile-eq" aria-hidden="true"><i></i><i></i><i></i></span>');
+  titleBlock.append(label, textElement("h3", "story-title", track.title));
+  head.append(titleBlock);
+  scroller.append(head);
+
+  const chips = document.createElement("nav");
+  chips.className = "story-chips";
+  chips.setAttribute("aria-label", "Sections");
+  for (const [name, text] of [["story", "Story"], ["lyrics", "Lyrics"], ["info", "Info"], ["artist", "Artist"]]) {
+    const chip = textElement("button", "story-chip cursor-interaction", text);
+    chip.type = "button";
+    chip.dataset.jump = name;
+    chips.append(chip);
+  }
+  scroller.append(chips);
+  if (track.teaser) scroller.append(textElement("p", "story-teaser", track.teaser));
+
+  const story = storySection("story", "Story");
+  const storyText = document.createElement("div");
+  paragraphs(storyText, track.story);
+  story.append(storyText);
+  story.hidden = !track.story;
+  const lyrics = storySection("lyrics", "Lyrics");
+  const lyricsText = document.createElement("div");
+  lyricsText.className = "story-lyrics";
+  lyrics.append(lyricsText);
+  lyrics.hidden = true;
+
+  const info = storySection("info", "Info");
+  const facts = document.createElement("dl");
+  facts.className = "story-facts";
+  const release = track.release;
+  const rows = [
+    ["Released", release ? [formatReleaseDate(release.date), release.type].filter(Boolean).join(" · ") : ""],
+    ["Label", release?.label], ["Credits", track.credits], ["ISRC", release?.isrc], ["Plays", playsText(track.id)]
+  ].filter(([, value]) => value);
+  for (const [term, value] of rows) facts.append(textElement("dt", "", term), textElement("dd", "", value));
+  const links = document.createElement("div");
+  links.className = "story-links";
+  for (const [key, name] of SERVICES) {
+    if (!track.links[key]) continue;
+    const link = textElement("a", "story-link", name);
+    link.href = track.links[key];
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    links.append(link);
+  }
+  info.append(facts, links);
+  info.hidden = !rows.length && !links.children.length;
+
+  const artist = storySection("artist", "Artist");
+  artist.classList.add("story-artist");
+  artist.append(textElement("h5", "story-artist-name", ARTIST_NAME));
+  const about = artistAbout();
+  if (about) artist.append(textElement("p", "story-about", about));
+  const strip = document.createElement("div");
+  strip.className = "story-strip";
+  for (const other of playlist.filter((item) => item.id !== track.id).slice(0, 4)) {
+    const cover = document.createElement("button");
+    cover.type = "button";
+    cover.className = "story-strip-item cursor-interaction";
+    cover.dataset.play = other.id;
+    cover.setAttribute("aria-label", "Play " + other.title);
+    const image = document.createElement("img");
+    image.src = other.thumbnail || other.cover || "";
+    image.alt = "";
+    image.loading = "lazy";
+    cover.append(image, document.createElement("span"));
+    strip.append(cover);
+  }
+  const all = textElement("button", "story-all cursor-interaction", `All ${playlist.length} tracks`);
+  all.type = "button";
+  all.addEventListener("click", () => {
+    closeStory();
+    scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
+  });
+  artist.append(strip, all);
+  scroller.append(story, lyrics, info, artist);
+
+  chips.addEventListener("click", (event) => {
+    const part = event.target.closest("[data-jump]")?.dataset.jump;
+    const target = part && scroller.querySelector(`[data-part="${part}"]`);
+    if (target) scroller.scrollTo({ top: target.offsetTop - 12, behavior: reducedMotion.matches ? "auto" : "smooth" });
+  });
+  // Covers on the back play their track; the back then follows it.
+  strip.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-play]");
+    if (!button) return;
+    event.stopPropagation();
+    showTrackById(button.dataset.play, true);
+  });
+
+  back.append(turn, scroller);
+  // Lyrics are a file of their own.
+  const request = ++storyRequest;
+  loadLyrics(track).then((text) => {
+    if (request !== storyRequest || !text) return;
+    paragraphs(lyricsText, text);
+    lyrics.hidden = false;
+  });
+  return back;
+}
+
+function storyAsPage() {
+  return !wide.matches;
+}
+
+/** Puts the current track's back where it belongs: on the open tile, or (on
+ *  a phone) over the whole page. */
+function showStoryContent() {
+  const track = getCurrentTrack();
+  if (!storyOpen || !track) return;
+  const page = storyAsPage();
+  const tile = openTileElement();
+  mosaic.querySelectorAll(".tile.turned").forEach((node) => {
+    if (page || node !== tile || node.dataset.id !== track.id) {
+      node.classList.remove("turned");
+      node.querySelector(".story")?.remove();
+    }
+  });
+  if (page) {
+    if (storyPage.firstElementChild?.dataset.track !== track.id) storyPage.replaceChildren(buildStory(track, { page: true }));
+    if (storyPage.hidden) {
+      storyPage.hidden = false;
+      document.documentElement.classList.add("story-page-open");
+      if (!reducedMotion.matches) {
+        storyPage.animate([{ opacity: 0, transform: "perspective(1400px) rotateY(-70deg) scale(.6)" }, { opacity: 1, transform: "none" }],
+          { duration: 380, easing });
+      }
+    }
+  } else if (tile && tile.dataset.id === track.id && !tile.querySelector(".story")) {
+    tile.append(buildStory(track, { page: false }));
+    tile.classList.add("turned");
+  }
+  storyTrackId = track.id;
+  tuckPlayer();
+}
+
+// The turn itself: the cover rotates edge-on, swaps to its other side, and
+// rotates back. (A clip path rules out a real two-sided 3D card.)
+function turnTile(tile, swap) {
+  if (!tile || reducedMotion.matches) {
+    swap();
+    return;
+  }
+  const half = { duration: 170, fill: "forwards" };
+  tile.animate([{ transform: "perspective(1400px) rotateY(0deg)" }, { transform: "perspective(1400px) rotateY(90deg)" }], { ...half, easing: "ease-in" })
+    .finished.then(() => {
+      swap();
+      tile.animate([{ transform: "perspective(1400px) rotateY(-90deg)" }, { transform: "perspective(1400px) rotateY(0deg)" }], { ...half, easing: "ease-out" })
+        .finished.then((animation) => animation.cancel());
+    });
+}
+
+function openStory(trackId) {
+  // The story belongs to the open cover, so make sure there is one: Discover
+  // on another track opens that track first, without starting playback.
+  deepLinked = true;
+  if (trackId && trackId !== getCurrentTrack()?.id) showTrackById(trackId, false);
+  const hadTile = Boolean(openTileElement());
+  renderMosaic();
+  if (storyOpen) return;
+  storyOpen = true;
+  root.classList.add("story-open");
+  setDiscoverExpanded(true);
+  loadTrackStats().then((tracks) => {
+    trackStats = tracks ?? trackStats ?? null;
+  });
+  if (storyAsPage()) {
+    showStoryContent();
+  } else if (hadTile) {
+    revealOpenTile(true);
+    turnTile(openTileElement(), showStoryContent);
+  } else {
+    // Let the cover unfold first, then turn it.
+    setTimeout(() => {
+      revealOpenTile(true);
+      turnTile(openTileElement(), showStoryContent);
+    }, reducedMotion.matches ? 0 : 480);
+  }
+}
+
+function closeStory() {
+  if (!storyOpen) return;
+  storyOpen = false;
+  storyTrackId = null;
+  root.classList.remove("story-open");
+  setDiscoverExpanded(false);
+  if (!storyPage.hidden) {
+    const finish = () => {
+      storyPage.hidden = true;
+      storyPage.replaceChildren();
+      document.documentElement.classList.remove("story-page-open");
+    };
+    if (reducedMotion.matches) finish();
+    else storyPage.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "perspective(1400px) rotateY(70deg) scale(.6)" }],
+      { duration: 260, easing }).finished.then(finish);
+  }
+  const tile = mosaic.querySelector(".tile.turned");
+  turnTile(tile, () => {
+    tile?.classList.remove("turned");
+    tile?.querySelector(".story")?.remove();
+  });
+  tuckPlayer();
+}
+
 async function loadPlaylist() {
   try {
     const response = await fetch(`${MEDIA_BASE}/${PLAYLIST_PATH}`, { cache: "no-cache" });
     if (!response.ok) throw new Error(`Playlist request failed with ${response.status}`);
     const loaded = normalizePlaylist(await response.json());
     playlist = loaded.length ? loaded : fallbackPlaylist;
-    if (loaded.length) syncTrackRows(loaded);
+    if (loaded.length) {
+      syncTrackRows(loaded);
+      mountMosaic();
+    }
   } catch (error) {
     console.warn("Using fallback playlist.", error);
   }
   showTrack(resolveInitialTrackIndex(), false);
+  if (deepLinked) requestAnimationFrame(() => revealOpenTile(false));
 }
 
 trackList.addEventListener("click", (event) => {
@@ -836,23 +1325,25 @@ trackList.addEventListener("click", (event) => {
   // keyboard and screen reader stop, so the row adds no extra tab stop.
   // Selecting text in the row does not start playback.
   if (event.target.closest("a, button, input") || String(getSelection?.() || "")) return;
-  const rowPlay = event.target.closest(".row")?.querySelector("[data-play]");
+  const rowPlay = event.target.closest(".row, .tile:not(.open)")?.querySelector("[data-play]");
   if (rowPlay && !rowPlay.disabled) showTrackById(rowPlay.dataset.play, true);
 });
 
 document.querySelector("#teh-toggle").addEventListener("click", toggleCurrentTrack);
 featureAudioToggle.addEventListener("click", toggleCurrentTrack);
-for (const input of seekInputs) {
-  input.addEventListener("input", () => {
-    seekingInput = input;
-    updateAudioProgress();
-  });
-  input.addEventListener("change", () => {
-    if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) audio.currentTime = Number(input.value);
-    seekingInput = null;
-    updateAudioProgress();
-  });
-}
+// One handler for every seek bar, the open tile's included (it is rebuilt
+// when the tile changes).
+root.addEventListener("input", (event) => {
+  if (!seekInputs().includes(event.target)) return;
+  seekingInput = event.target;
+  updateAudioProgress();
+});
+root.addEventListener("change", (event) => {
+  if (!seekInputs().includes(event.target)) return;
+  if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) audio.currentTime = Number(event.target.value);
+  seekingInput = null;
+  updateAudioProgress();
+});
 
 audio.addEventListener("playing", () => {
   hasStartedTrack = true;
@@ -910,6 +1401,11 @@ function openCurrentDiscover() {
 }
 // A click on the footer (outside the playback controls) toggles Discover.
 function toggleCurrentDiscover() {
+  if (mosaic.isConnected) {
+    if (storyOpen) closeStory();
+    else openCurrentDiscover();
+    return;
+  }
   if (sheet.open && !sheetClosing) closeDiscover();
   else openCurrentDiscover();
 }
@@ -918,8 +1414,6 @@ document.querySelector("#teh-player-expand").addEventListener("click", toggleCur
 document.querySelector("#teh-full-collapse").addEventListener("click", closeFull);
 document.querySelector("#teh-full-close").addEventListener("click", closeFull);
 document.querySelector("#teh-sheet-close").addEventListener("click", closeDiscover);
-document.querySelector("#teh-brand").addEventListener("click", () => trackList.scrollIntoView({ block: "start" }));
-document.querySelector("#teh-tracks-link").addEventListener("click", () => trackList.scrollIntoView({ block: "start" }));
 
 document.querySelector("#teh-play").addEventListener("click", () => {
   if (!sheetTrackId) return;
@@ -961,7 +1455,7 @@ sheet.addEventListener("cancel", (event) => {
 });
 sheetBackdrop.addEventListener("click", closeDiscover);
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && sheet.open) closeDiscover();
+  if (event.key === "Escape" && (sheet.open || storyOpen)) closeDiscover();
 });
 
 full.addEventListener("cancel", (event) => {
@@ -975,6 +1469,7 @@ root.addEventListener("click", (event) => {
   if (discoverButton) opener = discoverButton;
 });
 sheet.addEventListener("close", () => {
+  tuckPlayer();
   sheetBackdrop.hidden = true;
   sheetBackdrop.classList.remove("is-visible");
   sheetResize?.cancel();

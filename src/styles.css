@@ -378,3 +378,147 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
   #teh-design #teh-song::backdrop { transition:none; }
   #teh-design * { scroll-behavior:auto; }
 }
+
+/* ---------------------------------------------------------------------------
+   Trakks mosaic (see renderMosaic in app.js and src/mosaic.js). Once the
+   playlist has loaded, .has-mosaic replaces the featured cover and the track
+   rows with the cover mosaic from the Trakks homepage, under the Trakks bar.
+   The rows stay in the HTML for search engines. */
+#teh-design.has-mosaic { background:#000; overflow-anchor:none; }
+#teh-design.has-mosaic:has(#teh-tracks) > header { position:sticky; top:0; z-index:20; display:flex; min-height:54px; padding:env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); border:0; background:rgb(0 0 0 / 72%); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); }
+#teh-design .trakks-crumbs { display:flex; align-items:baseline; gap:8px; min-width:0; }
+#teh-design .trakks-home { font-family:Georgia, "Times New Roman", serif; font-size:28px; font-weight:700; letter-spacing:-.06em; text-decoration:none; }
+#teh-design .trakks-artist { overflow:hidden; color:#bdb6c4; font-size:13px; white-space:nowrap; text-overflow:ellipsis; }
+#teh-design .trakks-artist:not(:empty)::before { content:"/ "; }
+#teh-design .trakks-all { flex:0 0 auto; color:#bdb6c4; font-size:13px; text-decoration:none; }
+#teh-design .trakks-all:hover, #teh-design .trakks-home:hover { color:#fff; }
+#teh-design.has-mosaic main, #teh-design.has-mosaic:has(#teh-tracks) main { height:auto; padding:0 0 40px; overflow:visible; background:#000; }
+#teh-design.has-mosaic:has(#teh-player:not([hidden])) main { padding-bottom:calc(var(--player-h) + 16px); }
+#teh-design.has-mosaic #teh-tracks { display:block; height:auto; overflow:visible; }
+#teh-design.has-mosaic .mobile-feature, #teh-design.has-mosaic #teh-tracks .row { display:none; }
+#teh-design.has-mosaic .desktop-right { height:auto; overflow:visible; }
+#teh-design.has-mosaic .desktop-right > .intro, #teh-design.has-mosaic .desktop-right > .desktop-track-heading { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; border:0; }
+#teh-design.has-mosaic #teh-tracks .about, #teh-design.has-mosaic #teh-tracks .app-version { margin-inline:max(16px, env(safe-area-inset-left)); }
+@container (min-width:900px) {
+  #teh-design.has-mosaic { height:auto; overflow:visible; background:#000; }
+  #teh-design.has-mosaic:has(#teh-tracks) > header { padding-inline:32px; min-height:60px; }
+  #teh-design.has-mosaic #teh-tracks .about, #teh-design.has-mosaic #teh-tracks .app-version { margin-inline:var(--edge); }
+}
+
+#teh-design .mosaic { position:relative; overflow:hidden; transition:height .45s cubic-bezier(.2,.8,.2,1); }
+#teh-design .mosaic .tile { position:absolute; overflow:hidden; background:#111; cursor:pointer;
+  transition:left .45s cubic-bezier(.2,.8,.2,1), top .45s cubic-bezier(.2,.8,.2,1), width .45s cubic-bezier(.2,.8,.2,1), height .45s cubic-bezier(.2,.8,.2,1), clip-path .45s cubic-bezier(.2,.8,.2,1); }
+#teh-design .mosaic .tile.open { cursor:default; }
+#teh-design .mosaic .tile > img { position:absolute; inset:0; width:100%; height:100%; aspect-ratio:auto; object-fit:cover; transition:transform .5s cubic-bezier(.2,.7,.2,1); }
+#teh-design .mosaic .tile::after { content:""; position:absolute; inset:0; pointer-events:none; background:linear-gradient(to top, rgb(0 0 0 / 82%) 0, rgb(0 0 0 / 35%) 34%, transparent 58%); }
+#teh-design .mosaic .tile.open::after { background:linear-gradient(to top, rgb(0 0 0 / 88%) 0, rgb(0 0 0 / 55%) 30%, transparent 52%); }
+@media (hover:hover) { #teh-design .mosaic .tile:not(.open):hover > img { transform:scale(1.05); } }
+#teh-design .tile-new { position:absolute; z-index:1; padding:3px 7px; border-radius:4px; background:#f8f5ef; color:#111; font-size:10px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
+#teh-design .tile-meta { position:absolute; inset:auto 0 0 0; z-index:1; display:flex; align-items:end; gap:8px; }
+#teh-design .tile-copy { flex:1; min-width:0; display:grid; gap:1px; }
+#teh-design .tile-artist { overflow:hidden; color:rgb(255 255 255 / 78%); font-size:10px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; white-space:nowrap; text-overflow:ellipsis; }
+#teh-design .tile-title { overflow:hidden; font-size:15px; font-weight:750; line-height:1.15; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
+#teh-design .big .tile-artist { font-size:12px; }
+#teh-design .big .tile-title { font-size:clamp(26px, 2.5vw, 32px); letter-spacing:-.03em; }
+#teh-design .mosaic .tile-play { flex:0 0 40px; display:grid; place-items:center; width:40px; height:40px; min-height:0; padding:0; border-radius:50%; background:var(--accent); color:#1b1110; font-size:18px; text-align:center; box-shadow:0 2px 10px rgb(0 0 0 / 40%); }
+#teh-design .mosaic .tile-play span { display:grid; place-items:center; }
+#teh-design .mosaic .tile-play.is-loading span { opacity:.4; }
+#teh-design .big .tile-play { flex-basis:52px; width:52px; height:52px; font-size:22px; }
+/* The open tile: the selected track, unfolded in place. */
+#teh-design .open .tile-artist { display:flex; align-items:center; gap:6px; color:var(--accent); font-size:11px; }
+#teh-design .tile-eq { display:none; align-items:end; gap:2px; height:11px; }
+#teh-design .tile-eq i { width:3px; height:4px; border-radius:1px; background:var(--accent); }
+#teh-design .open:has(.tile-play.is-playing) .tile-eq { display:inline-flex; }
+#teh-design .open:has(.tile-play.is-playing) .tile-eq i { animation:teh-eq 1s ease-in-out infinite; }
+#teh-design .tile-eq i:nth-child(2) { animation-delay:-.3s; }
+#teh-design .tile-eq i:nth-child(3) { animation-delay:-.6s; }
+@keyframes teh-eq { 0%, 100% { height:3px; } 50% { height:11px; } }
+#teh-design .open .tile-title { font-size:clamp(28px, 2.6vw, 34px); }
+#teh-design .tile-teaser { margin-top:4px; overflow:hidden; color:#e4ddd6; font-size:13.5px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+#teh-design .tile-progress { display:flex; align-items:center; gap:8px; margin-top:10px; color:#d0cad4; font-size:11px; font-variant-numeric:tabular-nums; }
+#teh-design .tile-seek-wrap { position:relative; flex:1; min-width:0; display:flex; align-items:center; }
+#teh-design .tile-wave { position:absolute; inset:1px 0; width:100%; height:calc(100% - 2px); display:none; pointer-events:none; }
+#teh-design .has-wave .tile-wave { display:block; }
+#teh-design .tile-seek { --progress:0%; flex:1; width:100%; min-width:0; height:28px; margin:0; background:transparent; appearance:none; -webkit-appearance:none; cursor:pointer; touch-action:none; }
+#teh-design .tile-seek::-webkit-slider-runnable-track { height:4px; border-radius:2px; background:linear-gradient(to right, var(--accent) var(--progress), rgb(255 255 255 / 35%) var(--progress)); }
+#teh-design .tile-seek::-moz-range-track { height:4px; border-radius:2px; background:rgb(255 255 255 / 35%); }
+#teh-design .tile-seek::-moz-range-progress { height:4px; border-radius:2px; background:var(--accent); }
+#teh-design .tile-seek::-webkit-slider-thumb { -webkit-appearance:none; width:14px; height:14px; margin-top:-5px; border-radius:50%; background:#fff; }
+#teh-design .tile-seek::-moz-range-thumb { width:14px; height:14px; border:0; border-radius:50%; background:#fff; }
+#teh-design .tile-seek:disabled { cursor:default; opacity:.45; }
+#teh-design .tile-seek:disabled::-webkit-slider-thumb { visibility:hidden; }
+#teh-design .tile-seek:disabled::-moz-range-thumb { visibility:hidden; }
+#teh-design .has-wave .tile-seek::-webkit-slider-runnable-track { background:transparent; }
+#teh-design .has-wave .tile-seek::-moz-range-track, #teh-design .has-wave .tile-seek::-moz-range-progress { background:transparent; }
+#teh-design .has-wave .tile-seek::-webkit-slider-thumb { opacity:0; }
+#teh-design .has-wave .tile-seek::-moz-range-thumb { opacity:0; }
+#teh-design .has-wave .tile-seek:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
+#teh-design .has-wave:has(.tile-seek:disabled) .tile-wave { opacity:.45; }
+#teh-design .mosaic .tile-discover { justify-self:start; display:inline-flex; align-items:center; gap:4px; height:34px; min-height:0; margin-top:12px; padding:0 16px; border-radius:24px; background:#fff; color:#080808; font-size:13px; font-weight:750; }
+#teh-design .open .tile-play { flex-basis:56px; width:56px; height:56px; font-size:22px; }
+
+/* While the open tile's controls are on screen the player panel waits below
+   the bottom edge; it slides up as soon as they scroll away. */
+#teh-design.has-mosaic #teh-player { transition:transform .45s cubic-bezier(.2,.9,.25,1.05), opacity .3s, --cover-color .6s ease; }
+#teh-design.has-mosaic #teh-player.is-tucked { transform:translateY(calc(100% + 32px)); opacity:0; pointer-events:none; transition:transform .35s cubic-bezier(.4,0,1,1), opacity .25s .1s, --cover-color .6s ease; }
+@media (prefers-reduced-motion:reduce) {
+  #teh-design .mosaic, #teh-design .mosaic .tile, #teh-design .mosaic .tile > img, #teh-design.has-mosaic #teh-player, #teh-design.has-mosaic #teh-player.is-tucked { transition:none; }
+  #teh-design .open:has(.tile-play.is-playing) .tile-eq i { animation:none; height:8px; }
+}
+
+/* The back of a cover ("Discover the story" with the mosaic, see openStory in
+   app.js): in the wide layout it fills the open tile in the tile's slanted
+   shape; on a phone it covers the page. */
+#teh-design .tile.turned { cursor:default; }
+#teh-design .tile.turned > :not(.story) { visibility:hidden; }
+#teh-design .tile.turned::after { display:none; }
+#teh-design .story { position:absolute; inset:0; z-index:3; overflow:hidden; background:color-mix(in oklab, var(--cover-color), #000 45%); }
+#teh-design .story::before { content:""; position:absolute; inset:-40px; background:var(--cover-color); opacity:.55; filter:blur(30px); }
+#teh-design .story-scroll { position:absolute; inset:0; overflow-y:auto; overscroll-behavior:contain; padding:20px 22px 28px; scrollbar-width:thin; }
+#teh-design .story-turn { position:absolute; top:12px; right:14px; z-index:2; display:inline-flex; align-items:center; gap:6px; min-height:0; height:34px; padding:0 14px; border-radius:999px; background:rgb(255 255 255 / 14%); -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); font-size:12.5px; font-weight:650; }
+#teh-design .story-head { position:relative; display:flex; align-items:center; gap:14px; padding-right:110px; }
+#teh-design .story-thumb { flex:0 0 64px; width:64px; height:64px; clip-path:polygon(7% 0, 100% 0, 93% 100%, 0 100%); }
+#teh-design .story .tile-artist { display:flex; align-items:center; gap:6px; color:var(--accent); font-size:11px; }
+#teh-design .story-title { margin:2px 0 0; font-size:28px; font-weight:800; line-height:1.02; letter-spacing:-.035em; overflow-wrap:anywhere; }
+#teh-design .story-chips { display:flex; flex-wrap:wrap; gap:8px; margin:18px 0 4px; }
+#teh-design .story-chip { min-height:0; padding:6px 14px; border:1px solid rgb(255 255 255 / 22%); border-radius:999px; font-size:13px; font-weight:650; }
+#teh-design .story-chip:hover { background:#f8f5ef; border-color:#f8f5ef; color:#111; }
+#teh-design .story-teaser { margin-top:14px; color:#e4ddd6; }
+#teh-design .story-section { margin-top:24px; }
+#teh-design .story-heading { margin:0 0 8px; color:var(--accent); font-size:11px; font-weight:750; letter-spacing:.1em; text-transform:uppercase; }
+#teh-design .story-section p { color:#dcd6df; line-height:1.6; }
+#teh-design .story-section p + p { margin-top:1em; }
+#teh-design .story-lyrics p { white-space:pre-wrap; overflow-wrap:anywhere; font-size:16px; }
+#teh-design .story-facts { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 16px; margin:0; font-size:14px; }
+#teh-design .story-facts dt { color:#a39dab; }
+#teh-design .story-facts dd { margin:0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+#teh-design .story-links { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+#teh-design .story-link { padding:6px 12px; border-radius:999px; background:rgb(0 0 0 / 35%); font-size:13px; text-decoration:none; }
+#teh-design .story-artist { padding-top:22px; border-top:1px solid rgb(255 255 255 / 14%); }
+#teh-design .story-artist-name { margin:0 0 8px; font-family:Georgia, "Times New Roman", serif; font-size:34px; line-height:.95; letter-spacing:-.055em; }
+#teh-design .story-about { font-size:14px; }
+#teh-design .story-strip { display:grid; grid-template-columns:repeat(4, 1fr); margin-top:14px; }
+#teh-design .story-strip-item { position:relative; display:block; min-height:0; padding:0; aspect-ratio:1; }
+#teh-design .story-strip-item:nth-child(odd) { clip-path:polygon(0 0, 100% 0, 95% 100%, 0 100%); }
+#teh-design .story-strip-item:nth-child(even) { clip-path:polygon(5% 0, 100% 0, 100% 100%, 0 100%); margin-left:-4%; width:104%; }
+#teh-design .story-strip-item img { width:100%; height:100%; }
+#teh-design .story-strip-item span { position:absolute; inset:auto 6px 6px auto; display:grid; place-items:center; width:26px; height:26px; border-radius:50%; background:var(--accent); color:#1b1110; font-size:12px; }
+#teh-design .story-all { justify-self:start; display:inline-flex; align-items:center; min-height:0; height:36px; margin-top:14px; padding:0 16px; border-radius:24px; background:#fff; color:#080808; font-size:13px; font-weight:750; }
+#teh-design .story-artist { display:grid; }
+
+/* Phone: the story covers the page, cover on top, and the player panel stays
+   below it. */
+#teh-design .story-page { position:fixed; inset:0; z-index:25; background:#0b0a0d; }
+#teh-design .story-page[hidden] { display:none; }
+#teh-design .story-full { position:absolute; inset:0; }
+#teh-design .story-full .story-scroll { padding:0 18px calc(var(--player-h) + 32px); }
+#teh-design .story-cover { width:calc(100% + 36px); max-width:none; margin:0 -18px -64px; aspect-ratio:1; clip-path:polygon(0 0, 100% 0, 100% 92%, 0 100%); -webkit-mask:linear-gradient(to bottom, #000 55%, transparent 100%); mask:linear-gradient(to bottom, #000 55%, transparent 100%); }
+#teh-design .story-full .story-head { padding-right:0; }
+#teh-design .story-full .story-title { font-size:34px; }
+#teh-design .story-full .story-turn { top:calc(14px + env(safe-area-inset-top)); background:rgb(0 0 0 / 55%); }
+html.story-page-open, html.story-page-open body { overflow:hidden; }
+#teh-design:has(#teh-mosaic .open .tile-play.is-playing) .story-page .tile-eq { display:inline-flex; }
+#teh-design:has(#teh-mosaic .open .tile-play.is-playing) .story-page .tile-eq i { animation:teh-eq 1s ease-in-out infinite; }
+/* While the story is open the panel shows the play status, not the way in. */
+#teh-design.story-open #teh-player .now-discover { display:none !important; }
+#teh-design.story-open #teh-player #teh-now-status { display:block !important; }
