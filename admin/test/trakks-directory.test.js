@@ -1,0 +1,196 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { isNew, weightedOrder, pack, layout, unitsFor, MOSAIC, waveBars, formatTime } from "../scripts/trakks-mosaic.js";
+import { normalizeTracks, renderDirectoryPage, fetchArtistTracks, DEFAULT_ACCENT } from "../scripts/trakks-directory-page.js";
+
+const NOW = Date.parse("2026-12-01T12:00:00Z");
+const MEDIA = "https://media.example.com";
+
+function seeded(seed) {
+  return () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+}
+
+function makeTracks(count, newCount) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `t${i}`,
+    title: `Track ${i}`,
+    artist: i % 3 ? "A" : "B",
+    date: i < newCount ? "2026-11-20" : "2025-01-01",
+    latest: false
+  }));
+}
+
+function inside([px, py], polygon) {
+  let hit = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i];
+    const [xj, yj] = polygon[j];
+    if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+}
+
+test("a track is new within the window, or when it is an undated latest track", () => {
+  assert.equal(isNew({ date: "2026-11-20" }, NOW), true);
+  assert.equal(isNew({ date: "2026-01-01" }, NOW), false);
+  assert.equal(isNew({ date: null, latest: true }, NOW), true);
+  assert.equal(isNew({ date: null, latest: false }, NOW), false);
+  assert.equal(isNew({ date: "not a date" }, NOW), false);
+});
+
+test("weighted order keeps every track and favours new ones", () => {
+  const tracks = makeTracks(60, 6);
+  let newInTopTen = 0;
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const order = weightedOrder(tracks, NOW, seeded(seed));
+    assert.deepEqual(order.map((t) => t.id).sort(), tracks.map((t) => t.id).sort());
+    newInTopTen += order.slice(0, 10).filter((t) => isNew(t, NOW)).length;
+  }
+  // Without weighting about one in ten would be new; with weight 10 far more.
+  assert.ok(newInTopTen / 200 > 3, `only ${newInTopTen / 200} new tracks in the top ten on average`);
+});
+
+test("packing places every track once and gives big tiles only to new tracks", () => {
+  const tracks = makeTracks(66, 7);
+  for (const units of [2, 4, 6, 8]) {
+    const bands = pack(weightedOrder(tracks, NOW, seeded(units)), units, NOW);
+    const placed = bands.flatMap((band) => band.cols.flatMap((col) => col.tiles));
+    assert.equal(placed.length, tracks.length);
+    assert.equal(new Set(placed.map((tile) => tile.track.id)).size, tracks.length);
+    for (const tile of placed.filter((t) => t.big)) assert.ok(isNew(tile.track, NOW));
+    bands.forEach((band, index) => {
+      assert.ok(band.used <= units);
+      if (units === 2 && index > 0) assert.ok(band.cols.every((col) => col.w === 1), "only the first phone band has a big tile");
+    });
+  }
+});
+
+test("a phone opens with a new track as a full-width hero", () => {
+  const tracks = makeTracks(20, 3);
+  const order = [...tracks.slice(3), ...tracks.slice(0, 3)]; // new tracks last
+  const [first] = pack(order, 2, NOW);
+  assert.equal(first.cols.length, 1);
+  assert.equal(first.cols[0].tiles[0].big, true);
+  assert.equal(first.cols[0].tiles[0].track.id, "t0");
+});
+
+test("the tiles cover the mosaic without gaps or overlaps", () => {
+  const tracks = makeTracks(31, 5);
+  for (const width of [375, 820, 1280]) {
+    const units = unitsFor(width);
+    const { height, tiles } = layout(pack(weightedOrder(tracks, NOW, seeded(width)), units, NOW), width, units);
+    const shapes = tiles.map((tile) => tile.polygon.map(([x, y]) => [x + tile.box.x, y + tile.box.y]));
+    const random = seeded(width + 1);
+    for (let i = 0; i < 4000; i += 1) {
+      const point = [random() * width, random() * height];
+      const hits = shapes.filter((shape) => inside(point, shape)).length;
+      // A sample can land exactly on a shared edge; anything else is a gap or overlap.
+      if (hits !== 1) {
+        const nudged = [point[0] + 0.013, point[1] + 0.017];
+        assert.equal(shapes.filter((shape) => inside(nudged, shape)).length, 1,
+          `width ${width}: point ${point.map((v) => v.toFixed(1))} is covered ${hits} times`);
+      }
+    }
+  }
+});
+
+test("the cuts follow the chosen angles", () => {
+  assert.equal(MOSAIC.verticalDegrees, 5);
+  assert.equal(MOSAIC.horizontalDegrees, 5);
+  assert.equal(MOSAIC.newWeight, 10);
+  const { tiles } = layout(pack(makeTracks(8, 0), 2, NOW), 375, 2);
+  const unit = 375 / 2;
+  const tile = tiles.find((t) => t.box.x === 0 && t.box.y === 0);
+  // The outer left edge is straight; the inner edge leans by tan(5°) over half a row.
+  const leftXs = tile.polygon.filter(([x]) => x === 0);
+  assert.ok(leftXs.length >= 2);
+  const rightmost = Math.max(...tile.polygon.map(([x]) => x));
+  assert.ok(rightmost > unit && rightmost < unit + Math.tan(5 * Math.PI / 180) * unit, "the inner edge leans past the unit width, but only a little");
+});
+
+test("normalizeTracks keeps valid tracks on the media origin and builds deep links", () => {
+  const artist = { slug: "funkma", name: "FUNKMA", href: "/funkma/" };
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const tracks = normalizeTracks([
+      { id: "abc-1", title: " Ny låt ", cover: `${MEDIA}/funkma/c.jpg`, audio: `${MEDIA}/funkma/a.m4a`, release: {} },
+      { id: "abc-2", title: "Gammal", cover: `${MEDIA}/funkma/c2.jpg`, audio: `${MEDIA}/funkma/a2.m4a`, release: { date: "2024-03-01" } },
+      { id: "evil", title: "Fel värd", cover: "https://elsewhere.example/c.jpg", audio: `${MEDIA}/a.m4a` },
+      { id: "bad id!", title: "X", cover: `${MEDIA}/c.jpg`, audio: `${MEDIA}/a.m4a` },
+      { id: "plain", title: "Http", cover: `${MEDIA.replace("https", "http")}/c.jpg`, audio: `${MEDIA}/a.m4a` }
+    ], artist, MEDIA);
+    assert.deepEqual(tracks.map((t) => t.id), ["abc-1", "abc-2"]);
+    assert.equal(tracks[0].title, "Ny låt");
+    assert.equal(tracks[0].latest, true);
+    assert.equal(tracks[0].href, "/funkma/?track=abc-1");
+    assert.equal(tracks[1].date, "2024-03-01");
+    assert.equal(tracks[1].latest, false);
+    assert.equal(tracks[0].accent, DEFAULT_ACCENT);
+    assert.equal(tracks[0].energy, null);
+    assert.equal(tracks[0].color, null);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test("tracks carry the energy curve, cover colour and artist accent the player uses", () => {
+  const artist = { slug: "teh", name: "The Energy Hour", href: "https://the-energy-hour.com/", accent: "#FFA733" };
+  const [track] = normalizeTracks([{
+    id: "1", title: "Tokyo", cover: `${MEDIA}/c.jpg`, audio: `${MEDIA}/a.m4a`,
+    energy: `${MEDIA}/e.json`, color: "#5a2230"
+  }], artist, MEDIA);
+  assert.equal(track.energy, `${MEDIA}/e.json`);
+  assert.equal(track.color, "#5a2230");
+  assert.equal(track.accent, "#ffa733");
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const [bad] = normalizeTracks([{
+      id: "2", title: "X", cover: `${MEDIA}/c.jpg`, audio: `${MEDIA}/a.m4a`,
+      energy: "https://elsewhere.example/e.json", color: "red;background:url(x)"
+    }], { ...artist, accent: "javascript:alert(1)" }, MEDIA);
+    assert.equal(bad.energy, null);
+    assert.equal(bad.color, null);
+    assert.equal(bad.accent, DEFAULT_ACCENT);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test("the waveform averages energy per bar and times read as m:ss", () => {
+  assert.deepEqual(waveBars(Uint8Array.from([0, 255, 255, 255]), 2), [0.5, 1]);
+  assert.equal(waveBars(new Uint8Array(1000), 37).length, 37);
+  assert.equal(formatTime(0), "0:00");
+  assert.equal(formatTime(254.9), "4:14");
+  assert.equal(formatTime(Number.NaN), "0:00");
+});
+
+test("fetchArtistTracks treats a missing playlist as no tracks and fails on other errors", async () => {
+  const artist = { slug: "hjalmar", name: "Hjalmar", href: "/hjalmar/" };
+  const respond = (status, body) => async (url) => {
+    assert.equal(String(url), `${MEDIA}/hjalmar/playlist.json`);
+    return new Response(body, { status });
+  };
+  assert.deepEqual(await fetchArtistTracks(artist, MEDIA, respond(404, "")), []);
+  await assert.rejects(fetchArtistTracks(artist, MEDIA, respond(500, "")), /HTTP 500/);
+  await assert.rejects(fetchArtistTracks(artist, MEDIA, respond(200, "{}")), /not a list/);
+});
+
+test("the page escapes artist text and embeds track data safely", async () => {
+  const html = await renderDirectoryPage([{
+    name: "<Band>", tagline: "Rock & roll", href: "/band/",
+    tracks: [{ id: "x1", title: "</script><b>", artist: "<Band>", href: "/band/?track=x1",
+      cover: `${MEDIA}/c.jpg`, audio: `${MEDIA}/a.m4a`, date: null, latest: true }]
+  }]);
+  assert.match(html, /&lt;Band&gt;/);
+  assert.match(html, /Rock &amp; roll/);
+  assert.doesNotMatch(html, /<\/script><b>/);
+  const json = html.match(/<script type="application\/json" id="trakks-tracks">([^<]*)<\/script>/)[1];
+  assert.equal(JSON.parse(json)[0].title, "</script><b>");
+  assert.match(html, /1 spår · 1 artist/);
+  assert.doesNotMatch(html, /^export /m, "the inlined mosaic script has no export keywords");
+});
