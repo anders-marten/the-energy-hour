@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import pg from "pg";
 import {
   S3Client, CreateBucketCommand, DeleteBucketCommand, DeleteObjectsCommand,
-  GetObjectCommand, ListObjectsV2Command
+  GetObjectCommand, ListObjectsV2Command, PutObjectCommand
 } from "@aws-sdk/client-s3";
 import { LOGIN_FAILURE_LIMIT } from "../src/service.js";
 import { hashPassphrase } from "../src/passphrase.js";
@@ -60,7 +60,7 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     ADMIN_S3_REGION: "us-east-1",
     ADMIN_S3_ACCESS_KEY: credentials.accessKeyId,
     ADMIN_S3_SECRET_KEY: credentials.secretAccessKey,
-    TEH_PLAYLIST_MODE: "root"
+    TEH_PLAYLIST_MODE: "prefixed"
   });
   delete process.env.ADMIN_SITE_BUCKET;
   delete process.env.ADMIN_TEM_SECRET_KEY;
@@ -138,14 +138,21 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     const { artist: created } = await request("POST", "/api/artists", { body: profile, status: 201 });
     createdArtistId = created.id;
     assert.deepEqual(created, { id: createdArtistId, ...profile, build_enabled: false });
-    const pushTargets = () => {
-      const result = execFileSync(process.execPath, ["scripts/select-artist-builds.js", "push"], {
+    const readTargets = (args) => {
+      const result = execFileSync(process.execPath, args, {
         cwd: new URL("../../", import.meta.url),
         env: { ...process.env, ARTIST_PROFILE_DATABASE_URL: process.env.ADMIN_DATABASE_URL, ARTIST_BUILD_TARGETS_FILE: "" },
         encoding: "utf8"
       });
-      return JSON.parse(result).include.map(({ artist }) => artist);
+      return JSON.parse(result);
     };
+    const pushTargets = () => readTargets(["scripts/select-artist-builds.js", "push"]).include.map(({ artist }) => artist);
+    const onboardingTargets = () => readTargets(["admin/scripts/list-build-targets.js", "--onboarding"]).include;
+    const policySlugs = () => readTargets(["admin/scripts/list-build-targets.js", "--bucket-policy-vars"]).media_policy_artist_slugs;
+    const beforeOnboarding = onboardingTargets();
+    const beforePolicy = policySlugs();
+    assert.ok(!beforePolicy.includes("the-energy-hour"));
+    assert.ok(!beforeOnboarding.some(({ artist }) => [profile.slug, "the-energy-hour"].includes(artist)));
     const beforeActivation = pushTargets();
     assert.ok(beforeActivation.includes("the-energy-hour"));
     assert.ok(!beforeActivation.includes(profile.slug));
@@ -159,6 +166,19 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     assert.deepEqual((await request("PUT", profilePath, { body: { ...edited, build_enabled: true } })).artist, enabled);
     assert.deepEqual((await request("GET", profilePath)).artist, enabled);
     assert.deepEqual(pushTargets().sort(), [...beforeActivation, profile.slug].sort());
+    const onboarding = onboardingTargets();
+    const target = onboarding.find(({ artist }) => artist === profile.slug);
+    assert.deepEqual(target, {
+      artist: profile.slug,
+      profile: true,
+      playlistKey: profile.slug + "/playlist.json",
+      lyricsKeyPattern: profile.slug + "/lyrics/*",
+      sitePath: "/" + profile.slug + "/",
+      originPrefix: "published/" + profile.slug + "/"
+    });
+    assert.deepEqual(onboarding.filter(({ artist }) => artist !== profile.slug), beforeOnboarding);
+    assert.deepEqual(onboardingTargets(), onboarding);
+    assert.deepEqual(policySlugs(), [...beforePolicy, profile.slug].sort());
     await t.test("scheduled selection keeps The Energy Hour when an earlier artist has no playlist", async () => {
       const dir = await mkdtemp(join(tmpdir(), "artist-build-selection-"));
       const missingPlaylist = "/" + profile.slug + "/playlist.json";
@@ -193,8 +213,6 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     });
     // Older clients saving profile fields without the toggle preserve the activation.
     assert.deepEqual((await request("PUT", profilePath, { body: edited })).artist, enabled);
-    await request("PUT", profilePath, { body: { ...edited, build_enabled: false } });
-    assert.deepEqual(pushTargets(), beforeActivation);
     const unchanged = await request("GET", "/api/artists/" + artistId);
     assert.equal(unchanged.artist.name, "AND-132 testartist");
 
@@ -254,6 +272,49 @@ test("database sign-in and artist memberships scope the entire track workflow", 
       return JSON.parse(await object.Body.transformToString());
     }
     assert.deepEqual((await playlist()).map(({ id, title }) => [id, title]), [[trackId, slug]]);
+    async function readObject(key) {
+      const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+      return object.Body.transformToString();
+    }
+
+    async function submitFirstTrack(selectedArtist, title, lyrics) {
+      const { track } = await request("POST", "/api/tracks", { ...selectedArtist, status: 201 });
+      trackIds.push(track.id);
+      const trackPath = "/api/tracks/" + track.id;
+      await request("PATCH", trackPath, { ...selectedArtist, body: { title, lyrics } });
+      const upload = await request("POST", trackPath + "/upload-url", { ...selectedArtist, body: uploadBody });
+      const put = await fetch(upload.url, {
+        method: "PUT", headers: { "Content-Type": "audio/wav" }, body: oneSecondOfWav()
+      });
+      assert.equal(put.ok, true, await put.text());
+      await request("POST", trackPath + "/uploaded", { ...selectedArtist, body: { uploadId: upload.uploadId } });
+      await request("POST", trackPath + "/uploads/" + upload.uploadId + "/validate", selectedArtist);
+      await request("POST", trackPath + "/submit", selectedArtist);
+      return track.id;
+    }
+
+    await t.test("admin mirrors the prefixed playlist and keeps the new artist's playlist and lyrics separate", async () => {
+      await s3.send(new PutObjectCommand({ Bucket: bucket, Key: "the-energy-hour/playlist.json", Body: "[]\n" }));
+      const legacyTrack = await submitFirstTrack({ artist: THE_ENERGY_HOUR }, "Mirror " + artistId, "Legacy artist lyrics");
+      const prefixed = await readObject("the-energy-hour/playlist.json");
+      assert.equal(await readObject("playlist.json"), prefixed);
+      assert.ok(JSON.parse(prefixed).some(({ id }) => id === legacyTrack));
+
+      const lyrics = "First track lyrics";
+      const id = await submitFirstTrack({ artist: createdArtistId }, "First track", lyrics);
+      const lyricsKey = target.lyricsKeyPattern.replace("*", id + ".txt");
+      const entries = JSON.parse(await readObject(target.playlistKey));
+      assert.deepEqual(entries.map(({ id, title, lyrics }) => [id, title, lyrics]),
+        [[id, "First track", endpoint + "/" + bucket + "/" + lyricsKey]]);
+      assert.equal(await readObject(lyricsKey), lyrics);
+      assert.deepEqual((await playlist()).map(({ id }) => id), [trackId]);
+      assert.equal(await readObject("the-energy-hour/playlist.json"), prefixed);
+      assert.equal(await readObject("playlist.json"), prefixed);
+    });
+    await request("PUT", profilePath, { body: { ...edited, build_enabled: false } });
+    assert.deepEqual(pushTargets(), beforeActivation);
+    assert.deepEqual(onboardingTargets(), beforeOnboarding);
+    assert.deepEqual(policySlugs(), beforePolicy);
     assert.deepEqual((await request("DELETE", path, own)).cleanupErrors, []);
     assert.deepEqual(await playlist(), []);
     const legacy = await request("GET", "/api/tracks", { artist: THE_ENERGY_HOUR });

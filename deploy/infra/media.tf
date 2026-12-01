@@ -18,6 +18,29 @@ variable "media_domain" {
   default = "media.the-energy-hour.com"
 }
 
+variable "media_policy_artist_slugs" {
+  type        = set(string)
+  description = "Enabled Trakks artists. Generate the var-file with node admin/scripts/list-build-targets.js --bucket-policy-vars."
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for slug in var.media_policy_artist_slugs :
+      slug != "the-energy-hour" && length(slug) <= 63 && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", slug))
+    ])
+    error_message = "Use valid Trakks artist slugs. The Energy Hour has separate legacy grants."
+  }
+}
+
+locals {
+  admin_artist_publish_resources = flatten([
+    for slug in sort(tolist(var.media_policy_artist_slugs)) : [
+      "${var.media_bucket_name}/${slug}/playlist.json",
+      "${var.media_bucket_name}/${slug}/lyrics/*",
+    ]
+  ])
+}
+
 resource "scaleway_object_bucket" "media" {
   name          = var.media_bucket_name
   project_id    = scaleway_account_project.site.id
@@ -105,12 +128,12 @@ resource "scaleway_object_bucket_policy" "media" {
         }
         Action = ["s3:PutObject", "s3:GetObject"]
         Effect = "Allow"
-        Resource = [
+        Resource = concat([
           "${var.media_bucket_name}/playlist.json",
           "${var.media_bucket_name}/lyrics/*",
           "${var.media_bucket_name}/the-energy-hour/playlist.json",
           "${var.media_bucket_name}/the-energy-hour/lyrics/*",
-        ]
+        ], local.admin_artist_publish_resources)
       },
       {
         Sid = "AdminPublishHjalmarPlaylist"

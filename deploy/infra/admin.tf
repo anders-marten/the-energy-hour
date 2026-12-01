@@ -10,6 +10,18 @@ variable "bind_admin_domain" {
   default = true
 }
 
+variable "enable_trakks_admin_dns" {
+  description = "Add admin.trakks.org DNS and allow it to upload directly to Object Storage."
+  type        = bool
+  default     = false
+}
+
+variable "bind_trakks_admin_domain" {
+  description = "Bind admin.trakks.org after its DNS record has propagated."
+  type        = bool
+  default     = false
+}
+
 resource "random_password" "admin_app" {
   length           = 40
   special          = true
@@ -58,7 +70,10 @@ resource "scaleway_object_bucket" "admin_uploads" {
   # is just precision, not the security boundary.
   cors_rule {
     allowed_methods = ["PUT"]
-    allowed_origins = ["https://${var.admin_hostname}"]
+    allowed_origins = distinct(concat(
+      ["https://${var.admin_hostname}"],
+      var.enable_trakks_admin_dns ? ["https://admin.trakks.org"] : []
+    ))
     allowed_headers = ["*"]
     max_age_seconds = 3600
   }
@@ -207,6 +222,30 @@ resource "scaleway_function_domain" "admin" {
   count       = var.bind_admin_domain ? 1 : 0
   function_id = scaleway_function.admin.id
   hostname    = var.admin_hostname
+}
+
+resource "scaleway_domain_record" "trakks_admin" {
+  count    = var.enable_trakks_admin_dns ? 1 : 0
+  dns_zone = "trakks.org"
+  name     = "admin"
+  type     = "CNAME"
+  data     = "${trimsuffix(scaleway_function.admin.domain_name, ".")}."
+  ttl      = 300
+}
+
+resource "scaleway_function_domain" "trakks_admin" {
+  count       = var.bind_trakks_admin_domain ? 1 : 0
+  function_id = scaleway_function.admin.id
+  hostname    = "admin.trakks.org"
+
+  depends_on = [scaleway_domain_record.trakks_admin]
+
+  lifecycle {
+    precondition {
+      condition     = var.enable_trakks_admin_dns
+      error_message = "Enable the admin alias DNS and verify propagation before binding the domain."
+    }
+  }
 }
 
 output "admin_function_id" {

@@ -1,0 +1,97 @@
+{
+  "Version": "2023-04-17",
+  "Id": "the-energy-hour-media-public-objects",
+  "Statement": [
+    {
+      "Sid": "AllowExistingOwner",
+      "Effect": "Allow",
+      "Principal": {
+        "SCW": "user_id:81771095-0368-4a5f-9482-8e446e12fcb7"
+      },
+      "Action": "s3:*",
+      "Resource": [
+        "the-energy-hour-media",
+        "the-energy-hour-media/*"
+      ]
+    },
+    {
+      "Sid": "AllowExistingCliApplication",
+      "Effect": "Allow",
+      "Principal": {
+        "SCW": "application_id:d3ac0ade-b166-4bda-a00e-e30872c98635"
+      },
+      "Action": "s3:*",
+      "Resource": [
+        "the-energy-hour-media",
+        "the-energy-hour-media/*"
+      ]
+    },
+    {
+      "Sid": "AllowPublicObjectRead",
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": "s3:GetObject",
+      "Resource": "the-energy-hour-media/*"
+    },
+    {
+      "Sid": "MediaJobPublish",
+      "Effect": "Allow",
+      "Principal": {
+        "SCW": "application_id:d45eb9b7-3cd0-465d-9d26-e3c4732e7cbf"
+      },
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": "the-energy-hour-media/*"
+    },
+    {
+      "Sid": "AdminPublishStub",
+      "Effect": "Allow",
+      "Principal": {
+        "SCW": "application_id:8c217c55-e611-4fe1-b7a8-269f760e6021"
+      },
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": [
+        "the-energy-hour-media/lyrics/*",
+        "the-energy-hour-media/playlist.json",
+        "the-energy-hour-media/the-energy-hour/lyrics/*",
+        "the-energy-hour-media/the-energy-hour/playlist.json"
+      ]
+    },
+    {
+      "Sid": "AdminDeletePublishedMedia",
+      "Effect": "Allow",
+      "Principal": {
+        "SCW": "application_id:8c217c55-e611-4fe1-b7a8-269f760e6021"
+      },
+      "Action": "s3:DeleteObject",
+      "Resource": [
+        "the-energy-hour-media/*-*.*",
+        "the-energy-hour-media/lyrics/*",
+        "the-energy-hour-media/the-energy-hour/lyrics/*"
+      ]
+    },
+    {
+      "Sid": "AdminPublishHjalmarPlaylist",
+      "Effect": "Allow",
+      "Principal": {
+        "SCW": "application_id:8c217c55-e611-4fe1-b7a8-269f760e6021"
+      },
+      "Action": "s3:PutObject",
+      "Resource": "the-energy-hour-media/hjalmar/playlist.json"
+    },
+    {
+      "Sid": "AdminPublishFunkmaPlaylist",
+      "Effect": "Allow",
+      "Principal": {
+        "SCW": "application_id:8c217c55-e611-4fe1-b7a8-269f760e6021"
+      },
+      "Action": "s3:PutObject",
+      "Resource": "the-energy-hour-media/funkma/playlist.json"
+    }
+  ]
+}
