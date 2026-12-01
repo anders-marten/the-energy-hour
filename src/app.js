@@ -552,8 +552,9 @@ function setSection(name) {
 async function openDiscover(trackId) {
   const track = playlist.find((item) => item.id === trackId);
   if (!track) return;
-  // With the mosaic, the story is on the back of the open cover instead.
-  if (mosaic.isConnected) {
+  // With the mosaic in the wide layout, the story is on the back of the open
+  // cover instead.
+  if (mosaic.isConnected && wide.matches) {
     openStory(trackId);
     return;
   }
@@ -852,11 +853,18 @@ function mountMosaic() {
   const container = document.querySelector("#teh-tracks .desktop-right");
   if (!container) return;
   container.prepend(mosaic);
-  root.append(storyPage);
   root.classList.add("has-mosaic");
-  // Switching between the wide and narrow layout moves an open story between
-  // the tile and the full page.
-  wide.addEventListener("change", showStoryContent);
+  // Switching layout moves an open story between the turned cover (wide) and
+  // the slide-up Discover sheet (narrow).
+  wide.addEventListener("change", () => {
+    if (wide.matches && sheet.open && !sheetClosing) {
+      const trackId = sheetTrackId;
+      closeDiscover();
+      openStory(trackId);
+    } else {
+      showStoryContent();
+    }
+  });
   const crumb = document.querySelector("#teh-artist-crumb");
   if (crumb) crumb.textContent = ARTIST_NAME;
   let frame = 0;
@@ -942,6 +950,12 @@ function buildTile(entry, open, insets, now) {
   play.className = "tile-play cursor-interaction";
   play.dataset.play = track.id;
   play.innerHTML = '<span aria-hidden="true"></span>';
+  // A rebuilt tile gets its icon and label right away; updatePlayerUi keeps
+  // them in step afterwards.
+  const active = track.id === getCurrentTrack()?.id && isPlaying;
+  setPlayIcon(play.querySelector("span"), active);
+  play.classList.toggle("is-playing", active);
+  play.setAttribute("aria-label", (active ? "Pause " : "Play ") + track.title);
   meta.append(copy, play);
   article.append(meta);
   return article;
@@ -1034,16 +1048,11 @@ function tuckPlayer() {
     controlsOnScreen(tile.getBoundingClientRect(), headerBottom(), innerHeight));
 }
 
-// "Discover the story" with the mosaic: the open cover turns over like a
-// record sleeve and its back carries the story, lyrics, facts and the artist.
-// In the wide layout the back stays in the tile's own slanted shape; on a
-// phone it fills the page. It follows the playing track, so Previous/Next
-// and the covers on the back keep it in step.
-const storyPage = document.createElement("section");
-storyPage.className = "story-page";
-storyPage.id = "teh-story-page";
-storyPage.setAttribute("aria-label", "Story");
-storyPage.hidden = true;
+// "Discover the story" with the mosaic in the wide layout: the open cover
+// turns over like a record sleeve and its back, in the tile's own slanted
+// shape, carries the story, lyrics, facts and the artist. It follows the
+// playing track, so Previous/Next and the covers on the back keep it in
+// step. In the narrow layout Discover is the slide-up sheet instead.
 let storyOpen = false;
 let storyTrackId = null;
 let storyRequest = 0;
@@ -1063,9 +1072,9 @@ function storySection(name, heading) {
 }
 
 /** The back of a cover: everything about the track, then the artist. */
-function buildStory(track, { page }) {
+function buildStory(track) {
   const back = document.createElement("div");
-  back.className = "story" + (page ? " story-full" : "");
+  back.className = "story";
   back.dataset.track = track.id;
   const scroller = document.createElement("div");
   scroller.className = "story-scroll";
@@ -1073,25 +1082,16 @@ function buildStory(track, { page }) {
   const turn = document.createElement("button");
   turn.type = "button";
   turn.className = "story-turn cursor-interaction";
-  turn.innerHTML = page ? `Close ${TURN_ICON}` : `Turn back ${TURN_ICON}`;
+  turn.innerHTML = `Turn back ${TURN_ICON}`;
   turn.addEventListener("click", () => closeStory());
 
-  if (page) {
-    const cover = document.createElement("img");
-    cover.className = "story-cover";
-    cover.src = track.cover || track.thumbnail || "";
-    cover.alt = track.title + " cover";
-    scroller.append(cover);
-  }
   const head = document.createElement("div");
   head.className = "story-head";
-  if (!page) {
-    const thumb = document.createElement("img");
-    thumb.className = "story-thumb";
-    thumb.src = track.thumbnail || track.cover || "";
-    thumb.alt = "";
-    head.append(thumb);
-  }
+  const thumb = document.createElement("img");
+  thumb.className = "story-thumb";
+  thumb.src = track.thumbnail || track.cover || "";
+  thumb.alt = "";
+  head.append(thumb);
   const titleBlock = document.createElement("div");
   const label = textElement("span", "tile-artist", ARTIST_NAME);
   label.insertAdjacentHTML("afterbegin", '<span class="tile-eq" aria-hidden="true"><i></i><i></i><i></i></span>');
@@ -1197,35 +1197,25 @@ function buildStory(track, { page }) {
   return back;
 }
 
-function storyAsPage() {
-  return !wide.matches;
-}
-
-/** Puts the current track's back where it belongs: on the open tile, or (on
- *  a phone) over the whole page. */
+/** Puts the current track's back on the open tile. */
 function showStoryContent() {
   const track = getCurrentTrack();
   if (!storyOpen || !track) return;
-  const page = storyAsPage();
+  // Narrow layout: the slide-up Discover sheet takes over.
+  if (!wide.matches) {
+    closeStory();
+    openDiscover(track.id);
+    return;
+  }
   const tile = openTileElement();
   mosaic.querySelectorAll(".tile.turned").forEach((node) => {
-    if (page || node !== tile || node.dataset.id !== track.id) {
+    if (node !== tile || node.dataset.id !== track.id) {
       node.classList.remove("turned");
       node.querySelector(".story")?.remove();
     }
   });
-  if (page) {
-    if (storyPage.firstElementChild?.dataset.track !== track.id) storyPage.replaceChildren(buildStory(track, { page: true }));
-    if (storyPage.hidden) {
-      storyPage.hidden = false;
-      document.documentElement.classList.add("story-page-open");
-      if (!reducedMotion.matches) {
-        storyPage.animate([{ opacity: 0, transform: "perspective(1400px) rotateY(-70deg) scale(.6)" }, { opacity: 1, transform: "none" }],
-          { duration: 380, easing });
-      }
-    }
-  } else if (tile && tile.dataset.id === track.id && !tile.querySelector(".story")) {
-    tile.append(buildStory(track, { page: false }));
+  if (tile && tile.dataset.id === track.id && !tile.querySelector(".story")) {
+    tile.append(buildStory(track));
     tile.classList.add("turned");
   }
   storyTrackId = track.id;
@@ -1261,9 +1251,7 @@ function openStory(trackId) {
   loadTrackStats().then((tracks) => {
     trackStats = tracks ?? trackStats ?? null;
   });
-  if (storyAsPage()) {
-    showStoryContent();
-  } else if (hadTile) {
+  if (hadTile) {
     revealOpenTile(true);
     turnTile(openTileElement(), showStoryContent);
   } else {
@@ -1281,16 +1269,6 @@ function closeStory() {
   storyTrackId = null;
   root.classList.remove("story-open");
   setDiscoverExpanded(false);
-  if (!storyPage.hidden) {
-    const finish = () => {
-      storyPage.hidden = true;
-      storyPage.replaceChildren();
-      document.documentElement.classList.remove("story-page-open");
-    };
-    if (reducedMotion.matches) finish();
-    else storyPage.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "perspective(1400px) rotateY(70deg) scale(.6)" }],
-      { duration: 260, easing }).finished.then(finish);
-  }
   const tile = mosaic.querySelector(".tile.turned");
   turnTile(tile, () => {
     tile?.classList.remove("turned");
@@ -1337,13 +1315,20 @@ trackList.addEventListener("click", (event) => {
   if (openTile) {
     if (!openTile.querySelector(".story")?.contains(event.target) && !storyOpen) {
       const track = playlist.find((item) => item.id === openTile.dataset.id);
-      if (track?.story || track?.lyrics) openStory(track.id);
+      if (track?.story || track?.lyrics) {
+        if (wide.matches) openStory(track.id);
+        else openDiscover(track.id);
+      }
     }
     return;
   }
   // Any other cover plays and unfolds; an open story moves along to it.
   const rowPlay = event.target.closest(".row, .tile:not(.open)")?.querySelector("[data-play]");
-  if (rowPlay && !rowPlay.disabled) showTrackById(rowPlay.dataset.play, true);
+  if (rowPlay && !rowPlay.disabled) {
+    showTrackById(rowPlay.dataset.play, true);
+    // An open Discover sheet moves along to the new track.
+    followInDiscover();
+  }
 });
 
 document.querySelector("#teh-toggle").addEventListener("click", toggleCurrentTrack);
@@ -1418,7 +1403,7 @@ function openCurrentDiscover() {
 }
 // A click on the footer (outside the playback controls) toggles Discover.
 function toggleCurrentDiscover() {
-  if (mosaic.isConnected) {
+  if (mosaic.isConnected && wide.matches) {
     if (storyOpen) closeStory();
     else openCurrentDiscover();
     return;

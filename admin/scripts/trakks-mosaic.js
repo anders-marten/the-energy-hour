@@ -273,7 +273,8 @@ function boot() {
   // ---- "Upptäck historien": the cover turns over -------------------------
   // On a wide screen the open cover rotates and its back, in the same slanted
   // shape, carries the story, lyrics, facts and the artist. On a phone the
-  // back fills the page. It follows the playing track.
+  // same content slides up from the bottom as a sheet joined to the player
+  // panel, like Discover on the artist pages. It follows the playing track.
 
   const TURN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const SERVICES = [["spotify", "Spotify"], ["appleMusic", "Apple Music"], ["tidal", "Tidal"], ["soundcloud", "SoundCloud"], ["youtube", "YouTube"], ["musicbrainz", "MusicBrainz"]];
@@ -333,22 +334,13 @@ function boot() {
     turn.innerHTML = `${page ? "Stäng" : "Vänd tillbaka"} ${TURN_ICON}`;
     turn.addEventListener("click", closeStory);
 
-    if (page) {
-      const cover = document.createElement("img");
-      cover.className = "back-cover";
-      cover.src = track.cover;
-      cover.alt = `Omslag till ${track.title}`;
-      scroller.append(cover);
-    }
     const head = document.createElement("div");
     head.className = "back-head";
-    if (!page) {
-      const thumb = document.createElement("img");
-      thumb.className = "back-thumb";
-      thumb.src = track.cover;
-      thumb.alt = "";
-      head.append(thumb);
-    }
+    const thumb = document.createElement("img");
+    thumb.className = "back-thumb";
+    thumb.src = track.cover;
+    thumb.alt = "";
+    head.append(thumb);
     const titles = document.createElement("div");
     const label = text("span", "artist", track.artist);
     label.insertAdjacentHTML("afterbegin", '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>');
@@ -464,8 +456,9 @@ function boot() {
         storyPage.hidden = false;
         document.documentElement.classList.add("story-page-open");
         if (!reducedMotion.matches) {
-          storyPage.animate([{ opacity: 0, transform: "perspective(1400px) rotateY(-70deg) scale(.6)" }, { opacity: 1, transform: "none" }],
-            { duration: 380, easing: "cubic-bezier(.22,.61,.36,1)" });
+          storyPage.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250 });
+          storyPage.firstElementChild.animate([{ transform: "translateY(100%)" }, { transform: "none" }],
+            { duration: 320, easing: "cubic-bezier(.22,.61,.36,1)" });
         }
       }
     } else if (tile && tile.dataset.id === current.id && !tile.querySelector(".back")) {
@@ -505,12 +498,16 @@ function boot() {
     if (!storyPage.hidden) {
       const finish = () => {
         storyPage.hidden = true;
+        storyPage.getAnimations().forEach((animation) => animation.cancel());
         storyPage.replaceChildren();
         document.documentElement.classList.remove("story-page-open");
       };
       if (reducedMotion.matches) finish();
-      else storyPage.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "perspective(1400px) rotateY(70deg) scale(.6)" }],
-        { duration: 260, easing: "cubic-bezier(.22,.61,.36,1)" }).finished.then(finish);
+      else {
+        storyPage.firstElementChild?.animate([{ transform: "none" }, { transform: "translateY(100%)" }],
+          { duration: 280, easing: "cubic-bezier(.22,.61,.36,1)", fill: "forwards" });
+        storyPage.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, fill: "forwards" }).finished.then(finish);
+      }
     }
     const tile = root.querySelector(".tile.turned");
     turnTile(tile, () => {
@@ -521,6 +518,10 @@ function boot() {
   }
 
   wide.addEventListener("change", showStory);
+  // A tap on the dimmed page above the sheet closes it.
+  storyPage.addEventListener("click", (event) => {
+    if (event.target === storyPage) closeStory();
+  });
   addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeStory();
   });

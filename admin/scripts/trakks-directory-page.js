@@ -195,8 +195,10 @@ export async function renderDirectoryPage(artists) {
     .tile.turned { cursor: default; }
     .tile.turned > :not(.back) { visibility: hidden; }
     .tile.turned::after { display: none; }
-    .back { position: absolute; inset: 0; z-index: 3; overflow: hidden; background: color-mix(in oklab, var(--cover-color), #000 45%); }
-    .back::before { content: ""; position: absolute; inset: -40px; background: var(--cover-color); opacity: .55; filter: blur(30px); }
+    /* The same glow in the track's cover colour as the player panel and the
+       artist pages' Discover sheet. */
+    .back { position: absolute; inset: 0; z-index: 3; overflow: hidden;
+      background: radial-gradient(150% 70% at 50% 0%, var(--cover-color) 0%, var(--cover-color) 20%, #17151b 75%); }
     .back-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px 28px; }
     .back-turn { position: absolute; top: 12px; right: 14px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px;
       border: 0; border-radius: 999px; background: rgb(255 255 255 / 14%); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
@@ -236,14 +238,14 @@ export async function renderDirectoryPage(artists) {
     .back-strip-item svg { width: 13px; height: 13px; fill: currentColor; }
     .back-all { justify-self: start; display: inline-flex; align-items: center; height: 36px; margin-top: 14px; padding: 0 16px; border-radius: 24px;
       background: #fff; color: #080808; font-size: .8rem; font-weight: 750; text-decoration: none; }
-    #story-page { position: fixed; inset: 0; z-index: 4; background: #0b0a0d; }
+    /* Phone: the story is a sheet that slides up from the bottom and meets
+       the player panel, over a dimmed page. */
+    #story-page { position: fixed; inset: 0; z-index: 4; background: rgb(0 0 0 / 55%); }
     #story-page[hidden] { display: none; }
-    .back-page .back-scroll { padding: 0 18px 170px; }
-    .back-cover { display: block; width: calc(100% + 36px); margin: 0 -18px -64px; aspect-ratio: 1; object-fit: cover;
-      clip-path: polygon(0 0, 100% 0, 100% 92%, 0 100%); -webkit-mask: linear-gradient(to bottom, #000 55%, transparent 100%); mask: linear-gradient(to bottom, #000 55%, transparent 100%); }
-    .back-page .back-head { padding-right: 0; }
-    .back-page .back-title { font-size: 2.1rem; }
-    .back-page .back-turn { top: calc(14px + env(safe-area-inset-top)); background: rgb(0 0 0 / 55%); }
+    .back.back-page { inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+      height: calc(100dvh - 64px - env(safe-area-inset-top)); max-width: 640px; margin: 0 auto; border: 1px solid var(--panel-edge); border-radius: 22px; }
+    .back-page .back-scroll { padding: 22px 20px 150px; }
+    .back-page .back-title { font-size: 2rem; }
     html.story-page-open, html.story-page-open body { overflow: hidden; }
     .open .play { width: 56px; height: 56px; }
     .open .play svg { width: 22px; height: 22px; }
