@@ -541,7 +541,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: trakks-directory
-          path: ${{ runner.temp }}/trakks-directory/index.html
+          path: ${{ runner.temp }}/trakks-directory/
           if-no-files-found: error
 
   publish-trakks-directory:
@@ -566,21 +566,41 @@ jobs:
         run: |
           set -euo pipefail
           : "${BUNNY_API_KEY:?Missing Bunny API key}"
-          page="$RUNNER_TEMP/trakks-directory/index.html"
-          live="$RUNNER_TEMP/trakks-directory-live.html"
-          status=$(curl -sS --max-time 15 -o "$live" -w '%{http_code}' https://trakks.org/)
-          case "$status" in
-            200) if cmp -s "$page" "$live"; then echo 'Trakks directory is current.'; exit 0; fi ;;
-            404) ;;
-            *) echo "Unexpected response from the Trakks homepage: $status" >&2; exit 1 ;;
-          esac
-          aws --endpoint-url https://s3.fr-par.scw.cloud s3api put-object \
-            --bucket trakks-and134-hjalmar-pilot --key index.html --body "$page" \
-            --acl public-read --content-type 'text/html; charset=utf-8' --cache-control 'public,max-age=60' >/dev/null
-          for url in https://trakks.org/ https://trakks.org/index.html; do
-            printf 'AccessKey: %s\n' "$BUNNY_API_KEY" |
-              curl -fsS --max-time 30 --header @- --request POST --get \
-                --data-urlencode "url=$url" --data-urlencode 'async=false' https://api.bunny.net/purge
+          dir="$RUNNER_TEMP/trakks-directory"
+          live="$RUNNER_TEMP/trakks-directory-live"
+          # The homepage and the files next to it at the root of trakks.org
+          # (manifest, robots, sitemap, llms.txt, icons, share image). Only
+          # changed files are uploaded and purged; index.html goes last.
+          publish() {
+            local name="$1" type="$2" cache="$3" url status
+            url="https://trakks.org/$name"
+            status=$(curl -sS --max-time 15 -o "$live" -w '%{http_code}' "$url")
+            case "$status" in
+              200) if cmp -s "$dir/$name" "$live"; then echo "$name is current."; return; fi ;;
+              403|404) ;;
+              *) echo "Unexpected response from $url: $status" >&2; exit 1 ;;
+            esac
+            aws --endpoint-url https://s3.fr-par.scw.cloud s3api put-object \
+              --bucket trakks-and134-hjalmar-pilot --key "$name" --body "$dir/$name" \
+              --acl public-read --content-type "$type" --cache-control "$cache" >/dev/null
+            local urls=("$url")
+            if [ "$name" = index.html ]; then urls=(https://trakks.org/ https://trakks.org/index.html); fi
+            for purge in "${urls[@]}"; do
+              printf 'AccessKey: %s\n' "$BUNNY_API_KEY" |
+                curl -fsS --max-time 30 --header @- --request POST --get \
+                  --data-urlencode "url=$purge" --data-urlencode 'async=false' https://api.bunny.net/purge
+            done
+            echo "Published $name."
+          }
+          publish manifest.webmanifest 'application/manifest+json' 'public,max-age=3600'
+          publish robots.txt 'text/plain; charset=utf-8' 'public,max-age=3600'
+          publish sitemap.xml 'application/xml; charset=utf-8' 'public,max-age=3600'
+          publish llms.txt 'text/plain; charset=utf-8' 'public,max-age=3600'
+          publish favicon.svg 'image/svg+xml' 'public,max-age=86400'
+          for icon in favicon-32.png apple-touch-icon.png icon-192.png icon-512.png icon-maskable-512.png; do
+            publish "$icon" 'image/png' 'public,max-age=86400'
           done
+          publish og-image.jpg 'image/jpeg' 'public,max-age=86400'
+          publish index.html 'text/html; charset=utf-8' 'public,max-age=60'
           curl -fsS --max-time 15 https://trakks.org/ -o "$live"
-          cmp "$page" "$live"
+          cmp "$dir/index.html" "$live"

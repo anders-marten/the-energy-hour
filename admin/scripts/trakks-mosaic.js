@@ -431,6 +431,8 @@ function boot() {
     });
 
     back.append(turn, scroller);
+    // Phone sheet: a grip line shows it can be swiped down to close.
+    if (page) back.insertAdjacentHTML("afterbegin", '<span class="back-grip" aria-hidden="true"></span>');
     const request = ++storyRequest;
     loadLyrics(track.lyrics).then((value) => {
       if (request !== storyRequest || !value) return;
@@ -504,7 +506,9 @@ function boot() {
       };
       if (reducedMotion.matches) finish();
       else {
-        storyPage.firstElementChild?.animate([{ transform: "none" }, { transform: "translateY(100%)" }],
+        // From wherever a swipe left it.
+        const from = storyPage.firstElementChild ? getComputedStyle(storyPage.firstElementChild).transform : "none";
+        storyPage.firstElementChild?.animate([{ transform: from === "none" ? "none" : from }, { transform: "translateY(100%)" }],
           { duration: 280, easing: "cubic-bezier(.22,.61,.36,1)", fill: "forwards" });
         storyPage.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, fill: "forwards" }).finished.then(finish);
       }
@@ -518,6 +522,47 @@ function boot() {
   }
 
   wide.addEventListener("change", showStory);
+  // Swipe the sheet down to close it: from anywhere on it, as long as its
+  // text is scrolled to the top (otherwise the swipe scrolls the text).
+  let swipe = null;
+  storyPage.addEventListener("touchstart", (event) => {
+    const sheet = event.target.closest(".back-page");
+    if (!sheet || event.touches.length !== 1) return;
+    swipe = { sheet, y: event.touches[0].clientY, x: event.touches[0].clientX, scroller: sheet.querySelector(".back-scroll"), active: false };
+  }, { passive: true });
+  storyPage.addEventListener("touchmove", (event) => {
+    if (!swipe) return;
+    const dy = event.touches[0].clientY - swipe.y;
+    const dx = event.touches[0].clientX - swipe.x;
+    if (!swipe.active) {
+      if (swipe.scroller.scrollTop > 0 || dy < 0 || Math.abs(dx) > Math.abs(dy)) {
+        if (Math.abs(dy) > 8 || Math.abs(dx) > 8) swipe = null;
+        return;
+      }
+      if (dy < 8) return;
+      swipe.active = true;
+      swipe.y = event.touches[0].clientY;
+    }
+    if (event.cancelable) event.preventDefault();
+    swipe.sheet.style.transform = `translateY(${Math.max(0, event.touches[0].clientY - swipe.y)}px)`;
+  }, { passive: false });
+  const endSwipe = (event) => {
+    if (!swipe) return;
+    const { sheet, active } = swipe;
+    const offset = active && event.changedTouches?.length ? event.changedTouches[0].clientY - swipe.y : 0;
+    swipe = null;
+    if (!active) return;
+    if (offset > 80) {
+      closeStory();
+      return;
+    }
+    const from = sheet.style.transform;
+    sheet.style.transform = "";
+    if (!reducedMotion.matches) sheet.animate([{ transform: from }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(.22,.61,.36,1)" });
+  };
+  storyPage.addEventListener("touchend", endSwipe);
+  storyPage.addEventListener("touchcancel", endSwipe);
+
   // A tap on the dimmed page above the sheet closes it.
   storyPage.addEventListener("click", (event) => {
     if (event.target === storyPage) closeStory();

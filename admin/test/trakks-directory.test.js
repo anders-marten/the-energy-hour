@@ -241,3 +241,47 @@ test("the page escapes artist text and embeds track data safely", async () => {
   assert.doesNotMatch(html, /^import /m, "the inlined mosaic script has no import lines");
   assert.match(html, /function layout\(/, "the shared layout is inlined");
 });
+
+test("the homepage carries install, share and structured-data tags and a crawlable track index", async () => {
+  const { homeSchema, renderSiteFiles, HOME_ASSETS, SITE } = await import("../scripts/trakks-directory-page.js");
+  const artists = [
+    { slug: "funkma", name: "FUNKMA", tagline: "SweCosmicFunkFlow", href: "/funkma/", tracks: [
+      { id: "a1", title: "T Funk", artist: "FUNKMA", href: "/funkma/?track=a1", page: "https://trakks.org/funkma/tracks/t-funk/",
+        cover: `${MEDIA}/c.jpg`, audio: `${MEDIA}/a.m4a`, duration: 182, date: "2026-11-20", teaser: "Funk", latest: false }] },
+    { slug: "the-energy-hour", name: "The Energy Hour", bio: "From outer space.\n\nMore.", href: "https://the-energy-hour.com/", tracks: [] }
+  ];
+  const html = await renderDirectoryPage(artists);
+  for (const tag of ['rel="manifest" href="/manifest.webmanifest"', 'rel="apple-touch-icon"', 'name="apple-mobile-web-app-capable"',
+    'property="og:image" content="https://trakks.org/og-image.jpg"', 'name="twitter:card" content="summary_large_image"', 'type="application/ld+json"']) {
+    assert.ok(html.includes(tag), `missing ${tag}`);
+  }
+  assert.match(html, /<a href="https:\/\/trakks.org\/funkma\/tracks\/t-funk\/">T Funk<\/a>/, "the track index links to the track page");
+
+  const schema = homeSchema(artists);
+  const types = schema["@graph"].map((node) => node["@type"]);
+  assert.deepEqual([...new Set(types)], ["WebSite", "CollectionPage", "MusicGroup", "MusicRecording"]);
+  const recording = schema["@graph"].find((node) => node["@type"] === "MusicRecording");
+  assert.equal(recording.duration, "PT3M2S");
+  assert.equal(recording.byArtist["@id"], "https://trakks.org/funkma/#artist");
+
+  const files = renderSiteFiles(artists, "2026-12-01");
+  const manifest = JSON.parse(files["manifest.webmanifest"]);
+  assert.equal(manifest.start_url, "/");
+  assert.equal(manifest.display, "standalone");
+  assert.ok(manifest.icons.some((icon) => icon.sizes === "512x512" && icon.purpose === "maskable"));
+  assert.ok(manifest.icons.every((icon) => HOME_ASSETS.includes(icon.src.slice(1))));
+  assert.match(files["robots.txt"], /Sitemap: https:\/\/trakks.org\/sitemap.xml/);
+  assert.match(files["robots.txt"], /Sitemap: https:\/\/trakks.org\/funkma\/sitemap.xml/);
+  assert.doesNotMatch(files["robots.txt"], /the-energy-hour.com/, "other hosts' sitemaps are not listed");
+  assert.match(files["sitemap.xml"], /<loc>https:\/\/trakks.org\/<\/loc>/);
+  assert.match(files["sitemap.xml"], /<loc>https:\/\/trakks.org\/funkma\/<\/loc>/);
+  assert.match(files["llms.txt"], /^# Trakks/);
+  assert.match(files["llms.txt"], /\[T Funk\]\(https:\/\/trakks.org\/funkma\/tracks\/t-funk\/\): Funk \(2026-11-20\)/);
+  assert.equal(SITE, "https://trakks.org/");
+});
+
+test("every home asset the build copies exists", async () => {
+  const { HOME_ASSETS } = await import("../scripts/trakks-directory-page.js");
+  const { access } = await import("node:fs/promises");
+  for (const name of HOME_ASSETS) await access(new URL(`../trakks-home/${name}`, import.meta.url));
+});

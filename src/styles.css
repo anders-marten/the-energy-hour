@@ -539,3 +539,11 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
   #teh-design.has-mosaic .has-wave .player-seek:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
   #teh-design.has-mosaic .has-wave:has(.player-seek:disabled) .player-wave { opacity:.45; }
 }
+
+/* Narrow layout: a grip line at the top of the Discover sheet, in place of
+   the chevron, shows that it can be swiped down to close (the button stays
+   for keyboard and screen readers). */
+@container (max-width:899px) {
+  #teh-design .sheet-collapse .chevron { display:none; }
+  #teh-design .sheet-handle .sheet-collapse::before { content:""; position:absolute; top:10px; left:50%; width:44px; height:5px; border-radius:3px; background:rgb(255 255 255 / 45%); transform:translateX(-50%); }
+}

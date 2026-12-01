@@ -1,7 +1,7 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createProfileClient } from "./profile-database.js";
-import { fetchArtistTracks, renderDirectoryPage } from "./trakks-directory-page.js";
+import { fetchArtistTracks, renderDirectoryPage, renderSiteFiles, HOME_ASSETS } from "./trakks-directory-page.js";
 
 const output = process.argv[2] || "dist-trakks";
 const trakksOrigin = process.env.TRAKKS_DIRECTORY_ARTIST_ORIGIN || "https://trakks.org";
@@ -51,5 +51,9 @@ const artists = (await Promise.all(profiles.map(async (profile) => {
 
 await mkdir(output, { recursive: true });
 await writeFile(join(output, "index.html"), await renderDirectoryPage(artists));
+// Next to the page at the root of trakks.org: the web app manifest, robots,
+// sitemap and llms.txt, and the icons and share image (admin/trakks-home).
+for (const [name, content] of Object.entries(renderSiteFiles(artists))) await writeFile(join(output, name), content);
+for (const name of HOME_ASSETS) await copyFile(new URL(`../trakks-home/${name}`, import.meta.url), join(output, name));
 const trackCount = artists.reduce((sum, artist) => sum + artist.tracks.length, 0);
 console.log(`Rendered ${artists.length} published artists with ${trackCount} tracks.`);

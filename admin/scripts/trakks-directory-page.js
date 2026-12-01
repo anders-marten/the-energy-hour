@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 
+export const SITE = "https://trakks.org/";
+
 const escape = (value) => String(value).replace(/[&<>"']/g, (char) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 
@@ -87,6 +89,11 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       release: releaseFacts(item.release),
       links: listeningLinks(item.links),
       artistSlug: artist.slug,
+      // The track's own page (built with the artist's site) for search
+      // engines and AI assistants; new tracks fall back to the artist page.
+      page: typeof item.slug === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.slug)
+        ? new URL(`tracks/${item.slug}/`, new URL(artist.href, SITE)).href
+        : new URL(`${artist.href}?track=${encodeURIComponent(id)}`, SITE).href,
       // The energy curve drawn as the player's waveform, the cover colour the
       // player glows in, and the artist's accent for the play buttons: the
       // same as on the artist's own page.
@@ -111,6 +118,95 @@ const mosaicScript = async () => {
   return `${await read("../../src/mosaic.js")}\n${await read("./trakks-mosaic.js")}`;
 };
 
+const absolute = (href) => new URL(href, SITE).href;
+const isoDuration = (seconds) => seconds > 0 ? `PT${Math.floor(seconds / 60)}M${seconds % 60}S` : undefined;
+const firstParagraph = (artist) => (artist.bio?.split(/\r?\n\s*\r?\n/, 1)[0] || artist.tagline || "").trim();
+const joinNames = (names) => names.length > 1 ? `${names.slice(0, -1).join(", ")} och ${names.at(-1)}` : (names[0] || "");
+
+/** The words search engines and link previews show for the homepage. */
+export function homeDescription(artists) {
+  const count = artists.reduce((sum, artist) => sum + (artist.tracks?.length || 0), 0);
+  return `Upptäck ${joinNames(artists.map((artist) => artist.name))} på Trakks: ${count} spår att spela direkt, med berättelser och låttexter.`;
+}
+
+/** Structured data: the site, the page, every artist and every track. */
+export function homeSchema(artists) {
+  const artistId = (artist) => `${absolute(artist.href)}#artist`;
+  const graph = [
+    { "@type": "WebSite", "@id": `${SITE}#website`, url: SITE, name: "Trakks", inLanguage: "sv", description: homeDescription(artists) },
+    {
+      "@type": "CollectionPage", "@id": `${SITE}#webpage`, url: SITE, name: "Trakks", inLanguage: "sv",
+      isPartOf: { "@id": `${SITE}#website` },
+      primaryImageOfPage: { "@type": "ImageObject", url: `${SITE}og-image.jpg`, width: 1200, height: 630 },
+      about: artists.map((artist) => ({ "@id": artistId(artist) })),
+      mainEntity: {
+        "@type": "ItemList", name: "Artister på Trakks", numberOfItems: artists.length,
+        itemListElement: artists.map((artist, index) => ({ "@type": "ListItem", position: index + 1, item: { "@id": artistId(artist) } }))
+      }
+    },
+    ...artists.map((artist) => ({
+      "@type": "MusicGroup", "@id": artistId(artist), name: artist.name, url: absolute(artist.href),
+      description: firstParagraph(artist) || undefined,
+      track: (artist.tracks || []).map((track) => ({ "@id": `${track.page}#recording` }))
+    })),
+    ...artists.flatMap((artist) => (artist.tracks || []).map((track) => ({
+      "@type": "MusicRecording", "@id": `${track.page}#recording`, name: track.title, url: track.page,
+      byArtist: { "@id": artistId(artist) }, image: track.cover, duration: isoDuration(track.duration),
+      datePublished: track.date || undefined, description: track.teaser || undefined
+    })))
+  ];
+  return { "@context": "https://schema.org", "@graph": graph };
+}
+
+/** The files published next to the homepage at the root of trakks.org. */
+export function renderSiteFiles(artists, today = new Date().toISOString().slice(0, 10)) {
+  const onTrakks = artists.filter((artist) => absolute(artist.href).startsWith(SITE) && absolute(artist.href) !== SITE);
+  const manifest = {
+    name: "Trakks", short_name: "Trakks", description: homeDescription(artists), lang: "sv",
+    id: "/", start_url: "/", scope: "/", display: "standalone",
+    background_color: "#000000", theme_color: "#000000",
+    icons: [
+      { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }
+    ]
+  };
+  const robots = ["User-agent: *", "Allow: /", "", `Sitemap: ${SITE}sitemap.xml`,
+    ...onTrakks.map((artist) => `Sitemap: ${absolute(artist.href)}sitemap.xml`), ""].join("\n");
+  const urls = [SITE, ...onTrakks.map((artist) => absolute(artist.href))];
+  const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map((url) => `  <url><loc>${escape(url)}</loc><lastmod>${today}</lastmod></url>`).join("\n")}
+</urlset>
+`;
+  const md = (value) => String(value).replace(/[\[\]]/g, "");
+  const llms = [
+    "# Trakks",
+    "",
+    `> ${homeDescription(artists)}`,
+    "",
+    "Trakks (https://trakks.org/) samlar oberoende artister. Varje spår kan spelas direkt i webbläsaren och har ofta en berättelse, låttext och fakta om utgåvan. Varje artist har en egen sida med alla sina spår.",
+    "",
+    "## Artister",
+    "",
+    ...artists.map((artist) => `- [${md(artist.name)}](${absolute(artist.href)}) (${artist.tracks?.length || 0} spår): ${md(firstParagraph(artist) || "Artist på Trakks")}. Mer: ${absolute(artist.href)}llms.txt`.replace(/([.!?])\. Mer:/, "$1 Mer:")),
+    "",
+    "## Spår",
+    ...artists.flatMap((artist) => ["", `### ${md(artist.name)}`, "",
+      ...(artist.tracks || []).map((track) => `- [${md(track.title)}](${track.page})${track.teaser ? `: ${md(track.teaser)}` : ""}${track.date ? ` (${track.date})` : ""}`)]),
+    ""
+  ].join("\n");
+  return {
+    "manifest.webmanifest": JSON.stringify(manifest, null, 2) + "\n",
+    "robots.txt": robots,
+    "sitemap.xml": sitemap,
+    "llms.txt": llms
+  };
+}
+
+/** Static files copied next to the homepage (see admin/trakks-home). */
+export const HOME_ASSETS = ["favicon.svg", "favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "og-image.jpg"];
+
 /** JSON for a <script type="application/json"> block. */
 const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
 
@@ -127,16 +223,50 @@ export async function renderDirectoryPage(artists) {
       `${description ? `<span class="about">${escape(description)}</span>` : ""}</a></li>`;
   }).join("\n        ");
   const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const description = homeDescription(artists);
+  const title = "Trakks – upptäck artisterna och spela deras musik";
+  // A plain index of every track, linking to its own page: readable without
+  // JavaScript and by search engines and AI assistants.
+  const catalog = artists.filter((artist) => artist.tracks?.length).map((artist) => `<section class="catalog-artist">
+        <h3><a href="${escape(artist.href)}">${escape(artist.name)}</a></h3>
+        <ol>
+          ${artist.tracks.map((track) => `<li><a href="${escape(track.page)}">${escape(track.title)}</a>${track.teaser ? ` <span>${escape(track.teaser)}</span>` : ""}</li>`).join("\n          ")}
+        </ol>
+      </section>`).join("\n      ");
 
   return `<!doctype html>
 <html lang="sv">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Upptäck artisterna och deras musik på Trakks.">
+  <meta name="description" content="${escape(description)}">
   <meta name="theme-color" content="#000000">
-  <link rel="canonical" href="https://trakks.org/">
-  <title>Trakks</title>
+  <link rel="canonical" href="${SITE}">
+  <title>${escape(title)}</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Trakks">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Trakks">
+  <meta property="og:locale" content="sv_SE">
+  <meta property="og:url" content="${SITE}">
+  <meta property="og:title" content="${escape(title)}">
+  <meta property="og:description" content="${escape(description)}">
+  <meta property="og:image" content="${SITE}og-image.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Trakks: omslag från artisternas spår">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="${escape(title)}">
+  <meta name="twitter:description" content="${escape(description)}">
+  <meta name="twitter:image" content="${SITE}og-image.jpg">
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="Trakks för AI-assistenter">
+  <script type="application/ld+json">${scriptJson(homeSchema(artists))}</script>
   <style>
     :root { color-scheme: dark; --ink: #f8f5ef; --muted: #c1bbc4; --panel: #26222d; --panel-edge: #4a4453; --rule: #39343e;
       font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #000; color: var(--ink); }
@@ -244,18 +374,30 @@ export async function renderDirectoryPage(artists) {
     #story-page[hidden] { display: none; }
     .back.back-page { inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
       height: calc(100dvh - 64px - env(safe-area-inset-top)); max-width: 640px; margin: 0 auto; border: 1px solid var(--panel-edge); border-radius: 22px; }
-    .back-page .back-scroll { padding: 22px 20px 150px; }
+    .back-page .back-scroll { padding: 30px 20px 150px; }
+    .back-grip { position: absolute; top: 8px; left: 50%; z-index: 2; width: 44px; height: 5px; border-radius: 3px; background: rgb(255 255 255 / 45%); transform: translateX(-50%); }
+    .back-page .back-turn { top: 18px; }
+    .back-page { touch-action: pan-y; }
     .back-page .back-title { font-size: 2rem; }
     html.story-page-open, html.story-page-open body { overflow: hidden; }
     .open .play { width: 56px; height: 56px; }
     .open .play svg { width: 22px; height: 22px; }
     .artists { padding: 40px max(16px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
-    body.has-player .artists { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+    body.has-player main > section:last-of-type { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
     .artists h2 { margin: 0 0 12px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
     .artists ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
     .artists li a { display: grid; padding: 10px 16px; border: 1px solid var(--rule); border-radius: 14px; text-decoration: none; }
     .artists .name { font-weight: 700; }
     .artists .about { font-size: .85rem; color: var(--muted); }
+    .catalog { padding: 0 max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); columns: 18rem; column-gap: 32px; }
+    .catalog > h2 { column-span: all; margin: 0 0 12px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+    .catalog-artist { break-inside: avoid-column; margin-bottom: 20px; }
+    .catalog h3 { margin: 0 0 6px; font-family: Georgia, "Times New Roman", serif; font-size: 1.2rem; letter-spacing: -.03em; }
+    .catalog h3 a { text-decoration: none; }
+    .catalog ol { margin: 0; padding-left: 1.4em; color: var(--muted); font-size: .85rem; line-height: 1.5; }
+    .catalog li a { color: var(--ink); text-decoration: none; }
+    .catalog li a:hover { text-decoration: underline; }
+    .catalog li span { display: none; }
     /* The player panel matches the compact player on the artist pages
        (src/styles.css, #teh-player): a progress row with the track's energy
        curve as waveform, then cover, title and the skip and play buttons. The
@@ -317,6 +459,10 @@ export async function renderDirectoryPage(artists) {
         ${artistItems}
       </ul>` : "<p>Här visas artisterna när deras musik är publicerad.</p>"}
     </section>
+    ${catalog ? `<section class="catalog" aria-labelledby="catalog-heading">
+      <h2 id="catalog-heading">Alla spår</h2>
+      ${catalog}
+    </section>` : ""}
   </main>
   <section id="story-page" aria-label="Berättelse" hidden></section>
   <footer class="player" id="player" hidden>
