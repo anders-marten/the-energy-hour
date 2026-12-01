@@ -77,6 +77,7 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       href: `${artist.href}?track=${encodeURIComponent(id)}`,
       cover,
       audio,
+      duration: typeof item.duration === "number" && item.duration > 0 ? Math.round(item.duration) : 0,
       teaser: typeof item.teaser === "string" ? item.teaser.trim().slice(0, 300) : "",
       // The back of the cover ("Upptäck historien"): story, lyrics file,
       // credits, release facts and listening links.

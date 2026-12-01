@@ -33,6 +33,9 @@ function boot() {
 
   const now = Date.now();
   const order = weightedOrder(tracks, now);
+  // The first cover, which the page opens on, is a new release when there is one.
+  const firstNew = order.findIndex((track) => isNew(track, now));
+  if (firstNew > 0) order.unshift(...order.splice(firstNew, 1));
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const audio = new Audio();
   audio.preload = "none";
@@ -175,11 +178,13 @@ function boot() {
   }
 
   function showProgress() {
-    const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+    // Until the audio has loaded, the length comes from the playlist.
+    const loaded = Number.isFinite(audio.duration) ? audio.duration : 0;
+    const duration = loaded || current?.duration || 0;
     const position = dragging ? Number(dragging.value) : audio.currentTime;
     for (const seek of seeks()) {
       seek.max = String(duration);
-      seek.disabled = !current || duration <= 0;
+      seek.disabled = !current || loaded <= 0;
       if (seek !== dragging) seek.value = String(position);
       seek.style.setProperty("--progress", `${duration ? position / duration * 100 : 0}%`);
     }
@@ -528,7 +533,8 @@ function boot() {
 
   // ---- playback ----------------------------------------------------------
 
-  function start(track) {
+  // Selects a track: it unfolds, and the panel shows it. `play` starts it.
+  function start(track, play = true) {
     current = track;
     audio.src = track.audio;
     nowCover.src = track.cover;
@@ -546,6 +552,10 @@ function boot() {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title, artist: track.artist, artwork: [{ src: track.cover, sizes: "500x500", type: "image/jpeg" }]
       });
+    }
+    if (!play) {
+      tuck();
+      return;
     }
     audio.play().catch(() => syncState());
     setTimeout(() => { reveal(); tuck(); }, reducedMotion.matches ? 0 : 460);
@@ -612,7 +622,9 @@ function boot() {
     frame = requestAnimationFrame(() => { render(); tuck(); });
   }).observe(root);
   addEventListener("scroll", tuck, { passive: true });
-  render();
+  // The page opens with the first cover unfolded and ready to play, so its
+  // text and controls show what the page can do.
+  start(order[0], false);
 }
 
 if (typeof document !== "undefined") boot();

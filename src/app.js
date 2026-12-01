@@ -842,7 +842,7 @@ const playerBar = document.querySelector("#teh-player");
 const NEW_LABEL = "New";
 const STORY_ICON = '<svg class="icon icon-inline" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 // Set when the page was opened on a specific track (a /tracks/<slug>/ page or
-// ?track=<id>): that track starts unfolded.
+// ?track=<id>): the page scrolls to that track's unfolded cover.
 let deepLinked = false;
 let mosaicKey = "";
 let revealedId = null;
@@ -870,15 +870,23 @@ function mountMosaic() {
   addEventListener("scroll", tuckPlayer, { passive: true });
 }
 
+// The selected track is always unfolded: on a plain visit that is the first
+// cover (the featured track), ready to play, so its text and controls show
+// what the page can do.
 function openTrackId() {
-  return (hasPlayed || deepLinked) ? getCurrentTrack()?.id ?? null : null;
+  return getCurrentTrack()?.id ?? null;
 }
 
+// Playlist order, with the featured track (the one a plain visit opens on)
+// moved to the front so it is the first cover.
 function mosaicEntries() {
-  return playlist.map((track, index) => {
+  const entries = playlist.map((track, index) => {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(track.release?.date || "") ? track.release.date : null;
     return { id: track.id, track, date, latest: index === 0 && !date };
   });
+  const featured = entries.findIndex((entry) => entry.track.featured);
+  if (featured > 0) entries.unshift(...entries.splice(featured, 1));
+  return entries;
 }
 
 function textElement(tag, className, value) {
@@ -1241,9 +1249,8 @@ function turnTile(tile, swap) {
 }
 
 function openStory(trackId) {
-  // The story belongs to the open cover, so make sure there is one: Discover
-  // on another track opens that track first, without starting playback.
-  deepLinked = true;
+  // The story belongs to the open cover: Discover on another track opens
+  // that track first, without starting playback.
   if (trackId && trackId !== getCurrentTrack()?.id) showTrackById(trackId, false);
   const hadTile = Boolean(openTileElement());
   renderMosaic();
