@@ -205,7 +205,7 @@ ${urls.map((url) => `  <url><loc>${escape(url)}</loc><lastmod>${today}</lastmod>
 }
 
 /** Static files copied next to the homepage (see admin/trakks-home). */
-export const HOME_ASSETS = ["favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "og-image.jpg"];
+export const HOME_ASSETS = ["favicon-snitt-t-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "og-image.jpg"];
 
 /** Self-hosted fonts (src/fonts), copied next to the homepage. */
 export const HOME_FONTS = ["bricolage-grotesque-latin.woff2", "bricolage-grotesque-latin-ext.woff2", "inter-latin.woff2", "inter-latin-ext.woff2"];
@@ -256,7 +256,7 @@ export async function renderDirectoryPage(artists) {
   <link rel="canonical" href="${SITE}">
   <title>${escape(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="/favicon-snitt-t-32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
   <link rel="preload" href="/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
