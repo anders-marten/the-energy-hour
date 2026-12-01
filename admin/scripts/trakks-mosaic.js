@@ -82,9 +82,10 @@ function boot() {
     const meta = document.createElement("div");
     meta.className = "meta";
     meta.style.cssText = `padding:0 ${insets.right}px ${insets.bottom}px ${insets.left}px`;
-    const copy = document.createElement(open ? "div" : "a");
+    // Covers stay on this page: a click plays (see the click handler), and
+    // the way to the artist is on the back of the cover.
+    const copy = document.createElement("div");
     copy.className = "copy";
-    if (!open) copy.href = track.href;
     const label = text("span", "artist", track.artist);
     if (open) label.insertAdjacentHTML("afterbegin", '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>');
     copy.append(label, text("span", "title", track.title));
@@ -524,9 +525,10 @@ function boot() {
     if (event.key === "Escape") closeStory();
   });
   $(".player-now").addEventListener("click", (event) => {
-    // The panel's title opens the story when there is one, like on the artist pages.
-    if (!current || !(current.story || current.lyrics)) return;
+    // The panel's title opens and closes the story, like on the artist pages;
+    // it never leaves the page.
     event.preventDefault();
+    if (!current || !(current.story || current.lyrics)) return;
     if (storyOpen) closeStory();
     else openStory();
   });
@@ -578,15 +580,28 @@ function boot() {
     return Boolean(next);
   }
 
+  // A first click on a cover plays it and unfolds it; a second click on the
+  // unfolded cover turns it over to its story. While a story is showing, a
+  // click on another cover plays that one and shows its story instead.
   root.addEventListener("click", (event) => {
     if (event.target.closest(".discover")) {
       openStory();
       return;
     }
     const button = event.target.closest(".play");
-    if (!button) return;
-    const track = tracks.find((item) => item.id === button.closest(".tile").dataset.id);
-    if (track) toggle(track);
+    const tile = event.target.closest(".tile");
+    const track = tile && tracks.find((item) => item.id === tile.dataset.id);
+    if (!track) return;
+    if (button) {
+      toggle(track);
+      return;
+    }
+    if (event.target.closest(".back, a, button, input") || String(getSelection?.() || "")) return;
+    if (current && track.id === current.id) {
+      if (!storyOpen && (track.story || track.lyrics)) openStory();
+      return;
+    }
+    start(track);
   });
   toggleButton.addEventListener("click", () => current && toggle(current));
   $(".player-prev").addEventListener("click", () => {

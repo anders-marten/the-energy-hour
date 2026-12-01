@@ -152,7 +152,7 @@ export async function renderDirectoryPage(artists) {
     .bar h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 1.75rem; letter-spacing: -.06em; }
     .bar p { margin: 0; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
     #mosaic { position: relative; overflow: hidden; transition: height .45s cubic-bezier(.2,.8,.2,1); }
-    .tile { position: absolute; overflow: hidden; background: #111;
+    .tile { position: absolute; overflow: hidden; background: #111; cursor: pointer;
       transition: left .45s cubic-bezier(.2,.8,.2,1), top .45s cubic-bezier(.2,.8,.2,1), width .45s cubic-bezier(.2,.8,.2,1),
         height .45s cubic-bezier(.2,.8,.2,1), clip-path .45s cubic-bezier(.2,.8,.2,1); }
     .tile > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .5s cubic-bezier(.2,.7,.2,1); }
@@ -162,7 +162,6 @@ export async function renderDirectoryPage(artists) {
       font-size: .625rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
     .meta { position: absolute; inset: auto 0 0 0; z-index: 1; display: flex; align-items: end; gap: 8px; }
     .copy { flex: 1; min-width: 0; display: grid; gap: 1px; text-decoration: none; }
-    a.copy::before { content: ""; position: absolute; inset: -100vh -100vw 0; z-index: -1; }
     .artist { font-size: .625rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: rgb(255 255 255 / 78%);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .title { font-size: .95rem; font-weight: 750; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -193,6 +192,7 @@ export async function renderDirectoryPage(artists) {
     .discover svg { width: 14px; height: 14px; }
     /* The back of a cover ("Upptäck historien"): in the open tile on wide
        screens, over the whole page on phones. */
+    .tile.turned { cursor: default; }
     .tile.turned > :not(.back) { visibility: hidden; }
     .tile.turned::after { display: none; }
     .back { position: absolute; inset: 0; z-index: 3; overflow: hidden; background: color-mix(in oklab, var(--cover-color), #000 45%); }

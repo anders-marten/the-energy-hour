@@ -1,0 +1,68 @@
+<div id="discover-desktop" class="viz-carousel viz-dotted-background" aria-label="Discover på desktop" data-previous-label="Föregående" data-next-label="Nästa">
+  <section data-variant="Kort bredvid omslaget" aria-label="Kort bredvid omslaget">
+    <div class="record-window">
+      <header><strong>Trakks</strong><span> / The Energy Hour</span></header>
+      <details class="record beside" open>
+        <summary><span class="album-art" aria-hidden="true"></span><span class="track"><small>THE ENERGY HOUR</small><strong>You or the Funk</strong><span class="wave" aria-hidden="true"></span><span class="discover-label"></span></span></summary>
+        <article class="reading">
+          <h3>Story</h3>
+          <p>Someone asks the narrator to put down the bassline and come dancing. How are you supposed to choose between the person you love and the groove that won’t let you go?</p>
+          <h3>Lyrics</h3>
+          <p>You caught me late night, groove in my hand<br>Said, “Put that bassline down, come dance with me instead”</p>
+        </article>
+      </details>
+      <div class="other-covers" aria-hidden="true"><span></span><span></span><span></span></div>
+    </div>
+  </section>
+  <section data-variant="Läsvy i omslaget" aria-label="Läsvy i omslaget" hidden>
+    <div class="record-window">
+      <header><strong>Trakks</strong><span> / The Energy Hour</span></header>
+      <details class="record inplace" open>
+        <summary><span class="album-art" aria-hidden="true"></span><span class="track"><small>THE ENERGY HOUR</small><strong>You or the Funk</strong><span class="wave" aria-hidden="true"></span><span class="discover-label"></span></span></summary>
+        <article class="reading">
+          <h3>Story</h3>
+          <p>Someone asks the narrator to put down the bassline and come dancing. How are you supposed to choose between the person you love and the groove that won’t let you go?</p>
+          <h3>Lyrics</h3>
+          <p>You caught me late night, groove in my hand<br>Said, “Put that bassline down, come dance with me instead”</p>
+        </article>
+      </details>
+      <div class="other-covers" aria-hidden="true"><span></span><span></span><span></span></div>
+    </div>
+  </section>
+</div>
+<style>
+#discover-desktop > section { padding: 14px; }
+#discover-desktop .record-window { min-height: 405px; overflow: hidden; background: #100e12; color: #faf4ed; border-radius: 12px; font: 14px/1.48 system-ui, sans-serif; display: grid; align-content: start; }
+#discover-desktop header { padding: 10px 20px; background: #19151c; }
+#discover-desktop header strong { font: bold 26px Georgia, serif; letter-spacing: -.07em; }
+#discover-desktop header span, #discover-desktop small { color: #e1cdd7; }
+#discover-desktop .record { position: relative; margin: 14px; }
+#discover-desktop summary { position: relative; isolation: isolate; display: grid; align-content: end; min-height: 260px; overflow: hidden; list-style: none; background: #29141f; }
+#discover-desktop summary::-webkit-details-marker { display:none; }
+#discover-desktop .album-art { position: absolute; inset: 0; z-index: -1; background: linear-gradient(0deg,#130911 2%,transparent 75%), radial-gradient(ellipse at 68% 28%,#f2a250 0 10%,#b84c43 10.5% 13%,#59243d 13.5% 21%,#301630 22% 26%,transparent 27%), repeating-linear-gradient(130deg,#38172a 0 21px,#672e42 22px 24px,#451d36 25px 46px); }
+#discover-desktop .track { padding: 17px 20px; display: grid; gap: 5px; }
+#discover-desktop small { font-size: 11px; letter-spacing: .12em; }
+#discover-desktop .track strong { font-size: 25px; line-height: 1.12; }
+#discover-desktop .wave { width: min(100%, 220px); height: 12px; background: repeating-linear-gradient(90deg,#f8bf96 0 2px,transparent 2px 5px); clip-path: polygon(0 40%,8% 18%,15% 34%,26% 5%,38% 30%,48% 0,58% 33%,66% 16%,79% 32%,86% 16%,100% 42%,100% 63%,90% 75%,76% 88%,69% 72%,57% 96%,48% 72%,31% 100%,23% 67%,12% 86%,0 60%); }
+#discover-desktop .discover-label { justify-self: start; margin-top: 6px; border-radius: 999px; padding: 5px 12px; background: #fbefe6; color: #27141f; font-weight: 650; }
+#discover-desktop .discover-label::after { content: "Discover the story"; }
+#discover-desktop [open] .discover-label::after { content: "Close story"; }
+#discover-desktop .reading { padding: 15px 20px; background: #2a1e2a; }
+#discover-desktop .reading h3 { margin: 0 0 4px; font-size: 14px; color: #ffd2ad; }
+#discover-desktop .reading p { max-width: 46ch; margin: 0 0 12px; }
+#discover-desktop .reading p:last-child { margin-bottom: 0; }
+#discover-desktop .beside[open] { display: grid; grid-template-columns: 1.08fr 1fr; gap: 8px; }
+#discover-desktop .inplace[open] summary { min-height: 0; display: flex; align-items: center; padding: 10px 14px; gap: 12px; }
+#discover-desktop .inplace[open] .album-art { width: 75px; height: 75px; position: relative; inset: auto; z-index: auto; flex: none; }
+#discover-desktop .inplace[open] .track { padding: 0; }
+#discover-desktop .inplace[open] .reading p { max-width: 57ch; }
+#discover-desktop .other-covers { margin: 0 14px 14px; display: flex; overflow: hidden; height: 43px; }
+#discover-desktop .other-covers span { flex: 1; background: linear-gradient(138deg,#3b5365,#171d30 68%); clip-path: polygon(0 0,100% 0,93% 100%,0 100%); }
+#discover-desktop .other-covers span:nth-child(2) { background: linear-gradient(128deg,#794e4c,#312031 74%); }
+#discover-desktop .other-covers span:nth-child(3) { background: linear-gradient(138deg,#5e694c,#22271f 76%); }
+@media (max-width: 520px) {
+  #discover-desktop .beside[open] { grid-template-columns: 1fr; }
+  #discover-desktop .record-window { min-height: 550px; }
+  #discover-desktop .beside[open] summary { min-height: 180px; }
+}
+</style>

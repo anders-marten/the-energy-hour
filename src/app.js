@@ -552,11 +552,6 @@ function setSection(name) {
 async function openDiscover(trackId) {
   const track = playlist.find((item) => item.id === trackId);
   if (!track) return;
-  // With the mosaic, the story is on the back of the open cover instead.
-  if (mosaic.isConnected) {
-    openStory(trackId);
-    return;
-  }
   // When the sheet is already open (Previous/Next), remember its height so the
   // change to the new track's content can be animated.
   const startHeight = sheet.open && !sheetClosing && !wide.matches ? sheet.getBoundingClientRect().height : 0;
@@ -567,7 +562,6 @@ async function openDiscover(trackId) {
   }
   sheetClosing = false;
   sheetTrackId = trackId;
-  setPlayerTucked(false);
   // The sheet glows in its own track's cover colour, which need not be the
   // playing track's (see #teh-song in styles.css).
   if (track.color) sheet.style.setProperty("--cover-color", track.color);
@@ -608,6 +602,7 @@ async function openDiscover(trackId) {
   document.querySelector('[data-section="lyrics"]').hidden = !lyrics;
   setSection(track.story ? "story" : (lyrics ? "lyrics" : "info"));
 
+  setPlayerTucked(false);
   if (!sheet.open) {
     // Non-modal, so the player footer stays visible and usable below the sheet.
     sheet.show();
@@ -668,7 +663,6 @@ function collapsedSheetInset() {
 }
 
 function closeDiscover() {
-  if (storyOpen) closeStory();
   if (!sheet.open || sheetClosing) return;
   sheetClosing = true;
   setDiscoverExpanded(false);
@@ -852,11 +846,7 @@ function mountMosaic() {
   const container = document.querySelector("#teh-tracks .desktop-right");
   if (!container) return;
   container.prepend(mosaic);
-  root.append(storyPage);
   root.classList.add("has-mosaic");
-  // Switching between the wide and narrow layout moves an open story between
-  // the tile and the full page.
-  wide.addEventListener("change", showStoryContent);
   const crumb = document.querySelector("#teh-artist-crumb");
   if (crumb) crumb.textContent = ARTIST_NAME;
   let frame = 0;
@@ -996,7 +986,6 @@ function renderMosaic() {
     revealedId = openId;
     setTimeout(() => revealOpenTile(true), reducedMotion.matches ? 0 : 460);
   }
-  if (storyOpen) showStoryContent();
   tuckPlayer();
 }
 
@@ -1030,273 +1019,8 @@ function setPlayerTucked(tucked) {
 function tuckPlayer() {
   if (!mosaic.isConnected) return;
   const tile = openTileElement();
-  setPlayerTucked(Boolean(tile) && !storyOpen && !sheet.open && !full.open &&
+  setPlayerTucked(Boolean(tile) && !sheet.open && !full.open &&
     controlsOnScreen(tile.getBoundingClientRect(), headerBottom(), innerHeight));
-}
-
-// "Discover the story" with the mosaic: the open cover turns over like a
-// record sleeve and its back carries the story, lyrics, facts and the artist.
-// In the wide layout the back stays in the tile's own slanted shape; on a
-// phone it fills the page. It follows the playing track, so Previous/Next
-// and the covers on the back keep it in step.
-const storyPage = document.createElement("section");
-storyPage.className = "story-page";
-storyPage.id = "teh-story-page";
-storyPage.setAttribute("aria-label", "Story");
-storyPage.hidden = true;
-let storyOpen = false;
-let storyTrackId = null;
-let storyRequest = 0;
-const TURN_ICON = '<svg class="icon icon-inline" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const SERVICES = [["spotify", "Spotify"], ["appleMusic", "Apple Music"], ["tidal", "Tidal"], ["soundcloud", "SoundCloud"], ["youtube", "YouTube"], ["musicbrainz", "MusicBrainz"]];
-
-function artistAbout() {
-  return document.querySelector("#about p:not(.about-signature)")?.textContent.trim() || "";
-}
-
-function storySection(name, heading) {
-  const section = document.createElement("section");
-  section.className = "story-section";
-  section.dataset.part = name;
-  section.append(textElement("h4", "story-heading", heading));
-  return section;
-}
-
-/** The back of a cover: everything about the track, then the artist. */
-function buildStory(track, { page }) {
-  const back = document.createElement("div");
-  back.className = "story" + (page ? " story-full" : "");
-  back.dataset.track = track.id;
-  const scroller = document.createElement("div");
-  scroller.className = "story-scroll";
-
-  const turn = document.createElement("button");
-  turn.type = "button";
-  turn.className = "story-turn cursor-interaction";
-  turn.innerHTML = page ? `Close ${TURN_ICON}` : `Turn back ${TURN_ICON}`;
-  turn.addEventListener("click", () => closeStory());
-
-  if (page) {
-    const cover = document.createElement("img");
-    cover.className = "story-cover";
-    cover.src = track.cover || track.thumbnail || "";
-    cover.alt = track.title + " cover";
-    scroller.append(cover);
-  }
-  const head = document.createElement("div");
-  head.className = "story-head";
-  if (!page) {
-    const thumb = document.createElement("img");
-    thumb.className = "story-thumb";
-    thumb.src = track.thumbnail || track.cover || "";
-    thumb.alt = "";
-    head.append(thumb);
-  }
-  const titleBlock = document.createElement("div");
-  const label = textElement("span", "tile-artist", ARTIST_NAME);
-  label.insertAdjacentHTML("afterbegin", '<span class="tile-eq" aria-hidden="true"><i></i><i></i><i></i></span>');
-  titleBlock.append(label, textElement("h3", "story-title", track.title));
-  head.append(titleBlock);
-  scroller.append(head);
-
-  const chips = document.createElement("nav");
-  chips.className = "story-chips";
-  chips.setAttribute("aria-label", "Sections");
-  for (const [name, text] of [["story", "Story"], ["lyrics", "Lyrics"], ["info", "Info"], ["artist", "Artist"]]) {
-    const chip = textElement("button", "story-chip cursor-interaction", text);
-    chip.type = "button";
-    chip.dataset.jump = name;
-    chips.append(chip);
-  }
-  scroller.append(chips);
-  if (track.teaser) scroller.append(textElement("p", "story-teaser", track.teaser));
-
-  const story = storySection("story", "Story");
-  const storyText = document.createElement("div");
-  paragraphs(storyText, track.story);
-  story.append(storyText);
-  story.hidden = !track.story;
-  const lyrics = storySection("lyrics", "Lyrics");
-  const lyricsText = document.createElement("div");
-  lyricsText.className = "story-lyrics";
-  lyrics.append(lyricsText);
-  lyrics.hidden = true;
-
-  const info = storySection("info", "Info");
-  const facts = document.createElement("dl");
-  facts.className = "story-facts";
-  const release = track.release;
-  const rows = [
-    ["Released", release ? [formatReleaseDate(release.date), release.type].filter(Boolean).join(" · ") : ""],
-    ["Label", release?.label], ["Credits", track.credits], ["ISRC", release?.isrc], ["Plays", playsText(track.id)]
-  ].filter(([, value]) => value);
-  for (const [term, value] of rows) facts.append(textElement("dt", "", term), textElement("dd", "", value));
-  const links = document.createElement("div");
-  links.className = "story-links";
-  for (const [key, name] of SERVICES) {
-    if (!track.links[key]) continue;
-    const link = textElement("a", "story-link", name);
-    link.href = track.links[key];
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    links.append(link);
-  }
-  info.append(facts, links);
-  info.hidden = !rows.length && !links.children.length;
-
-  const artist = storySection("artist", "Artist");
-  artist.classList.add("story-artist");
-  artist.append(textElement("h5", "story-artist-name", ARTIST_NAME));
-  const about = artistAbout();
-  if (about) artist.append(textElement("p", "story-about", about));
-  const strip = document.createElement("div");
-  strip.className = "story-strip";
-  for (const other of playlist.filter((item) => item.id !== track.id).slice(0, 4)) {
-    const cover = document.createElement("button");
-    cover.type = "button";
-    cover.className = "story-strip-item cursor-interaction";
-    cover.dataset.play = other.id;
-    cover.setAttribute("aria-label", "Play " + other.title);
-    const image = document.createElement("img");
-    image.src = other.thumbnail || other.cover || "";
-    image.alt = "";
-    image.loading = "lazy";
-    cover.append(image, document.createElement("span"));
-    strip.append(cover);
-  }
-  const all = textElement("button", "story-all cursor-interaction", `All ${playlist.length} tracks`);
-  all.type = "button";
-  all.addEventListener("click", () => {
-    closeStory();
-    scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
-  });
-  artist.append(strip, all);
-  scroller.append(story, lyrics, info, artist);
-
-  chips.addEventListener("click", (event) => {
-    const part = event.target.closest("[data-jump]")?.dataset.jump;
-    const target = part && scroller.querySelector(`[data-part="${part}"]`);
-    if (target) scroller.scrollTo({ top: target.offsetTop - 12, behavior: reducedMotion.matches ? "auto" : "smooth" });
-  });
-  // Covers on the back play their track; the back then follows it.
-  strip.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-play]");
-    if (!button) return;
-    event.stopPropagation();
-    showTrackById(button.dataset.play, true);
-  });
-
-  back.append(turn, scroller);
-  // Lyrics are a file of their own.
-  const request = ++storyRequest;
-  loadLyrics(track).then((text) => {
-    if (request !== storyRequest || !text) return;
-    paragraphs(lyricsText, text);
-    lyrics.hidden = false;
-  });
-  return back;
-}
-
-function storyAsPage() {
-  return !wide.matches;
-}
-
-/** Puts the current track's back where it belongs: on the open tile, or (on
- *  a phone) over the whole page. */
-function showStoryContent() {
-  const track = getCurrentTrack();
-  if (!storyOpen || !track) return;
-  const page = storyAsPage();
-  const tile = openTileElement();
-  mosaic.querySelectorAll(".tile.turned").forEach((node) => {
-    if (page || node !== tile || node.dataset.id !== track.id) {
-      node.classList.remove("turned");
-      node.querySelector(".story")?.remove();
-    }
-  });
-  if (page) {
-    if (storyPage.firstElementChild?.dataset.track !== track.id) storyPage.replaceChildren(buildStory(track, { page: true }));
-    if (storyPage.hidden) {
-      storyPage.hidden = false;
-      document.documentElement.classList.add("story-page-open");
-      if (!reducedMotion.matches) {
-        storyPage.animate([{ opacity: 0, transform: "perspective(1400px) rotateY(-70deg) scale(.6)" }, { opacity: 1, transform: "none" }],
-          { duration: 380, easing });
-      }
-    }
-  } else if (tile && tile.dataset.id === track.id && !tile.querySelector(".story")) {
-    tile.append(buildStory(track, { page: false }));
-    tile.classList.add("turned");
-  }
-  storyTrackId = track.id;
-  tuckPlayer();
-}
-
-// The turn itself: the cover rotates edge-on, swaps to its other side, and
-// rotates back. (A clip path rules out a real two-sided 3D card.)
-function turnTile(tile, swap) {
-  if (!tile || reducedMotion.matches) {
-    swap();
-    return;
-  }
-  const half = { duration: 170, fill: "forwards" };
-  tile.animate([{ transform: "perspective(1400px) rotateY(0deg)" }, { transform: "perspective(1400px) rotateY(90deg)" }], { ...half, easing: "ease-in" })
-    .finished.then(() => {
-      swap();
-      tile.animate([{ transform: "perspective(1400px) rotateY(-90deg)" }, { transform: "perspective(1400px) rotateY(0deg)" }], { ...half, easing: "ease-out" })
-        .finished.then((animation) => animation.cancel());
-    });
-}
-
-function openStory(trackId) {
-  // The story belongs to the open cover: Discover on another track opens
-  // that track first, without starting playback.
-  if (trackId && trackId !== getCurrentTrack()?.id) showTrackById(trackId, false);
-  const hadTile = Boolean(openTileElement());
-  renderMosaic();
-  if (storyOpen) return;
-  storyOpen = true;
-  root.classList.add("story-open");
-  setDiscoverExpanded(true);
-  loadTrackStats().then((tracks) => {
-    trackStats = tracks ?? trackStats ?? null;
-  });
-  if (storyAsPage()) {
-    showStoryContent();
-  } else if (hadTile) {
-    revealOpenTile(true);
-    turnTile(openTileElement(), showStoryContent);
-  } else {
-    // Let the cover unfold first, then turn it.
-    setTimeout(() => {
-      revealOpenTile(true);
-      turnTile(openTileElement(), showStoryContent);
-    }, reducedMotion.matches ? 0 : 480);
-  }
-}
-
-function closeStory() {
-  if (!storyOpen) return;
-  storyOpen = false;
-  storyTrackId = null;
-  root.classList.remove("story-open");
-  setDiscoverExpanded(false);
-  if (!storyPage.hidden) {
-    const finish = () => {
-      storyPage.hidden = true;
-      storyPage.replaceChildren();
-      document.documentElement.classList.remove("story-page-open");
-    };
-    if (reducedMotion.matches) finish();
-    else storyPage.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "perspective(1400px) rotateY(70deg) scale(.6)" }],
-      { duration: 260, easing }).finished.then(finish);
-  }
-  const tile = mosaic.querySelector(".tile.turned");
-  turnTile(tile, () => {
-    tile?.classList.remove("turned");
-    tile?.querySelector(".story")?.remove();
-  });
-  tuckPlayer();
 }
 
 async function loadPlaylist() {
@@ -1408,11 +1132,6 @@ function openCurrentDiscover() {
 }
 // A click on the footer (outside the playback controls) toggles Discover.
 function toggleCurrentDiscover() {
-  if (mosaic.isConnected) {
-    if (storyOpen) closeStory();
-    else openCurrentDiscover();
-    return;
-  }
   if (sheet.open && !sheetClosing) closeDiscover();
   else openCurrentDiscover();
 }
@@ -1462,7 +1181,7 @@ sheet.addEventListener("cancel", (event) => {
 });
 sheetBackdrop.addEventListener("click", closeDiscover);
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && (sheet.open || storyOpen)) closeDiscover();
+  if (event.key === "Escape" && sheet.open) closeDiscover();
 });
 
 full.addEventListener("cancel", (event) => {
