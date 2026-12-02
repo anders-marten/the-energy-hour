@@ -599,6 +599,17 @@ export async function renderDirectoryPage(artists, slug = null) {
       transition: transform .45s cubic-bezier(.2,.9,.25,1.05), opacity .3s, --cover-color .6s ease; }
     .player[hidden] { display: none; }
     .player { z-index: 5; }
+    /* Phone: when the track has a story, a grip line in a row of its own
+       above the panel says a swipe up opens it. */
+    .player-grip { display: none; }
+    @media (max-width: 899px) {
+      .player.has-story { height: 146px; padding-top: 30px; }
+      .player.has-story .player-grip { display: block; position: absolute; top: 0; left: 0; right: 0; height: 30px; }
+      .player-grip::before { content: ""; position: absolute; top: 12px; left: 50%; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: rgb(255 255 255 / 45%); }
+      body.story-open .player-grip { visibility: hidden; }
+      body.has-player main > section:last-of-type { padding-bottom: calc(180px + env(safe-area-inset-bottom)); }
+      .back-page .back-scroll { padding-bottom: 180px; }
+    }
     /* While the open tile's controls are on screen the panel waits below the
        bottom edge, and it slides up as soon as they scroll away. */
     .player.tucked { transform: translateY(calc(100% + 32px)); opacity: 0; pointer-events: none;
@@ -668,6 +679,7 @@ export async function renderDirectoryPage(artists, slug = null) {
   </main>
   <section id="story-page" aria-label="Berättelse" hidden></section>
   <footer class="player" id="player" hidden>
+    <div class="player-grip" aria-hidden="true"></div>
     <div class="player-progress"><span class="player-elapsed">0:00</span><span class="player-seek-wrap"><canvas class="player-wave" aria-hidden="true"></canvas><input class="player-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position i spåret" disabled></span><span class="player-length">0:00</span></div>
     <a class="player-now" href="/"><img alt=""><span class="player-title"></span><span class="player-artist"></span></a>
     <div class="player-controls" role="group" aria-label="Uppspelning">

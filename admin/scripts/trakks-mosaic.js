@@ -642,6 +642,32 @@ function boot() {
     if (!drawer.hidden) closeDrawer();
     else closeStory();
   });
+  // Phone: a swipe up on the panel opens the story (the grip line on top
+  // says so). The seek bar keeps its own drags.
+  let lift = null;
+  player.addEventListener("touchstart", (event) => {
+    if (wide.matches || storyOpen || event.touches.length !== 1 || !player.classList.contains("has-story")
+      || event.target.closest(".player-seek")) return;
+    lift = { y: event.touches[0].clientY, x: event.touches[0].clientX };
+  }, { passive: true });
+  player.addEventListener("touchmove", (event) => {
+    if (!lift) return;
+    const dy = event.touches[0].clientY - lift.y;
+    const dx = event.touches[0].clientX - lift.x;
+    if (Math.abs(dx) > Math.abs(dy) || dy > 8) {
+      if (Math.abs(dx) > 8 || dy > 8) lift = null;
+      return;
+    }
+    if (event.cancelable) event.preventDefault();
+    if (dy < -30) {
+      lift = null;
+      openStory();
+    }
+  }, { passive: false });
+  const endLift = () => { lift = null; };
+  player.addEventListener("touchend", endLift);
+  player.addEventListener("touchcancel", endLift);
+
   $(".player-now").addEventListener("click", (event) => {
     // The panel's title opens and closes the story, like on the artist pages;
     // it never leaves the page.
@@ -1011,6 +1037,7 @@ function boot() {
     player.style.setProperty("--accent", track.accent);
     if (track.color) player.style.setProperty("--cover-color", track.color);
     else player.style.removeProperty("--cover-color");
+    player.classList.toggle("has-story", Boolean(track.story || track.lyrics));
     player.hidden = false;
     document.body.classList.add("has-player");
     render(true);
