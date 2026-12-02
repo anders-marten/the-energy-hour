@@ -41,8 +41,15 @@ fi
 
 aws s3 sync dist/assets/ "$destination/assets/" --endpoint-url "$origin" \
   --acl public-read --cache-control 'public,max-age=31536000,immutable' --only-show-errors
+# With TRAKKS_ARTIST_INDEX=directory the artist's page (the root index.html)
+# is published by the Trakks homepage build instead; the track pages and the
+# other files stay with the artist's build.
+own_index=true
+[[ "${TRAKKS_ARTIST_INDEX:-artist}" == directory ]] && own_index=false
+excludes=(--exclude 'assets/*' --exclude content-version.txt)
+[[ "$own_index" == true ]] || excludes+=(--exclude index.html)
 aws s3 cp dist/ "$destination/" --recursive --endpoint-url "$origin" \
-  --acl public-read --exclude 'assets/*' --exclude content-version.txt \
+  --acl public-read "${excludes[@]}" \
   --cache-control 'public,max-age=60' --only-show-errors
 
 purge() {
@@ -62,7 +69,7 @@ verify_page() {
     return 1
   fi
 }
-verify_page dist/index.html ''
+[[ "$own_index" == true ]] && verify_page dist/index.html ''
 while IFS= read -r -d '' track; do
   route=${track#dist/}
   verify_page "$track" "${route%index.html}"

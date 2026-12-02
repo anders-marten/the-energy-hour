@@ -8,6 +8,11 @@
 // Pressing play on a cover unfolds it in place into a big tile with its text,
 // waveform and controls. While that tile's controls are on screen the player
 // panel waits below the bottom edge; when they scroll away it slides up.
+//
+// The same page is every artist's page: with an artist chosen (in the drawer
+// behind the Trakks bar, or from a link) the mosaic shows only their tracks
+// and the address becomes /<artist>/, without loading a new page, so the
+// music keeps playing.
 import { weightedOrder, unitsFor, pack, layout, tileStyle, isNew, waveBars, controlsOnScreen } from "../../src/mosaic.js";
 
 // The same icons as the artist pages (src/app.js).
@@ -32,10 +37,14 @@ function boot() {
   const artists = JSON.parse(document.getElementById("trakks-artists")?.textContent || "[]");
 
   const now = Date.now();
-  const order = weightedOrder(tracks, now);
+  const homeOrder = weightedOrder(tracks, now);
   // The first cover, which the page opens on, is a new release when there is one.
-  const firstNew = order.findIndex((track) => isNew(track, now));
-  if (firstNew > 0) order.unshift(...order.splice(firstNew, 1));
+  const firstNew = homeOrder.findIndex((track) => isNew(track, now));
+  if (firstNew > 0) homeOrder.unshift(...homeOrder.splice(firstNew, 1));
+  // An artist's page shows their tracks newest first, as in their playlist.
+  const orderFor = (slug) => (slug ? tracks.filter((track) => track.artistSlug === slug) : homeOrder);
+  let filter = artists.some((artist) => artist.slug === document.body.dataset.artist) ? document.body.dataset.artist : null;
+  let order = orderFor(filter);
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const audio = new Audio();
   audio.preload = "none";
@@ -52,6 +61,7 @@ function boot() {
   let current = null;
   let lastWidth = 0;
   let dragging = null;
+  let glide = false;
 
   // ---- the mosaic --------------------------------------------------------
 
@@ -119,7 +129,10 @@ function boot() {
     lastWidth = width;
     const units = unitsFor(width);
     const { height, tiles } = layout(pack(order, units, now, current?.id ?? null), width, units);
-    const existing = new Map([...root.children].map((node) => [node.dataset.id, node]));
+    const existing = new Map([...root.children].filter((node) => !node.classList.contains("leaving")).map((node) => [node.dataset.id, node]));
+    // After a change of artist, covers that stay glide, the others fade.
+    const fade = glide && !reducedMotion.matches;
+    glide = false;
     for (const tile of tiles) {
       const { track, open, big } = tile;
       let node = existing.get(track.id);
@@ -134,6 +147,8 @@ function boot() {
           fresh.getBoundingClientRect();
         } else {
           root.append(fresh);
+          if (fade) fresh.animate([{ opacity: 0, transform: "scale(.94)" }, { opacity: 1, transform: "none" }],
+            { duration: 380, delay: 140, easing: "cubic-bezier(.2,.8,.2,1)", fill: "backwards" });
         }
         node = fresh;
       }
@@ -143,7 +158,15 @@ function boot() {
       node.querySelector(".meta").style.cssText =
         `padding:0 ${tile.insets.right}px ${tile.insets.bottom}px ${tile.insets.left}px`;
     }
-    for (const node of existing.values()) node.remove();
+    for (const node of existing.values()) {
+      if (!fade) {
+        node.remove();
+        continue;
+      }
+      node.classList.add("leaving");
+      node.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.86) skewX(-4deg)" }],
+        { duration: 260, easing: "ease-in", fill: "forwards" }).finished.then(() => node.remove(), () => node.remove());
+    }
     root.style.height = `${height}px`;
     syncState();
     showProgress();
@@ -151,14 +174,14 @@ function boot() {
   }
 
   function openTile() {
-    return root.querySelector(".tile.open");
+    return root.querySelector(".tile.open:not(.leaving)");
   }
 
   // ---- state and progress ------------------------------------------------
 
   function syncState() {
     const playing = Boolean(current) && !audio.paused;
-    for (const tile of root.children) {
+    for (const tile of root.querySelectorAll(".tile:not(.leaving)")) {
       const isCurrent = Boolean(current) && tile.dataset.id === current.id;
       const track = tracks.find((item) => item.id === tile.dataset.id);
       const button = tile.querySelector(".play");
@@ -328,19 +351,25 @@ function boot() {
     const scroller = document.createElement("div");
     scroller.className = "back-scroll";
 
+    // The turned cover has a button to turn it back. The phone sheet has only
+    // a grip line: it closes on a swipe down, a tap on the grip or the backdrop.
     const turn = document.createElement("button");
     turn.type = "button";
-    turn.className = "back-turn";
-    turn.innerHTML = `${page ? "Stäng" : "Vänd tillbaka"} ${TURN_ICON}`;
+    turn.className = page ? "back-grip" : "back-turn";
+    if (page) turn.setAttribute("aria-label", "Stäng");
+    else turn.innerHTML = `Vänd tillbaka ${TURN_ICON}`;
     turn.addEventListener("click", closeStory);
 
     const head = document.createElement("div");
     head.className = "back-head";
-    const thumb = document.createElement("img");
-    thumb.className = "back-thumb";
-    thumb.src = track.cover;
-    thumb.alt = "";
-    head.append(thumb);
+    // The phone sheet slides up over the cover it belongs to, so it shows no thumbnail.
+    if (!page) {
+      const thumb = document.createElement("img");
+      thumb.className = "back-thumb";
+      thumb.src = track.cover;
+      thumb.alt = "";
+      head.append(thumb);
+    }
     const titles = document.createElement("div");
     const label = text("span", "artist", track.artist);
     label.insertAdjacentHTML("afterbegin", '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>');
@@ -431,8 +460,6 @@ function boot() {
     });
 
     back.append(turn, scroller);
-    // Phone sheet: a grip line shows it can be swiped down to close.
-    if (page) back.insertAdjacentHTML("afterbegin", '<span class="back-grip" aria-hidden="true"></span>');
     const request = ++storyRequest;
     loadLyrics(track.lyrics).then((value) => {
       if (request !== storyRequest || !value) return;
@@ -568,7 +595,9 @@ function boot() {
     if (event.target === storyPage) closeStory();
   });
   addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeStory();
+    if (event.key !== "Escape") return;
+    if (!drawer.hidden) closeDrawer();
+    else closeStory();
   });
   $(".player-now").addEventListener("click", (event) => {
     // The panel's title opens and closes the story, like on the artist pages;
@@ -577,6 +606,228 @@ function boot() {
     if (!current || !(current.story || current.lyrics)) return;
     if (storyOpen) closeStory();
     else openStory();
+  });
+
+  // ---- artists: the drawer and the switch between pages ------------------
+  // The drawer hides behind the Trakks bar. A tap on the bar or a pull down
+  // opens it; a swipe up, the grip line, the dimmed page or Escape closes it.
+  // Choosing an artist (there, or from any link to an artist's page) changes
+  // the mosaic in place and the address with it.
+
+  const bar = document.querySelector(".bar");
+  const barGrip = bar.querySelector(".bar-grip");
+  const drawer = document.getElementById("artist-drawer");
+  const scrim = document.querySelector(".drawer-scrim");
+  const drawerList = drawer.querySelector(".drawer-list");
+  const chip = bar.querySelector(".bar-chip");
+  const homeTitle = document.body.dataset.homeTitle || document.title;
+  const ease = "cubic-bezier(.22,.61,.36,1)";
+  let pull = null;
+
+  function drawerOffset() {
+    const transform = getComputedStyle(drawer).transform;
+    return transform === "none" ? 0 : new DOMMatrixReadOnly(transform).m42;
+  }
+
+  // Opens or closes the drawer from wherever it is (a pull leaves it partway).
+  function settleDrawer(open) {
+    const wasHidden = drawer.hidden;
+    drawer.hidden = false;
+    let from = wasHidden ? -drawer.offsetHeight : drawerOffset();
+    drawer.getAnimations().forEach((animation) => animation.cancel());
+    scrim.getAnimations().forEach((animation) => animation.cancel());
+    drawer.style.transform = "";
+    scrim.style.opacity = "";
+    if (!open && wasHidden) {
+      drawer.hidden = true;
+      return;
+    }
+    if (open) {
+      scrim.hidden = false;
+      document.documentElement.classList.add("drawer-open");
+      barGrip.setAttribute("aria-expanded", "true");
+      if (!reducedMotion.matches) {
+        drawer.animate([{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 300, easing: ease });
+        scrim.animate([{ opacity: Math.max(0, 1 + from / drawer.offsetHeight) }, { opacity: 1 }], { duration: 300 });
+      }
+      return;
+    }
+    barGrip.setAttribute("aria-expanded", "false");
+    const finish = () => {
+      drawer.hidden = true;
+      scrim.hidden = true;
+      drawer.getAnimations().forEach((animation) => animation.cancel());
+      scrim.getAnimations().forEach((animation) => animation.cancel());
+      document.documentElement.classList.remove("drawer-open");
+    };
+    if (drawer.contains(document.activeElement)) barGrip.focus({ preventScroll: true });
+    if (reducedMotion.matches) {
+      finish();
+      return;
+    }
+    const height = drawer.offsetHeight;
+    drawer.animate([{ transform: `translateY(${from}px)` }, { transform: `translateY(${-height - 8}px)` }], { duration: 260, easing: ease, fill: "forwards" });
+    scrim.animate([{ opacity: Math.max(0, 1 + from / height) }, { opacity: 0 }], { duration: 260, fill: "forwards" }).finished.then(finish);
+  }
+
+  function openDrawer() {
+    if (barGrip.getAttribute("aria-expanded") === "true") return;
+    closeStory();
+    settleDrawer(true);
+    const here = drawerList.querySelector("[aria-current]");
+    here?.scrollIntoView({ block: "nearest" });
+  }
+
+  function closeDrawer() {
+    if (drawer.hidden || barGrip.getAttribute("aria-expanded") === "false") return;
+    settleDrawer(false);
+  }
+
+  bar.addEventListener("click", (event) => {
+    if (event.target.closest(".bar-chip")) return;
+    if (barGrip.getAttribute("aria-expanded") === "true") closeDrawer();
+    else openDrawer();
+  });
+  // The drawer's own Trakks row covers the bar, so a click there closes it too.
+  drawer.querySelector(".drawer-top").addEventListener("click", closeDrawer);
+  drawer.querySelector(".drawer-grip").addEventListener("click", closeDrawer);
+  scrim.addEventListener("click", closeDrawer);
+
+  // Pull the drawer down from the bar; it follows the finger.
+  bar.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1 || !drawer.hidden) return;
+    pull = { y: event.touches[0].clientY, active: false, height: 0 };
+  }, { passive: true });
+  bar.addEventListener("touchmove", (event) => {
+    if (!pull) return;
+    const dy = event.touches[0].clientY - pull.y;
+    if (!pull.active) {
+      if (dy < 8) return;
+      pull.active = true;
+      pull.y = event.touches[0].clientY;
+      closeStory();
+      drawer.hidden = false;
+      scrim.hidden = false;
+      document.documentElement.classList.add("drawer-open");
+      pull.height = drawer.offsetHeight;
+    }
+    if (event.cancelable) event.preventDefault();
+    const offset = Math.min(0, event.touches[0].clientY - pull.y - pull.height);
+    drawer.style.transform = `translateY(${offset}px)`;
+    scrim.style.opacity = String(1 + offset / pull.height);
+  }, { passive: false });
+  const endPull = () => {
+    if (!pull) return;
+    const { active, height } = pull;
+    pull = null;
+    if (!active) return;
+    // Past a third of the way it opens; otherwise it goes back.
+    settleDrawer(drawerOffset() > -height * 2 / 3);
+  };
+  bar.addEventListener("touchend", endPull);
+  bar.addEventListener("touchcancel", endPull);
+
+  // Swipe the drawer up to close it, once its list is scrolled to the end.
+  let push = null;
+  drawer.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1) return;
+    push = { y: event.touches[0].clientY, x: event.touches[0].clientX, active: false };
+  }, { passive: true });
+  drawer.addEventListener("touchmove", (event) => {
+    if (!push) return;
+    const dy = event.touches[0].clientY - push.y;
+    const dx = event.touches[0].clientX - push.x;
+    if (!push.active) {
+      const atEnd = drawerList.scrollTop + drawerList.clientHeight >= drawerList.scrollHeight - 1;
+      if (!atEnd || dy > 0 || Math.abs(dx) > Math.abs(dy)) {
+        if (Math.abs(dy) > 8 || Math.abs(dx) > 8) push = null;
+        return;
+      }
+      if (dy > -8) return;
+      push.active = true;
+      push.y = event.touches[0].clientY;
+    }
+    if (event.cancelable) event.preventDefault();
+    const offset = Math.min(0, event.touches[0].clientY - push.y);
+    drawer.style.transform = `translateY(${offset}px)`;
+    scrim.style.opacity = String(1 + offset / drawer.offsetHeight);
+  }, { passive: false });
+  const endPush = () => {
+    if (!push) return;
+    const { active } = push;
+    push = null;
+    if (active) settleDrawer(drawerOffset() > -60);
+  };
+  drawer.addEventListener("touchend", endPush);
+  drawer.addEventListener("touchcancel", endPush);
+
+  // Shows the chosen artist (or all) in the bar, the head and the lists.
+  function showFilter() {
+    const artist = artists.find((item) => item.slug === filter);
+    document.body.dataset.artist = filter || "";
+    document.title = artist ? `${artist.name} – Trakks` : homeTitle;
+    bar.querySelector(".bar-count").hidden = Boolean(artist);
+    chip.hidden = !artist;
+    chip.querySelector("span").textContent = artist?.name || "";
+    chip.setAttribute("aria-label", artist ? `${artist.name}: visa alla artister` : "Visa alla artister");
+    for (const head of document.querySelectorAll(".artist-head")) {
+      const show = head.dataset.artist === filter;
+      if (show && head.hidden && !reducedMotion.matches) {
+        head.hidden = false;
+        head.animate([{ opacity: 0, transform: "translateY(-12px)" }, { opacity: 1, transform: "none" }], { duration: 360, easing: ease });
+      }
+      head.hidden = !show;
+    }
+    for (const row of drawerList.querySelectorAll(".drawer-row")) {
+      if ((row.dataset.artist || null) === filter) row.setAttribute("aria-current", "page");
+      else row.removeAttribute("aria-current");
+    }
+    drawerList.querySelector(".drawer-home").hidden = !artist;
+    for (const item of document.querySelectorAll(".artists li")) item.hidden = (item.dataset.artist || null) === filter;
+    const heading = document.getElementById("artists-heading");
+    if (heading) heading.textContent = artist ? "Fler artister på Trakks" : "Artister";
+    for (const part of document.querySelectorAll(".catalog-artist")) part.hidden = Boolean(artist) && part.dataset.artist !== filter;
+    const catalogHeading = document.getElementById("catalog-heading");
+    if (catalogHeading) catalogHeading.textContent = artist ? "Spår" : "Alla spår";
+  }
+
+  function setFilter(slug, remember) {
+    closeDrawer();
+    if (slug === filter) return;
+    closeStory();
+    filter = slug;
+    order = orderFor(slug);
+    if (remember) history.pushState({ artist: slug }, "", slug ? `/${slug}/` : "/");
+    showFilter();
+    scrollTo({ top: 0 });
+    glide = true;
+    // The playing track goes on. Otherwise the page opens on its first cover.
+    if (current && (order.includes(current) || !audio.paused)) render(true);
+    else start(order[0], false);
+    tuck();
+  }
+
+  // The artist a path on this site points to: null for the homepage,
+  // undefined for anything else.
+  function artistAt(path) {
+    if (path === "/" || path === "/index.html") return null;
+    const slug = /^\/([a-z0-9]+(?:-[a-z0-9]+)*)\/(?:index\.html)?$/.exec(path)?.[1];
+    return artists.some((artist) => artist.slug === slug) ? slug : undefined;
+  }
+
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest("a[href]");
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target) return;
+    const url = new URL(link.href);
+    if (url.origin !== location.origin || url.search || url.hash) return;
+    const slug = artistAt(url.pathname);
+    if (slug === undefined) return;
+    event.preventDefault();
+    setFilter(slug, true);
+  });
+  addEventListener("popstate", () => {
+    const slug = artistAt(location.pathname);
+    setFilter(slug === undefined ? null : slug, false);
   });
 
   // ---- playback ----------------------------------------------------------

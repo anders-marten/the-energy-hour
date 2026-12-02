@@ -514,6 +514,9 @@ jobs:
           AWS_DEFAULT_REGION: fr-par
           BUNNY_API_KEY: ${{ secrets.BUNNY_API_KEY }}
           ARTIST: ${{ matrix.artist }}
+          # With the directory on, the artist's page comes from the homepage
+          # build (publish-trakks-directory), not from the artist's own build.
+          TRAKKS_ARTIST_INDEX: ${{ vars.TRAKKS_DIRECTORY_ENABLED == 'true' && 'directory' || 'artist' }}
         run: bash deploy/trakks-pilot/publish-artist.sh
 
   build-trakks-directory:
@@ -603,6 +606,27 @@ jobs:
             publish "$icon" 'image/png' 'public,max-age=86400'
           done
           publish og-image.jpg 'image/jpeg' 'public,max-age=86400'
+          # Each artist's page at trakks.org/<slug>/ is the homepage with that
+          # artist chosen. It replaces the root page of the artist's own build,
+          # which publish-artist.sh leaves out while the directory is enabled.
+          for page in "$dir"/*/index.html; do
+            slug=$(basename "$(dirname "$page")")
+            [[ "$slug" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || { echo "Invalid artist page $slug" >&2; exit 1; }
+            url="https://trakks.org/$slug/"
+            status=$(curl -sS --max-time 15 -o "$live" -w '%{http_code}' "$url")
+            if [ "$status" = 200 ] && cmp -s "$page" "$live"; then echo "$slug/ is current."; continue; fi
+            aws --endpoint-url https://s3.fr-par.scw.cloud s3api put-object \
+              --bucket trakks-and134-hjalmar-pilot --key "published/$slug/index.html" --body "$page" \
+              --acl public-read --content-type 'text/html; charset=utf-8' --cache-control 'public,max-age=60' >/dev/null
+            for purge in "$url" "${url}index.html"; do
+              printf 'AccessKey: %s\n' "$BUNNY_API_KEY" |
+                curl -fsS --max-time 30 --header @- --request POST --get \
+                  --data-urlencode "url=$purge" --data-urlencode 'async=false' https://api.bunny.net/purge
+            done
+            curl -fsS --max-time 15 "$url" -o "$live"
+            cmp "$page" "$live"
+            echo "Published $slug/."
+          done
           publish index.html 'text/html; charset=utf-8' 'public,max-age=60'
           curl -fsS --max-time 15 https://trakks.org/ -o "$live"
           cmp "$dir/index.html" "$live"

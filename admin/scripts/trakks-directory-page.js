@@ -76,7 +76,7 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       id,
       title,
       artist: artist.name,
-      href: `${artist.href}?track=${encodeURIComponent(id)}`,
+      href: `${artist.site || artist.href}?track=${encodeURIComponent(id)}`,
       cover,
       audio,
       duration: typeof item.duration === "number" && item.duration > 0 ? Math.round(item.duration) : 0,
@@ -92,7 +92,7 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       // The track's own page (built with the artist's site) for search
       // engines and AI assistants; new tracks fall back to the artist page.
       page: typeof item.slug === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.slug)
-        ? new URL(`tracks/${item.slug}/`, new URL(artist.href, SITE)).href
+        ? new URL(`tracks/${item.slug}/`, new URL(artist.site || artist.href, SITE)).href
         : new URL(`${artist.href}?track=${encodeURIComponent(id)}`, SITE).href,
       // The energy curve drawn as the player's waveform, the cover colour the
       // player glows in, and the artist's accent for the play buttons: the
@@ -160,7 +160,11 @@ export function homeSchema(artists) {
 
 /** The files published next to the homepage at the root of trakks.org. */
 export function renderSiteFiles(artists, today = new Date().toISOString().slice(0, 10)) {
-  const onTrakks = artists.filter((artist) => absolute(artist.href).startsWith(SITE) && absolute(artist.href) !== SITE);
+  // Every artist has a page on trakks.org (rendered with the homepage). Their
+  // own sites, with track pages, sitemap and llms.txt, are listed where they
+  // are published on trakks.org.
+  const siteOf = (artist) => absolute(artist.site || artist.href);
+  const sitesOnTrakks = artists.filter((artist) => siteOf(artist).startsWith(SITE) && siteOf(artist) !== SITE);
   const manifest = {
     name: "Trakks", short_name: "Trakks", description: homeDescription(artists), lang: "sv",
     id: "/", start_url: "/", scope: "/", display: "standalone",
@@ -172,8 +176,8 @@ export function renderSiteFiles(artists, today = new Date().toISOString().slice(
     ]
   };
   const robots = ["User-agent: *", "Allow: /", "", `Sitemap: ${SITE}sitemap.xml`,
-    ...onTrakks.map((artist) => `Sitemap: ${absolute(artist.href)}sitemap.xml`), ""].join("\n");
-  const urls = [SITE, ...onTrakks.map((artist) => absolute(artist.href))];
+    ...sitesOnTrakks.map((artist) => `Sitemap: ${siteOf(artist)}sitemap.xml`), ""].join("\n");
+  const urls = [SITE, ...artists.map((artist) => absolute(artist.href)).filter((url) => url.startsWith(SITE) && url !== SITE)];
   const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map((url) => `  <url><loc>${escape(url)}</loc><lastmod>${today}</lastmod></url>`).join("\n")}
@@ -189,7 +193,7 @@ ${urls.map((url) => `  <url><loc>${escape(url)}</loc><lastmod>${today}</lastmod>
     "",
     "## Artister",
     "",
-    ...artists.map((artist) => `- [${md(artist.name)}](${absolute(artist.href)}) (${artist.tracks?.length || 0} spår): ${md(firstParagraph(artist) || "Artist på Trakks")}. Mer: ${absolute(artist.href)}llms.txt`.replace(/([.!?])\. Mer:/, "$1 Mer:")),
+    ...artists.map((artist) => `- [${md(artist.name)}](${absolute(artist.href)}) (${artist.tracks?.length || 0} spår): ${md(firstParagraph(artist) || "Artist på Trakks")}. Mer: ${siteOf(artist)}llms.txt`.replace(/([.!?])\. Mer:/, "$1 Mer:")),
     "",
     "## Spår",
     ...artists.flatMap((artist) => ["", `### ${md(artist.name)}`, "",
@@ -222,24 +226,103 @@ const fontFaces = [
 /** JSON for a <script type="application/json"> block. */
 const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
 
-export async function renderDirectoryPage(artists) {
-  const tracks = artists.flatMap((artist) => artist.tracks || []);
+/** What search engines and link previews show for an artist's page. */
+export function artistDescription(artist) {
+  const count = artist.tracks?.length || 0;
+  const about = firstParagraph(artist);
+  const short = about.length > 160 ? `${about.slice(0, 157).replace(/\s+\S*$/, "")}…` : about;
+  return `Lyssna på ${artist.name} på Trakks: ${count} ${count === 1 ? "spår" : "spår"} med berättelser och låttexter.${short ? ` ${short}` : ""}`;
+}
+
+/** Structured data for an artist's page: the page, the artist and its tracks. */
+export function artistSchema(artist) {
+  const url = absolute(artist.href);
+  const id = `${url}#artist`;
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "WebSite", "@id": `${SITE}#website`, url: SITE, name: "Trakks", inLanguage: "sv" },
+      {
+        "@type": "ProfilePage", "@id": `${url}#webpage`, url, name: `${artist.name} – Trakks`, inLanguage: "sv",
+        isPartOf: { "@id": `${SITE}#website` }, mainEntity: { "@id": id },
+        breadcrumb: { "@type": "BreadcrumbList", itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Trakks", item: SITE },
+          { "@type": "ListItem", position: 2, name: artist.name, item: url }
+        ] }
+      },
+      {
+        "@type": "MusicGroup", "@id": id, name: artist.name, url, description: firstParagraph(artist) || undefined,
+        track: (artist.tracks || []).map((track) => ({ "@id": `${track.page}#recording` }))
+      },
+      ...(artist.tracks || []).map((track) => ({
+        "@type": "MusicRecording", "@id": `${track.page}#recording`, name: track.title, url: track.page,
+        byArtist: { "@id": id }, image: track.cover, duration: isoDuration(track.duration),
+        datePublished: track.date || undefined, description: track.teaser || undefined
+      }))
+    ]
+  };
+}
+
+const HOME_TITLE = "Trakks – upptäck artisterna och spela deras musik";
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const latestDate = (artist) => (artist.tracks || []).reduce((latest, track) => (track.date || "") > latest ? track.date : latest, "");
+const WORDMARK = '<span>Trakks</span><span aria-hidden="true">Trakks</span>';
+
+/**
+ * The homepage, or with `slug` the page of one artist. Both are the same
+ * page: every artist's tracks are embedded, and the script switches between
+ * them in place (see trakks-mosaic.js), so the music keeps playing.
+ */
+export async function renderDirectoryPage(artists, slug = null) {
+  const current = slug ? artists.find((artist) => artist.slug === slug) : null;
+  if (slug && !current) throw new Error("Unknown artist: " + slug);
+  // The artist drawer and lists start with whoever released last.
+  const sorted = [...artists].sort((a, b) => latestDate(b).localeCompare(latestDate(a)));
+  const tracks = sorted.flatMap((artist) => artist.tracks || []);
   // The artist card on the back of a cover.
-  const artistCards = artists.map(({ slug, name, tagline, bio, href, tracks: own = [] }) => ({
+  const artistCards = sorted.map(({ slug, name, href, tracks: own = [], ...artist }) => ({
     slug, name, href, count: own.length,
-    about: (bio?.split(/\r?\n\s*\r?\n/, 1)[0] || tagline || "").trim().slice(0, 600)
+    about: firstParagraph({ ...artist }).slice(0, 600)
   }));
-  const artistItems = artists.map(({ name, tagline, bio, href }) => {
-    const description = tagline || bio?.split(/\r?\n\s*\r?\n/, 1)[0];
-    return `<li><a href="${escape(href)}"><span class="name">${escape(name)}</span>` +
-      `${description ? `<span class="about">${escape(description)}</span>` : ""}</a></li>`;
+  const totals = `${count(tracks.length, "spår", "spår")} · ${count(artists.length, "artist", "artister")}`;
+  const url = current ? absolute(current.href) : SITE;
+  const description = current ? artistDescription(current) : homeDescription(artists);
+  const title = current ? `${current.name} – Trakks` : HOME_TITLE;
+  const image = current?.tracks?.[0]?.cover || `${SITE}og-image.jpg`;
+  const schema = current ? artistSchema(current) : homeSchema(sorted);
+  const hidden = (show) => (show ? "" : " hidden");
+  const cover = (track) => `<img src="${escape(track.cover)}" alt="" loading="lazy" decoding="async">`;
+
+  // The drawer behind the Trakks bar: every artist with a few covers, the
+  // number of tracks, the latest one and the start of their text.
+  const drawerRows = sorted.map((artist) => {
+    const own = artist.tracks || [];
+    const about = firstParagraph(artist);
+    return `<li><a class="drawer-row" href="${escape(artist.href)}" data-artist="${escape(artist.slug)}"${artist === current ? ' aria-current="page"' : ""}>` +
+      `<span class="stack">${own.slice(0, 3).map(cover).join("")}</span>` +
+      `<span class="drawer-text"><b>${escape(artist.name)}</b><span class="drawer-sub">${escape(count(own.length, "spår", "spår"))}${own[0] ? ` · senast ${escape(own[0].title)}` : ""}</span>` +
+      `${about ? `<span class="drawer-about">${escape(about)}</span>` : ""}</span><span class="drawer-go" aria-hidden="true"></span></a></li>`;
+  }).join("\n      ");
+  // The head of an artist's page. All are in the page, the current one shown.
+  const heads = sorted.map((artist) => {
+    const own = artist.tracks || [];
+    const about = firstParagraph(artist);
+    const tag = artist === current ? "h1" : "h2";
+    return `<section class="artist-head" data-artist="${escape(artist.slug)}" style="--cover-color:${own[0]?.color || "#26222d"}"${hidden(artist === current)}>
+      <p class="artist-eyebrow">Artist på Trakks</p>
+      <${tag} class="artist-name">${escape(artist.name)}</${tag}>
+      ${about ? `<p class="artist-about">${escape(about)}</p>` : ""}
+      <p class="artist-stats">${escape(count(own.length, "spår", "spår"))}${own[0] ? ` · senast ${escape(own[0].title)}` : ""}</p>
+    </section>`;
+  }).join("\n    ");
+  const artistItems = sorted.map((artist) => {
+    const about = artist.tagline || firstParagraph(artist);
+    return `<li data-artist="${escape(artist.slug)}"${hidden(artist !== current)}><a href="${escape(artist.href)}"><span class="name">${escape(artist.name)}</span>` +
+      `${about ? `<span class="about">${escape(about)}</span>` : ""}</a></li>`;
   }).join("\n        ");
-  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  const description = homeDescription(artists);
-  const title = "Trakks – upptäck artisterna och spela deras musik";
   // A plain index of every track, linking to its own page: readable without
   // JavaScript and by search engines and AI assistants.
-  const catalog = artists.filter((artist) => artist.tracks?.length).map((artist) => `<section class="catalog-artist">
+  const catalog = sorted.filter((artist) => artist.tracks?.length).map((artist) => `<section class="catalog-artist" data-artist="${escape(artist.slug)}"${hidden(!current || artist === current)}>
         <h3><a href="${escape(artist.href)}">${escape(artist.name)}</a></h3>
         <ol>
           ${artist.tracks.map((track) => `<li><a href="${escape(track.page)}">${escape(track.title)}</a>${track.teaser ? ` <span>${escape(track.teaser)}</span>` : ""}</li>`).join("\n          ")}
@@ -253,7 +336,7 @@ export async function renderDirectoryPage(artists) {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="${escape(description)}">
   <meta name="theme-color" content="#000000">
-  <link rel="canonical" href="${SITE}">
+  <link rel="canonical" href="${escape(url)}">
   <title>${escape(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/favicon-snitt-t-32.png" sizes="32x32" type="image/png">
@@ -265,22 +348,22 @@ export async function renderDirectoryPage(artists) {
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Trakks">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta property="og:type" content="website">
+  <meta property="og:type" content="${current ? "profile" : "website"}">
   <meta property="og:site_name" content="Trakks">
   <meta property="og:locale" content="sv_SE">
-  <meta property="og:url" content="${SITE}">
+  <meta property="og:url" content="${escape(url)}">
   <meta property="og:title" content="${escape(title)}">
   <meta property="og:description" content="${escape(description)}">
-  <meta property="og:image" content="${SITE}og-image.jpg">
-  <meta property="og:image:width" content="1200">
+  <meta property="og:image" content="${escape(image)}">
+  ${current ? "" : `<meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Trakks: omslag från artisternas spår">
-  <meta name="twitter:card" content="summary_large_image">
+  `}<meta property="og:image:alt" content="${escape(current ? `Omslag: ${current.tracks?.[0]?.title || current.name}` : "Trakks: omslag från artisternas spår")}">
+  <meta name="twitter:card" content="${current ? "summary" : "summary_large_image"}">
   <meta name="twitter:title" content="${escape(title)}">
   <meta name="twitter:description" content="${escape(description)}">
-  <meta name="twitter:image" content="${SITE}og-image.jpg">
+  <meta name="twitter:image" content="${escape(image)}">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Trakks för AI-assistenter">
-  <script type="application/ld+json">${scriptJson(homeSchema(artists))}</script>
+  <script type="application/ld+json">${scriptJson(schema)}</script>
   <style>
     :root { color-scheme: dark; --ink: #f8f5ef; --muted: #c1bbc4; --panel: #26222d; --panel-edge: #4a4453; --rule: #39343e;
       --display: "Bricolage Grotesque", "Inter", system-ui, sans-serif;
@@ -298,15 +381,68 @@ export async function renderDirectoryPage(artists) {
     body { margin: 0; }
     a { color: inherit; }
     :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    /* The Trakks bar. The artist drawer hides behind it: a tap on the bar or
+       a pull down opens it, which the grip line under the bar hints at. */
     .bar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-      min-height: 54px; padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+      min-height: 54px; padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left));
+      border-bottom: 1px solid rgb(255 255 255 / 14%); border-radius: 0 0 20px 20px; cursor: pointer; touch-action: none; user-select: none;
       background: rgb(0 0 0 / 72%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-    .bar h1 { font-size: 1.85rem; }
-    .bar p { margin: 0; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .bar .wordmark { font-size: 1.85rem; }
+    .bar-count { margin: 0; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .bar-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 6px 0 13px; border-radius: 999px;
+      background: rgb(255 167 51 / 15%); color: #ffa733; font-size: .8rem; font-weight: 700; text-decoration: none; }
+    .bar-chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bar-chip svg { flex: 0 0 auto; width: 20px; height: 20px; padding: 4px; box-sizing: border-box; border-radius: 50%; background: rgb(255 167 51 / 22%); }
+    .bar-chip[hidden], .bar-count[hidden] { display: none; }
+    .bar-grip, .drawer-grip { position: absolute; left: 50%; bottom: 0; width: 88px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; transform: translateX(-50%); }
+    .bar-grip::before, .drawer-grip::before { content: ""; position: absolute; left: 24px; bottom: 6px; width: 40px; height: 4px; border-radius: 2px; background: rgb(255 255 255 / 40%); }
+    /* The artist drawer, pulled down over the bar. */
+    .drawer-scrim { position: fixed; inset: 0; z-index: 7; background: rgb(0 0 0 / 55%); }
+    .drawer { position: fixed; z-index: 8; top: 0; left: 0; right: 0; max-width: 640px; max-height: 84dvh; margin: 0 auto; box-sizing: border-box;
+      display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); background: #1c1921;
+      border: 1px solid rgb(255 255 255 / 12%); border-top: 0; border-radius: 0 0 24px 24px; box-shadow: 0 24px 48px -12px #000; touch-action: pan-y; }
+    .drawer[hidden], .drawer-scrim[hidden] { display: none; }
+    @media (max-width: 640px) { .drawer { border-left: 0; border-right: 0; } }
+    .drawer-top { cursor: pointer; user-select: none; display: flex; align-items: center; justify-content: space-between; min-height: 54px; padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+    .drawer-top .wordmark { font-size: 1.85rem; }
+    .drawer-count { font-size: .75rem; color: var(--muted); }
+    .drawer-label { display: flex; justify-content: space-between; margin: 4px 0 6px; padding: 0 16px; color: var(--muted); font-size: .65rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+    .drawer-list { list-style: none; margin: 0; padding: 0 10px 30px; overflow-y: auto; overscroll-behavior: contain; }
+    .drawer-list li + li { border-top: 1px solid rgb(255 255 255 / 7%); }
+    .drawer-list li[hidden] { display: none; }
+    .drawer-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) 18px; gap: 14px; align-items: center; padding: 12px 8px; border-radius: 14px; text-decoration: none; }
+    @media (hover: hover) { .drawer-row:hover { background: rgb(255 255 255 / 6%); } }
+    .drawer-row[aria-current] { background: rgb(255 167 51 / 10%); }
+    .drawer-row[aria-current] b, .drawer-row[aria-current] .drawer-go { color: #ffa733; }
+    .drawer-text { display: grid; gap: 2px; min-width: 0; }
+    .drawer-text b { font-family: var(--display); font-size: 1.12rem; font-weight: 750; line-height: 1.1; }
+    .drawer-sub { font-size: .75rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .drawer-about { margin-top: 3px; font-size: .8rem; line-height: 1.35; color: #d9d3ca; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .drawer-go { color: var(--muted); font-size: 1.1rem; text-align: center; }
+    .drawer-go::before { content: "›"; }
+    .drawer-row[aria-current] .drawer-go::before { content: "✓"; font-size: .9rem; }
+    .stack { position: relative; width: 84px; height: 60px; }
+    .stack img { position: absolute; top: 0; width: 44px; height: 60px; object-fit: cover; clip-path: polygon(18% 0, 100% 0, 82% 100%, 0 100%); }
+    .stack img:nth-child(2) { left: 20px; }
+    .stack img:nth-child(3) { left: 40px; }
+    .stack-mark { display: grid; place-items: center; }
+    .stack-mark .wordmark { font-size: 1.2rem; }
+    html.drawer-open, html.drawer-open body { overflow: hidden; }
+    /* The head of an artist's page, glowing in the colour of the latest cover. */
+    .artist-head { position: relative; isolation: isolate; display: grid; gap: 8px; margin-top: -20px;
+      padding: 44px max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left)); }
+    .artist-head::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+      background: radial-gradient(110% 120% at 12% 0%, var(--cover-color) 0%, transparent 72%); opacity: .9; }
+    .artist-head[hidden] { display: none; }
+    .artist-eyebrow { margin: 0; color: #ffa733; font-size: .7rem; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; }
+    .artist-name { margin: 0; font: 800 clamp(2.5rem, 8vw, 4.8rem)/.92 var(--display); letter-spacing: -.045em; overflow-wrap: anywhere; }
+    .artist-about { margin: 4px 0 0; max-width: 60ch; color: #e4ddd6; line-height: 1.5; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+    .artist-stats { margin: 0; color: var(--muted); font-size: .8rem; }
     #mosaic { position: relative; overflow: hidden; transition: height .45s cubic-bezier(.2,.8,.2,1); }
     .tile { position: absolute; overflow: hidden; background: #111; cursor: pointer;
       transition: left .45s cubic-bezier(.2,.8,.2,1), top .45s cubic-bezier(.2,.8,.2,1), width .45s cubic-bezier(.2,.8,.2,1),
         height .45s cubic-bezier(.2,.8,.2,1), clip-path .45s cubic-bezier(.2,.8,.2,1); }
+    .tile.leaving { pointer-events: none; }
     .tile > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .5s cubic-bezier(.2,.7,.2,1); }
     .tile::after { content: ""; position: absolute; inset: 0; pointer-events: none;
       background: linear-gradient(to top, rgb(0 0 0 / 82%) 0, rgb(0 0 0 / 35%) 34%, transparent 58%); }
@@ -397,8 +533,8 @@ export async function renderDirectoryPage(artists) {
     .back.back-page { inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
       height: calc(100dvh - 64px - env(safe-area-inset-top)); max-width: 640px; margin: 0 auto; border: 1px solid var(--panel-edge); border-radius: 22px; }
     .back-page .back-scroll { padding: 30px 20px 150px; }
-    .back-grip { position: absolute; top: 8px; left: 50%; z-index: 2; width: 44px; height: 5px; border-radius: 3px; background: rgb(255 255 255 / 45%); transform: translateX(-50%); }
-    .back-page .back-turn { top: 18px; }
+    .back-grip { position: absolute; top: 0; left: 50%; z-index: 2; width: 88px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; transform: translateX(-50%); }
+    .back-grip::before { content: ""; position: absolute; top: 8px; left: 22px; width: 44px; height: 5px; border-radius: 3px; background: rgb(255 255 255 / 45%); }
     .back-page { touch-action: pan-y; }
     .back-page .back-title { font-size: 2rem; }
     html.story-page-open, html.story-page-open body { overflow: hidden; }
@@ -407,6 +543,7 @@ export async function renderDirectoryPage(artists) {
     .artists { padding: 40px max(16px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
     body.has-player main > section:last-of-type { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
     .artists h2 { margin: 0 0 12px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+    .artists li[hidden], .catalog-artist[hidden] { display: none; }
     .artists ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
     .artists li a { display: grid; padding: 10px 16px; border: 1px solid var(--rule); border-radius: 14px; text-decoration: none; }
     .artists .name { font-family: var(--display); font-weight: 750; }
@@ -468,21 +605,35 @@ export async function renderDirectoryPage(artists) {
     @media (prefers-reduced-motion: reduce) { .tile, .tile > img, #mosaic, .player, .player.tucked { transition: none; } .playing .eq i { animation: none; height: 8px; } }
   </style>
 </head>
-<body>
+<body data-artist="${escape(current?.slug || "")}" data-home-title="${escape(HOME_TITLE)}">
   <header class="bar">
-    <h1 class="wordmark"><span>Trakks</span><span aria-hidden="true">Trakks</span></h1>
-    <p>${escape(count(tracks.length, "spår", "spår"))} · ${escape(count(artists.length, "artist", "artister"))}</p>
+    <${current ? "p" : "h1"} class="wordmark">${WORDMARK}</${current ? "p" : "h1"}>
+    <p class="bar-count"${hidden(!current)}>${escape(totals)}</p>
+    <a class="bar-chip" href="/"${hidden(current)} aria-label="${escape(current ? `${current.name}: visa alla artister` : "Visa alla artister")}"><span>${escape(current?.name || "")}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></a>
+    <button class="bar-grip" type="button" aria-controls="artist-drawer" aria-expanded="false" aria-label="Visa artister"></button>
   </header>
+  <div class="drawer-scrim" hidden></div>
+  <nav class="drawer" id="artist-drawer" aria-label="Artister" hidden>
+    <div class="drawer-top"><span class="wordmark" aria-hidden="true">${WORDMARK}</span><span class="drawer-count">${escape(totals)}</span></div>
+    <p class="drawer-label"><span>Artister</span><span>Senast släppt först</span></p>
+    <ul class="drawer-list">
+      <li class="drawer-home"${hidden(current)}><a class="drawer-row" href="/" data-artist=""><span class="stack stack-mark"><span class="wordmark">${WORDMARK}</span></span><span class="drawer-text"><b>Alla artister</b><span class="drawer-sub">${escape(totals)}</span></span><span class="drawer-go" aria-hidden="true"></span></a></li>
+      ${drawerRows}
+    </ul>
+    <button class="drawer-grip" type="button" aria-label="Stäng artister"></button>
+  </nav>
   <main>
-    <div id="mosaic" aria-label="Spår från artisterna"></div>
+    ${heads}
+    <div id="mosaic" aria-label="Spår"></div>
     <section class="artists" aria-labelledby="artists-heading">
-      <h2 id="artists-heading">Artister</h2>
+      <h2 id="artists-heading">${current ? "Fler artister på Trakks" : "Artister"}</h2>
       ${artists.length ? `<ul>
+        <li data-artist=""${hidden(current)}><a href="/"><span class="name">Alla artister</span><span class="about">${escape(totals)}</span></a></li>
         ${artistItems}
       </ul>` : "<p>Här visas artisterna när deras musik är publicerad.</p>"}
     </section>
     ${catalog ? `<section class="catalog" aria-labelledby="catalog-heading">
-      <h2 id="catalog-heading">Alla spår</h2>
+      <h2 id="catalog-heading">${current ? "Spår" : "Alla spår"}</h2>
       ${catalog}
     </section>` : ""}
   </main>

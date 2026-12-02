@@ -290,3 +290,42 @@ test("every home asset and font the build copies exists, and the page loads the 
   assert.match(html, /<h1 class="wordmark"><span>Trakks<\/span><span aria-hidden="true">Trakks<\/span><\/h1>/);
   assert.doesNotMatch(html, /fonts\.googleapis|Georgia/, "no third-party fonts and no Georgia");
 });
+
+test("an artist's page is the homepage with that artist chosen", async () => {
+  const { artistSchema, renderSiteFiles } = await import("../scripts/trakks-directory-page.js");
+  const teh = { slug: "the-energy-hour", name: "The Energy Hour", bio: "From outer space.\n\nMore.",
+    href: "/the-energy-hour/", site: "https://the-energy-hour.com/" };
+  teh.tracks = normalizeTracks([{ id: "1", slug: "tokyo", title: "Tokyo", cover: `${MEDIA}/t.jpg`, audio: `${MEDIA}/t.m4a`, release: { date: "2026-11-28" } }], teh, MEDIA);
+  const funkma = { slug: "funkma", name: "FUNKMA", tagline: "Funk", href: "/funkma/", site: "/funkma/" };
+  funkma.tracks = normalizeTracks([{ id: "2", slug: "t-funk", title: "T Funk", cover: `${MEDIA}/f.jpg`, audio: `${MEDIA}/f.m4a`, release: { date: "2026-10-01" } }], funkma, MEDIA);
+  const artists = [funkma, teh];
+
+  assert.equal(teh.tracks[0].page, "https://the-energy-hour.com/tracks/tokyo/", "track pages stay where the artist's site is published");
+  const html = await renderDirectoryPage(artists, "the-energy-hour");
+  assert.match(html, /<link rel="canonical" href="https:\/\/trakks.org\/the-energy-hour\/">/);
+  assert.match(html, /<title>The Energy Hour – Trakks<\/title>/);
+  assert.match(html, /<body data-artist="the-energy-hour"/);
+  assert.match(html, /<h1 class="artist-name">The Energy Hour<\/h1>/, "the artist's name is the page heading");
+  assert.match(html, /<p class="wordmark">/, "the wordmark is not a second h1");
+  assert.match(html, /<a class="bar-chip" href="\/" aria-label="The Energy Hour: visa alla artister"><span>The Energy Hour<\/span>/);
+  assert.match(html, /<a class="drawer-row" href="\/the-energy-hour\/" data-artist="the-energy-hour" aria-current="page">/);
+  assert.match(html, /<section class="catalog-artist" data-artist="funkma" hidden>/, "other artists' tracks are hidden");
+  assert.match(html, /<section class="catalog-artist" data-artist="the-energy-hour">/);
+  assert.ok(html.indexOf('data-artist="the-energy-hour"', html.indexOf("drawer-list")) < html.indexOf('data-artist="funkma"', html.indexOf("drawer-list")),
+    "the drawer lists whoever released last first");
+  await assert.rejects(renderDirectoryPage(artists, "nobody"), /Unknown artist/);
+
+  const home = await renderDirectoryPage(artists);
+  assert.match(home, /<body data-artist=""/);
+  assert.match(home, /<a class="bar-chip" href="\/" hidden/);
+  assert.match(home, /<li class="drawer-home" hidden>/);
+
+  const schema = artistSchema(teh);
+  assert.deepEqual([...new Set(schema["@graph"].map((node) => node["@type"]))], ["WebSite", "ProfilePage", "MusicGroup", "MusicRecording"]);
+  assert.equal(schema["@graph"][2].url, "https://trakks.org/the-energy-hour/");
+
+  const files = renderSiteFiles(artists, "2026-12-01");
+  assert.match(files["sitemap.xml"], /<loc>https:\/\/trakks.org\/the-energy-hour\/<\/loc>/, "every artist page is in the sitemap");
+  assert.doesNotMatch(files["robots.txt"], /trakks.org\/the-energy-hour\/sitemap/, "a site not yet on trakks.org has no sitemap there");
+  assert.match(files["llms.txt"], /Mer: https:\/\/the-energy-hour.com\/llms.txt/);
+});

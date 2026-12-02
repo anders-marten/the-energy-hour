@@ -45,12 +45,20 @@ const artists = (await Promise.all(profiles.map(async (profile) => {
   if (!response.ok || !/^[a-f0-9]{64}$/.test((await response.text()).trim())) {
     throw new Error(`Invalid publication marker for ${slug} (HTTP ${response.status})`);
   }
-  const artist = { ...profile, href: legacy ? `${legacyOrigin}/` : path, accent: await accentFor(profile) };
+  // Every artist's page is on trakks.org, rendered with the homepage. Their
+  // own site (track pages, sitemap, llms.txt) is where it is published: The
+  // Energy Hour's is still on its old domain.
+  const artist = { ...profile, href: `/${slug}/`, site: legacy ? `${legacyOrigin}/` : path, accent: await accentFor(profile) };
   return { ...artist, tracks: await fetchArtistTracks(artist, mediaOrigin) };
 }))).filter(Boolean);
 
 await mkdir(output, { recursive: true });
 await writeFile(join(output, "index.html"), await renderDirectoryPage(artists));
+// The same page for each artist, at trakks.org/<slug>/.
+for (const artist of artists) {
+  await mkdir(join(output, artist.slug), { recursive: true });
+  await writeFile(join(output, artist.slug, "index.html"), await renderDirectoryPage(artists, artist.slug));
+}
 // Next to the page at the root of trakks.org: the web app manifest, robots,
 // sitemap and llms.txt, and the icons and share image (admin/trakks-home).
 for (const [name, content] of Object.entries(renderSiteFiles(artists))) await writeFile(join(output, name), content);
