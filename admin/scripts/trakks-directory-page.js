@@ -568,7 +568,9 @@ export async function renderDirectoryPage(artists, slug = null) {
     .back-page .back-head { padding-right: 0; }
     .back-head > div { flex: 1; min-width: 0; }
     html.story-page-open, html.story-page-open body { overflow: hidden; }
-    .open .play { width: 56px; height: 56px; }
+    /* The open cover's play button sits on the waveform's line: its middle
+       level with the middle of the 32px progress row. */
+    .open .play { width: 56px; height: 56px; margin-bottom: -12px; }
     .open .play svg { width: 22px; height: 22px; }
     .artists { padding: 40px max(16px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
     body.has-player main > section:last-of-type { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
