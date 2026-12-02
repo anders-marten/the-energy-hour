@@ -405,18 +405,6 @@ function boot() {
     head.append(titles);
     scroller.append(head);
 
-    const chips = document.createElement("nav");
-    chips.className = "back-chips";
-    chips.setAttribute("aria-label", "Avsnitt");
-    for (const [name, label] of [["story", "Berättelse"], ["lyrics", "Text"], ["info", "Info"], ["artist", "Artist"]]) {
-      const chip = text("button", "back-chip", label);
-      chip.type = "button";
-      chip.dataset.jump = name;
-      chips.append(chip);
-    }
-    // On a phone the sheet is read by scrolling it; the jump buttons are only
-    // on a turned cover.
-    if (!page) scroller.append(chips);
     if (track.teaser) scroller.append(text("p", "back-teaser", track.teaser));
 
     const story = section("story", "Berättelse");
@@ -482,11 +470,6 @@ function boot() {
     card.append(strip);
     scroller.append(story, lyrics, info, card);
 
-    chips.addEventListener("click", (event) => {
-      const part = event.target.closest("[data-jump]")?.dataset.jump;
-      const target = part && scroller.querySelector(`[data-part="${part}"]`);
-      if (target) scroller.scrollTo({ top: target.offsetTop - 12, behavior: reducedMotion.matches ? "auto" : "smooth" });
-    });
     // A cover on the back closes the story and plays its track, as a cover
     // in the mosaic does. "…" closes it and opens the artist's page from the top.
     strip.addEventListener("click", (event) => {

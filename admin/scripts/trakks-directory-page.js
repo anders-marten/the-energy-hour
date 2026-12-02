@@ -522,10 +522,6 @@ export async function renderDirectoryPage(artists, slug = null) {
     body:has(.tile.playing) .back .eq { display: inline-flex; }
     body:has(.tile.playing) .back .eq i { animation: eq 1s ease-in-out infinite; }
     .back-title { margin: 2px 0 0; font-family: var(--display); font-size: 1.75rem; font-weight: 800; line-height: 1.02; letter-spacing: -.035em; overflow-wrap: anywhere; }
-    .back-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 4px; }
-    .back-chip { padding: 6px 14px; border: 1px solid rgb(255 255 255 / 22%); border-radius: 999px; background: none; color: var(--ink);
-      font: 650 .8rem/1.2 "Inter", system-ui, sans-serif; cursor: pointer; }
-    .back-chip:hover { background: var(--ink); color: #111; }
     .back-teaser { margin: 14px 0 0; color: #e4ddd6; }
     .back-section { margin-top: 24px; }
     .back-heading { margin: 0 0 8px; color: var(--accent); font-size: .7rem; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
