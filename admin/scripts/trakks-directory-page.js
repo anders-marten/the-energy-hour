@@ -491,9 +491,11 @@ export async function renderDirectoryPage(artists, slug = null) {
     .open .title { font-size: clamp(1.75rem, 2.6vw, 2.2rem); letter-spacing: -.03em; }
     .teaser { margin-top: 4px; font-size: .85rem; line-height: 1.4; color: #e4ddd6; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
     .tile-progress { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: .7rem; color: #d0cad4; font-variant-numeric: tabular-nums; }
-    .discover { justify-self: start; display: inline-flex; align-items: center; gap: 4px; margin-top: 12px; height: 34px; padding: 0 16px; border: 0;
-      border-radius: 24px; background: #fff; color: #080808; font: 750 .8rem/1 "Inter", system-ui, sans-serif; cursor: pointer; }
-    .discover svg { width: 14px; height: 14px; }
+    .discover { justify-self: start; display: block; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+    .discover:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
+    .discover-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; color: var(--accent); font: 750 .8rem/1.2 "Inter", system-ui, sans-serif; }
+    .discover-link svg { width: 13px; height: 13px; }
+    @media (hover: hover) { .discover:hover .discover-link { text-decoration: underline; text-underline-offset: 3px; } }
     /* The back of a cover ("Upptäck historien"): in the open tile on wide
        screens, over the whole page on phones. */
     .tile.turned { cursor: default; }

@@ -102,20 +102,24 @@ function boot() {
     if (open) label.insertAdjacentHTML("afterbegin", '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>');
     copy.append(label, text("span", "title", track.title));
     if (open) {
-      if (track.teaser) copy.append(text("span", "teaser", track.teaser));
+      // The teaser is the way into the story: the whole block opens it, and
+      // a line in the accent colour says what is behind it.
+      if (track.story || track.lyrics) {
+        const discover = document.createElement("button");
+        discover.type = "button";
+        discover.className = "discover";
+        if (track.teaser) discover.append(text("span", "teaser", track.teaser));
+        const link = text("span", "discover-link", track.story ? "Läs berättelsen" : "Läs låttexten");
+        link.insertAdjacentHTML("beforeend", ARROW_ICON);
+        discover.append(link);
+        copy.append(discover);
+      } else if (track.teaser) copy.append(text("span", "teaser", track.teaser));
       const progress = document.createElement("span");
       progress.className = "tile-progress";
       progress.innerHTML = '<span class="tile-elapsed">0:00</span><span class="seek-wrap"><canvas class="wave" aria-hidden="true"></canvas>' +
         '<input class="seek" type="range" min="0" max="0" step="0.1" value="0" disabled></span><span class="tile-length">0:00</span>';
       progress.querySelector(".seek").setAttribute("aria-label", `Position i ${track.title}`);
       copy.append(progress);
-      if (track.story || track.lyrics) {
-        const discover = document.createElement("button");
-        discover.type = "button";
-        discover.className = "discover";
-        discover.innerHTML = `Upptäck historien ${ARROW_ICON}`;
-        copy.append(discover);
-      }
     }
     const play = document.createElement("button");
     play.type = "button";
