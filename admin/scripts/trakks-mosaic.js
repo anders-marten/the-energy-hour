@@ -81,7 +81,6 @@ function boot() {
     const article = document.createElement("article");
     article.dataset.id = track.id;
     article.style.setProperty("--accent", track.accent);
-    if (track.color) article.style.setProperty("--cover-color", track.color);
     const image = document.createElement("img");
     image.src = track.cover;
     image.alt = "";
@@ -164,7 +163,7 @@ function boot() {
       }
       node.dataset.width = String(width);
       node.className = "tile" + (big ? " big" : "") + (open ? " open" : "");
-      node.style.cssText = `${tileStyle(tile)};--accent:${track.accent}${track.color ? `;--cover-color:${track.color}` : ""}`;
+      node.style.cssText = `${tileStyle(tile)};--accent:${track.accent}`;
       node.querySelector(".meta").style.cssText = metaPadding(tile.insets, open);
     }
     for (const node of existing.values()) {
