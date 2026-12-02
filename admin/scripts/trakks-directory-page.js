@@ -577,6 +577,10 @@ export async function renderDirectoryPage(artists, slug = null) {
     .open .meta { flex-direction: column; align-items: stretch; gap: 10px; }
     .tile-controls { display: flex; align-items: center; gap: 8px; }
     .tile-controls .tile-progress { flex: 1; min-width: 0; margin-top: 0; }
+    /* The text lines up with where the waveform starts: the elapsed time
+       gets a fixed column, and the text is indented by it and the gap. */
+    .tile-controls .tile-elapsed { flex: 0 0 32px; }
+    .open .copy { padding-left: 40px; }
     .open .play { width: 56px; height: 56px; }
     .open .play svg { width: 22px; height: 22px; }
     .artists { padding: 40px max(16px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
