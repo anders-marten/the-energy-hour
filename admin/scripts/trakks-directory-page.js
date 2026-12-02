@@ -552,9 +552,13 @@ export async function renderDirectoryPage(artists, slug = null) {
     #story-page[hidden] { display: none; }
     .back.back-page { inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
       height: calc(100dvh - 64px - env(safe-area-inset-top)); max-width: 640px; margin: 0 auto; border: 1px solid var(--panel-edge); border-radius: 22px; }
-    .back-page .back-scroll { padding: 30px 20px 150px; }
-    .back-grip { position: absolute; top: 0; left: 50%; z-index: 2; width: 88px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; transform: translateX(-50%); }
-    .back-grip::before { content: ""; position: absolute; top: 8px; left: 22px; width: 44px; height: 5px; border-radius: 3px; background: rgb(255 255 255 / 45%); }
+    /* The grip line has a row of its own at the top of the sheet: the text
+       scrolls below it, and a swipe down that starts there (or on the dimmed
+       page above) closes the sheet however far the text is scrolled. */
+    .back-page .back-scroll { top: 30px; padding: 8px 20px 150px;
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px); mask-image: linear-gradient(to bottom, transparent 0, #000 14px); }
+    .back-grip { position: absolute; top: 0; left: 0; right: 0; z-index: 2; height: 30px; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; }
+    .back-grip::before { content: ""; position: absolute; top: 12px; left: 50%; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: rgb(255 255 255 / 45%); }
     .back-page { touch-action: pan-y; }
     .back-page .back-title { font-size: 2rem; }
     html.story-page-open, html.story-page-open body { overflow: hidden; }

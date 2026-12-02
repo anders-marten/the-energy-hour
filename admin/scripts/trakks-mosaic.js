@@ -588,20 +588,22 @@ function boot() {
   }
 
   wide.addEventListener("change", showStory);
-  // Swipe the sheet down to close it: from anywhere on it, as long as its
-  // text is scrolled to the top (otherwise the swipe scrolls the text).
+  // Swipe the sheet down to close it. From the grip row or the dimmed page
+  // above it always works; from the text only once it is scrolled to the top
+  // (otherwise the swipe scrolls the text).
   let swipe = null;
   storyPage.addEventListener("touchstart", (event) => {
-    const sheet = event.target.closest(".back-page");
+    const sheet = event.target.closest(".back-page") || (event.target === storyPage ? storyPage.querySelector(".back-page") : null);
     if (!sheet || event.touches.length !== 1) return;
-    swipe = { sheet, y: event.touches[0].clientY, x: event.touches[0].clientX, scroller: sheet.querySelector(".back-scroll"), active: false };
+    swipe = { sheet, y: event.touches[0].clientY, x: event.touches[0].clientX, scroller: sheet.querySelector(".back-scroll"),
+      free: !event.target.closest(".back-scroll"), active: false };
   }, { passive: true });
   storyPage.addEventListener("touchmove", (event) => {
     if (!swipe) return;
     const dy = event.touches[0].clientY - swipe.y;
     const dx = event.touches[0].clientX - swipe.x;
     if (!swipe.active) {
-      if (swipe.scroller.scrollTop > 0 || dy < 0 || Math.abs(dx) > Math.abs(dy)) {
+      if ((!swipe.free && swipe.scroller.scrollTop > 0) || dy < 0 || Math.abs(dx) > Math.abs(dy)) {
         if (Math.abs(dy) > 8 || Math.abs(dx) > 8) swipe = null;
         return;
       }
