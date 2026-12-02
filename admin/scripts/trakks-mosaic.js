@@ -377,6 +377,16 @@ function boot() {
     if (page) turn.setAttribute("aria-label", "Stäng");
     else turn.innerHTML = `Vänd tillbaka ${TURN_ICON}`;
     turn.addEventListener("click", closeStory);
+    // Until its text has been scrolled, a click anywhere on a turned cover
+    // turns it back, so browsing the covers needs no hunt for the button.
+    if (!page) {
+      scroller.addEventListener("scroll", () => back.classList.add("scrolled"), { once: true });
+      back.addEventListener("click", (event) => {
+        if (back.classList.contains("scrolled") || event.target.closest("a, button, input, .back-strip")
+          || String(getSelection?.() || "")) return;
+        closeStory();
+      });
+    }
 
     const head = document.createElement("div");
     head.className = "back-head";

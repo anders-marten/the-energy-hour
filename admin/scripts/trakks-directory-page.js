@@ -509,6 +509,7 @@ export async function renderDirectoryPage(artists, slug = null) {
        artist pages' Discover sheet. */
     .back { position: absolute; inset: 0; z-index: 3; overflow: hidden;
       background: radial-gradient(150% 70% at 50% 0%, var(--cover-color) 0%, var(--cover-color) 20%, #17151b 75%); }
+    .tile .back:not(.scrolled) { cursor: pointer; }
     .back-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px 28px; }
     .back-turn { position: absolute; top: 12px; right: 14px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px;
       border: 0; border-radius: 999px; background: rgb(255 255 255 / 14%); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
