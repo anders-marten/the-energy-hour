@@ -1156,21 +1156,29 @@ function boot() {
   for (const type of ["timeupdate", "durationchange", "loadedmetadata", "seeked"]) audio.addEventListener(type, showProgress);
   audio.addEventListener("play", syncState);
   // When a track starts to sound, a band of light sweeps across its cover,
-  // once the cover has unfolded. Once per track, not on every resume.
+  // once the cover has unfolded (which may wait for the page to scroll it
+  // into place). Once per track, not on every resume.
   let shone = null;
   audio.addEventListener("playing", () => {
     if (!current || shone === current.id || reducedMotion.matches) return;
-    shone = current.id;
-    setTimeout(() => {
+    const id = shone = current.id;
+    const started = performance.now();
+    const sweep = () => {
+      if (current?.id !== id) return;
       const tile = openTile();
-      if (!tile || tile.dataset.id !== shone) return;
+      // Wait for this track's cover to be the open one and done growing.
+      if (!tile || tile.dataset.id !== id || tile.getAnimations().some((animation) => animation.playState === "running")) {
+        if (performance.now() - started < 4000) setTimeout(sweep, 120);
+        return;
+      }
       const shine = document.createElement("span");
       shine.className = "shine";
       shine.setAttribute("aria-hidden", "true");
       tile.querySelector(":scope > img")?.after(shine);
       shine.animate([{ transform: "translateX(-100%) skewX(-18deg)" }, { transform: "translateX(260%) skewX(-18deg)" }],
         { duration: 1100, easing: "cubic-bezier(.4,0,.2,1)" }).finished.then(() => shine.remove(), () => shine.remove());
-    }, 450);
+    };
+    setTimeout(sweep, 450);
   });
   audio.addEventListener("pause", syncState);
   audio.addEventListener("ended", () => {
