@@ -18,9 +18,8 @@ import { weightedOrder, unitsFor, pack, layout, tileStyle, isNew, waveBars, cont
 // The same icons as the artist pages (src/app.js).
 const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10-6.4a1 1 0 0 0 0-1.7l-10-6.4A1 1 0 0 0 8 5.6z"/></svg>';
 const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>';
-// The open cover's play button hangs 12px below the waveform's row (see
-// .open .play), so its row sits higher, with room to spare above the cut.
-const metaPadding = (insets, open) => `padding:0 ${insets.right}px ${insets.bottom + (open ? 28 : 0)}px ${insets.left}px`;
+// The open cover's text keeps a little more room above the cut edge.
+const metaPadding = (insets, open) => `padding:0 ${insets.right}px ${insets.bottom + (open ? 8 : 0)}px ${insets.left}px`;
 const ARROW_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const WAVE_BAR = 3;
 const WAVE_GAP = 2;
@@ -122,14 +121,21 @@ function boot() {
       progress.innerHTML = '<span class="tile-elapsed">0:00</span><span class="seek-wrap"><canvas class="wave" aria-hidden="true"></canvas>' +
         '<input class="seek" type="range" min="0" max="0" step="0.1" value="0" disabled></span><span class="tile-length">0:00</span>';
       progress.querySelector(".seek").setAttribute("aria-label", `Position i ${track.title}`);
-      copy.append(progress);
-    }
+      // The controls, waveform and play button, come first, above the text.
+      const controls = document.createElement("div");
+      controls.className = "tile-controls";
+      controls.append(progress, playButton());
+      meta.append(controls, copy);
+    } else meta.append(copy, playButton());
+    article.append(meta);
+    return article;
+  }
+
+  function playButton() {
     const play = document.createElement("button");
     play.type = "button";
     play.className = "play";
-    meta.append(copy, play);
-    article.append(meta);
-    return article;
+    return play;
   }
 
   function render(force = false) {
