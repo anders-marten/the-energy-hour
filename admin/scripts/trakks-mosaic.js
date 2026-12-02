@@ -526,7 +526,9 @@ function boot() {
       }
     } else if (tile && tile.dataset.id === current.id && !tile.querySelector(".back")) {
       const turn = () => {
-        tile.append(buildStory(current, false));
+        const back = buildStory(current, false);
+        tile.append(back);
+        placeTurn(back);
         tile.classList.add("turned");
         storyTrack = current.id;
       };
@@ -547,6 +549,18 @@ function boot() {
   // next one.
   let storyTrack = null;
   let flipTimer = 0;
+
+  // The back arrow floats level with the first heading (BERÄTTELSE), where
+  // that heading is before the text is scrolled.
+  function placeTurn(back) {
+    const button = back.querySelector(".back-turn");
+    const scroller = back.querySelector(".back-scroll");
+    const heading = scroller?.querySelector(".back-section:not([hidden]) .back-heading");
+    if (!button || !heading) return;
+    let top = heading.offsetHeight / 2;
+    for (let node = heading; node && node !== scroller; node = node.offsetParent) top += node.offsetTop;
+    button.style.top = `${top}px`;
+  }
 
   // The cover rotates edge-on, swaps to its other side, and rotates back.
   function turnTile(tile, swap) {

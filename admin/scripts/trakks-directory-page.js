@@ -511,15 +511,16 @@ export async function renderDirectoryPage(artists, slug = null) {
       background: radial-gradient(150% 70% at 50% 0%, var(--cover-color) 0%, var(--cover-color) 20%, #17151b 75%); }
     .tile .back { cursor: pointer; }
     .back-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px 28px; }
-    /* A round, see-through back arrow floats at the right edge, halfway down. */
-    .back-turn { position: absolute; top: 50%; right: 14px; z-index: 2; display: grid; place-items: center; width: 44px; height: 44px; margin-top: -22px; padding: 0;
+    /* A round, see-through back arrow floats at the right edge, level with
+       the first heading (set from the script). */
+    .back-turn { position: absolute; top: 50%; right: 28px; z-index: 2; display: grid; place-items: center; width: 44px; height: 44px; margin-top: -22px; padding: 0;
       border: 1px solid rgb(255 255 255 / 28%); border-radius: 50%; background: rgb(0 0 0 / 25%); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
       color: var(--ink); cursor: pointer; }
     .back-turn svg { width: 20px; height: 20px; }
     @media (hover: hover) { .back-turn:hover { background: rgb(255 255 255 / 18%); } }
     /* The text keeps clear of the arrow; the strip of covers still runs to the edge. */
-    .tile .back-scroll { padding-right: 70px; }
-    .tile .back-strip { margin-right: -70px; padding-right: 70px; }
+    .tile .back-scroll { padding-right: 84px; }
+    .tile .back-strip { margin-right: -84px; padding-right: 84px; }
     .back-head { position: relative; display: flex; align-items: center; gap: 14px; }
     .back-thumb { flex: 0 0 64px; width: 64px; height: 64px; object-fit: cover; clip-path: polygon(7% 0, 100% 0, 93% 100%, 0 100%); }
     .back .artist { display: flex; align-items: center; gap: 6px; color: var(--accent); font-size: .7rem; }
