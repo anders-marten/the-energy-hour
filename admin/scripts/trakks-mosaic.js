@@ -1155,6 +1155,23 @@ function boot() {
   });
   for (const type of ["timeupdate", "durationchange", "loadedmetadata", "seeked"]) audio.addEventListener(type, showProgress);
   audio.addEventListener("play", syncState);
+  // When a track starts to sound, a band of light sweeps across its cover,
+  // once the cover has unfolded. Once per track, not on every resume.
+  let shone = null;
+  audio.addEventListener("playing", () => {
+    if (!current || shone === current.id || reducedMotion.matches) return;
+    shone = current.id;
+    setTimeout(() => {
+      const tile = openTile();
+      if (!tile || tile.dataset.id !== shone) return;
+      const shine = document.createElement("span");
+      shine.className = "shine";
+      shine.setAttribute("aria-hidden", "true");
+      tile.querySelector(":scope > img")?.after(shine);
+      shine.animate([{ transform: "translateX(-100%) skewX(-18deg)" }, { transform: "translateX(260%) skewX(-18deg)" }],
+        { duration: 1100, easing: "cubic-bezier(.4,0,.2,1)" }).finished.then(() => shine.remove(), () => shine.remove());
+    }, 450);
+  });
   audio.addEventListener("pause", syncState);
   audio.addEventListener("ended", () => {
     if (!step(1)) syncState();
