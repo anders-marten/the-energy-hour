@@ -393,7 +393,9 @@ function boot() {
       chip.dataset.jump = name;
       chips.append(chip);
     }
-    scroller.append(chips);
+    // On a phone the sheet is read by scrolling it; the jump buttons are only
+    // on a turned cover.
+    if (!page) scroller.append(chips);
     if (track.teaser) scroller.append(text("p", "back-teaser", track.teaser));
 
     const story = section("story", "Berättelse");
