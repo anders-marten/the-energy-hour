@@ -145,21 +145,30 @@ const rad = (degrees) => degrees * Math.PI / 180;
 
 /** Returns the mosaic height and, for every tile, its bounding box, its
  *  clip polygon (relative to the box) and the insets that keep its text and
- *  badge inside the cut edges. */
-export function layout(bands, width, units) {
+ *  badge inside the cut edges. `openHeight` scales the band of an open tile
+ *  that fills the whole width (on a phone), so it does not take the screen. */
+export function layout(bands, width, units, { openHeight = 1 } = {}) {
   const unit = width / units;
   const h = unit;
   const H = 2 * h;
   const lean = Math.tan(rad(MOSAIC.verticalDegrees));
   const amp = Math.tan(rad(MOSAIC.horizontalDegrees)) * unit / 2;
   const lastSeam = bands.length * 2;
+  // Where each row seam lies: bands are 2h tall, except a lone open tile's.
+  const rows = [0];
+  for (const band of bands) {
+    const alone = band.cols.length === 1 && band.cols[0].w === units && band.cols[0].tiles[0]?.open;
+    const bandHeight = alone ? H * openHeight : H;
+    const top = rows[rows.length - 1];
+    rows.push(top + bandHeight / 2, top + bandHeight);
+  }
 
   // Row seam j: a zigzag across the full width, straight at the outer edges.
-  const seam = (j) => (j === 0 || j === lastSeam) ? () => j * h : (x) => {
+  const seam = (j) => (j === 0 || j === lastSeam) ? () => rows[j] : (x) => {
     const m = Math.floor(x / unit);
     const f = x / unit - m;
     const s = (i) => ((i + j) % 2 ? 1 : -1) * amp;
-    return j * h + s(m) + (s(m + 1) - s(m)) * f;
+    return rows[j] + s(m) + (s(m + 1) - s(m)) * f;
   };
   // Where a column edge x = V(y) crosses a seam y = S(x). Both slopes are far
   // below 1, so fixed-point iteration converges in a few steps.
@@ -171,8 +180,7 @@ export function layout(bands, width, units) {
 
   const tiles = [];
   bands.forEach((band, bandIndex) => {
-    const top = bandIndex * H;
-    const middle = top + h;
+    const middle = rows[2 * bandIndex + 1];
     // A last band that is not full keeps the covers' size and leaves the rest
     // of the width empty; where it ends, its edge is slanted like the others.
     const X = [0];
@@ -237,7 +245,7 @@ export function layout(bands, width, units) {
     });
   });
   // When the last band has only top covers, the mosaic ends under them.
-  const height = tiles.length ? Math.min(bands.length * H, Math.max(...tiles.map((tile) => tile.box.y + tile.box.h))) : 0;
+  const height = tiles.length ? Math.min(rows[lastSeam], Math.max(...tiles.map((tile) => tile.box.y + tile.box.h))) : 0;
   return { height, tiles };
 }
 

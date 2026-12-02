@@ -137,7 +137,7 @@ function boot() {
     if (!width || (width === lastWidth && !force)) return;
     lastWidth = width;
     const units = unitsFor(width);
-    const { height, tiles } = layout(pack(order, units, now, current?.id ?? null), width, units);
+    const { height, tiles } = layout(pack(order, units, now, current?.id ?? null), width, units, { openHeight: 0.75 });
     const existing = new Map([...root.children].filter((node) => !node.classList.contains("leaving")).map((node) => [node.dataset.id, node]));
     // After a change of artist, covers that stay glide, the others fade.
     const fade = glide && !reducedMotion.matches;
