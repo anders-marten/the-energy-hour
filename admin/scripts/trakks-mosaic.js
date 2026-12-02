@@ -20,7 +20,6 @@ const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v1
 const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>';
 // The open cover's text keeps a little more room above the cut edge.
 const metaPadding = (insets, open) => `padding:0 ${insets.right}px ${insets.bottom + (open ? 8 : 0)}px ${insets.left}px`;
-const ARROW_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const WAVE_BAR = 3;
 const WAVE_GAP = 2;
 
@@ -104,16 +103,15 @@ function boot() {
     if (open) label.insertAdjacentHTML("afterbegin", '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>');
     copy.append(label, text("span", "title", track.title));
     if (open) {
-      // The teaser is the way into the story: the whole block opens it, and
-      // a line in the accent colour says what is behind it.
+      // The teaser is the way into the story: the whole line opens it, and
+      // "Läs mer..." at its end says there is more.
       if (track.story || track.lyrics) {
         const discover = document.createElement("button");
         discover.type = "button";
         discover.className = "discover";
-        if (track.teaser) discover.append(text("span", "teaser", track.teaser));
-        const link = text("span", "discover-link", track.story ? "Läs berättelsen" : "Läs låttexten");
-        link.insertAdjacentHTML("beforeend", ARROW_ICON);
-        discover.append(link);
+        const teaser = text("span", "teaser", track.teaser ? `${track.teaser} ` : "");
+        teaser.append(text("span", "discover-link", "Läs mer..."));
+        discover.append(teaser);
         copy.append(discover);
       } else if (track.teaser) copy.append(text("span", "teaser", track.teaser));
       const progress = document.createElement("span");

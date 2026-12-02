@@ -497,8 +497,8 @@ export async function renderDirectoryPage(artists, slug = null) {
     .tile-progress { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: .7rem; color: #d0cad4; font-variant-numeric: tabular-nums; }
     .discover { justify-self: start; display: block; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
     .discover:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
-    .discover-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; color: var(--accent); font: 750 .8rem/1.2 "Inter", system-ui, sans-serif; }
-    .discover-link svg { width: 13px; height: 13px; }
+    .discover .teaser { -webkit-line-clamp: 3; }
+    .discover-link { font-weight: 700; white-space: nowrap; }
     @media (hover: hover) { .discover:hover .discover-link { text-decoration: underline; text-underline-offset: 3px; } }
     /* The back of a cover ("Upptäck historien"): in the open tile on wide
        screens, over the whole page on phones. */
