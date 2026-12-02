@@ -294,13 +294,13 @@ test("every home asset and font the build copies exists, and the page loads the 
 test("an artist's page is the homepage with that artist chosen", async () => {
   const { artistSchema, renderSiteFiles } = await import("../scripts/trakks-directory-page.js");
   const teh = { slug: "the-energy-hour", name: "The Energy Hour", bio: "From outer space.\n\nMore.",
-    href: "/the-energy-hour/", site: "https://the-energy-hour.com/" };
+    href: "/the-energy-hour/" };
   teh.tracks = normalizeTracks([{ id: "1", slug: "tokyo", title: "Tokyo", cover: `${MEDIA}/t.jpg`, audio: `${MEDIA}/t.m4a`, release: { date: "2026-11-28" } }], teh, MEDIA);
   const funkma = { slug: "funkma", name: "FUNKMA", tagline: "Funk", href: "/funkma/", site: "/funkma/" };
   funkma.tracks = normalizeTracks([{ id: "2", slug: "t-funk", title: "T Funk", cover: `${MEDIA}/f.jpg`, audio: `${MEDIA}/f.m4a`, release: { date: "2026-10-01" } }], funkma, MEDIA);
   const artists = [funkma, teh];
 
-  assert.equal(teh.tracks[0].page, "https://the-energy-hour.com/tracks/tokyo/", "track pages stay where the artist's site is published");
+  assert.equal(teh.tracks[0].page, "https://trakks.org/the-energy-hour/tracks/tokyo/");
   const html = await renderDirectoryPage(artists, "the-energy-hour");
   assert.match(html, /<link rel="canonical" href="https:\/\/trakks.org\/the-energy-hour\/">/);
   assert.match(html, /<title>The Energy Hour – Trakks<\/title>/);
@@ -326,6 +326,6 @@ test("an artist's page is the homepage with that artist chosen", async () => {
 
   const files = renderSiteFiles(artists, "2026-12-01");
   assert.match(files["sitemap.xml"], /<loc>https:\/\/trakks.org\/the-energy-hour\/<\/loc>/, "every artist page is in the sitemap");
-  assert.doesNotMatch(files["robots.txt"], /trakks.org\/the-energy-hour\/sitemap/, "a site not yet on trakks.org has no sitemap there");
-  assert.match(files["llms.txt"], /Mer: https:\/\/the-energy-hour.com\/llms.txt/);
+  assert.match(files["robots.txt"], /https:\/\/trakks.org\/the-energy-hour\/sitemap.xml/);
+  assert.match(files["llms.txt"], /Mer: https:\/\/trakks.org\/the-energy-hour\/llms.txt/);
 });

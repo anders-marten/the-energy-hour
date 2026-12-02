@@ -48,6 +48,7 @@ function boot() {
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const audio = new Audio();
   audio.preload = "none";
+  trackListening(audio);
 
   const player = document.getElementById("player");
   const $ = (selector) => player.querySelector(selector);
@@ -835,6 +836,7 @@ function boot() {
   // Selects a track: it unfolds, and the panel shows it. `play` starts it.
   function start(track, play = true) {
     current = track;
+    startListenSession(track.artistSlug === "the-energy-hour" ? track.id : "");
     audio.src = track.audio;
     nowCover.src = track.cover;
     nowLink.href = track.href;
@@ -936,7 +938,10 @@ function boot() {
   addEventListener("scroll", tuck, { passive: true });
   // The page opens with the first cover unfolded and ready to play, so its
   // text and controls show what the page can do.
-  start(order[0], false);
+  const linkedId = new URLSearchParams(location.search).get("track");
+  const linkedTrack = order.find(track => track.id === linkedId);
+  start(linkedTrack || order[0], false);
+  if (linkedTrack) requestAnimationFrame(reveal);
 }
 
 if (typeof document !== "undefined") boot();

@@ -105,8 +105,8 @@ resource "scaleway_function" "stats" {
   timeout      = 10
 
   environment_variables = {
-    STATS_ALLOWED_ORIGINS = "https://the-energy-hour.com,https://www.the-energy-hour.com"
-    STATS_PLAYLIST_URL    = "https://the-energy-hour.com/playlist.json"
+    STATS_ALLOWED_ORIGINS = "https://the-energy-hour.com,https://www.the-energy-hour.com,https://trakks.org"
+    STATS_PLAYLIST_URL    = "https://media.the-energy-hour.com/the-energy-hour/playlist.json"
   }
   secret_environment_variables = {
     STATS_DATABASE_URL = "postgresql://${scaleway_rdb_user.stats_app.name}:${urlencode(random_password.stats_app.result)}@${data.scaleway_rdb_instance.live.endpoint_ip}:${data.scaleway_rdb_instance.live.endpoint_port}/${scaleway_rdb_database.stats.name}"

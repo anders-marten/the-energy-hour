@@ -95,8 +95,12 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/artist-versions"
           mkdir -p "$dir/the-energy-hour"
-          curl -fsS --max-time 20 https://the-energy-hour.com/content-version.txt \
+          curl -fsS --max-time 20 https://trakks.org/the-energy-hour/content-version.txt \
             -o "$dir/the-energy-hour/content-version.txt" || rm -f "$dir/the-energy-hour/content-version.txt"
+          if ! curl -fsSL --max-time 20 https://the-energy-hour.com/content-version.txt -o "$dir/legacy-version" ||
+             ! cmp -s "$dir/legacy-version" "$dir/the-energy-hour/content-version.txt"; then
+            rm -f "$dir/the-energy-hour/content-version.txt"
+          fi
           while read -r artist; do
             mkdir -p "$dir/$artist"
             curl -fsS --max-time 20 "https://trakks.org/$artist/content-version.txt" \
@@ -117,7 +121,7 @@ jobs:
           matrix=$(node scripts/select-artist-builds.js "$GITHUB_EVENT_NAME" "${ARTIST_BUILD_VERSIONS_DIR:-}")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "changed=$(jq -r '.include | length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
-          publish=$(jq -c '{include: [.include[] | select(.profile)]}' <<< "$matrix")
+          publish=$(jq -c '{include: [.include[] | select(.profile or .artist == "the-energy-hour")]}' <<< "$matrix")
           echo "trakks_publish_matrix=$publish" >> "$GITHUB_OUTPUT"
           echo "trakks_publish_changed=$(jq -r '.include | length > 0' <<< "$publish")" >> "$GITHUB_OUTPUT"
           echo "Selected builds: $matrix"
@@ -486,6 +490,23 @@ jobs:
             --distribution-id ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }} \
             --paths "/*" \
             --query Invalidation.Id --output text
+
+      - name: Build The Energy Hour for Trakks
+        if: matrix.artist == 'the-energy-hour'
+        env:
+          ARTIST: the-energy-hour
+          TEH_TRAKKS_BUILD: 'true'
+          TEH_PLAYLIST_MODE: ${{ vars.TEH_PLAYLIST_MODE || 'root' }}
+          VITE_STATS_URL: ${{ env.STATS_URL }}
+        run: npm run build
+
+      - name: Archive The Energy Hour Trakks site
+        if: matrix.artist == 'the-energy-hour'
+        uses: actions/upload-artifact@v4
+        with:
+          name: artist-site-the-energy-hour
+          path: dist/
+          if-no-files-found: error
 
   publish-trakks:
     needs: [site-check, deploy]

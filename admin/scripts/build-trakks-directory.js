@@ -5,7 +5,6 @@ import { fetchArtistTracks, renderDirectoryPage, renderSiteFiles, HOME_ASSETS, H
 
 const output = process.argv[2] || "dist-trakks";
 const trakksOrigin = process.env.TRAKKS_DIRECTORY_ARTIST_ORIGIN || "https://trakks.org";
-const legacyOrigin = process.env.TRAKKS_DIRECTORY_LEGACY_ORIGIN || "https://the-energy-hour.com";
 const mediaOrigin = process.env.TRAKKS_DIRECTORY_MEDIA_ORIGIN || "https://media.the-energy-hour.com";
 
 const client = createProfileClient();
@@ -37,18 +36,14 @@ const artists = (await Promise.all(profiles.map(async (profile) => {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 63) {
     throw new Error("Invalid artist slug: " + slug);
   }
-  const legacy = slug === "the-energy-hour";
-  const path = legacy ? "/" : `/${slug}/`;
-  const marker = new URL(path + "content-version.txt", legacy ? legacyOrigin : trakksOrigin);
+  const path = `/${slug}/`;
+  const marker = new URL(path + "content-version.txt", trakksOrigin);
   const response = await fetch(marker, { signal: AbortSignal.timeout(10000), redirect: "error" });
   if (response.status === 404) return null;
   if (!response.ok || !/^[a-f0-9]{64}$/.test((await response.text()).trim())) {
     throw new Error(`Invalid publication marker for ${slug} (HTTP ${response.status})`);
   }
-  // Every artist's page is on trakks.org, rendered with the homepage. Their
-  // own site (track pages, sitemap, llms.txt) is where it is published: The
-  // Energy Hour's is still on its old domain.
-  const artist = { ...profile, href: `/${slug}/`, site: legacy ? `${legacyOrigin}/` : path, accent: await accentFor(profile) };
+  const artist = { ...profile, href: path, accent: await accentFor(profile) };
   return { ...artist, tracks: await fetchArtistTracks(artist, mediaOrigin) };
 }))).filter(Boolean);
 

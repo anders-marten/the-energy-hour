@@ -115,7 +115,9 @@ const mosaicScript = async () => {
   const read = async (path) => (await readFile(new URL(path, import.meta.url), "utf8"))
     .replace(/^import [^;]+;\n/gm, "")
     .replace(/^export /gm, "");
-  return `${await read("../../src/mosaic.js")}\n${await read("./trakks-mosaic.js")}`;
+  const listening = (await read("../../src/listening-stats.js"))
+    .replace("import.meta.env.VITE_STATS_URL", "location.origin === 'https://trakks.org' ? 'https://stats.the-energy-hour.com' : ''");
+  return `${await read("../../src/mosaic.js")}\n${listening}\n${await read("./trakks-mosaic.js")}`;
 };
 
 const absolute = (href) => new URL(href, SITE).href;

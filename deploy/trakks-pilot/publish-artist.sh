@@ -5,7 +5,7 @@ set -euo pipefail
 : "${AWS_SECRET_ACCESS_KEY:?Missing Trakks object storage secret key}"
 : "${BUNNY_API_KEY:?Missing Bunny API key}"
 : "${ARTIST:?Missing artist slug}"
-if [[ ! "$ARTIST" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ || "${#ARTIST}" -gt 63 || "$ARTIST" == the-energy-hour ]]; then
+if [[ ! "$ARTIST" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ || "${#ARTIST}" -gt 63 ]]; then
   echo 'Invalid Trakks artist slug' >&2
   exit 1
 fi
