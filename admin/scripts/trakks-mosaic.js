@@ -317,7 +317,7 @@ function boot() {
   // same content slides up from the bottom as a sheet joined to the player
   // panel, like Discover on the artist pages. It follows the playing track.
 
-  const TURN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const TURN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const SERVICES = [["spotify", "Spotify"], ["appleMusic", "Apple Music"], ["tidal", "Tidal"], ["soundcloud", "SoundCloud"], ["youtube", "YouTube"], ["musicbrainz", "MusicBrainz"]];
   const wide = matchMedia("(min-width: 900px)");
   const storyPage = document.getElementById("story-page");
