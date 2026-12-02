@@ -93,7 +93,9 @@ function boot() {
 
     const meta = document.createElement("div");
     meta.className = "meta";
-    meta.style.cssText = `padding:0 ${insets.right}px ${insets.bottom}px ${insets.left}px`;
+    // The open cover's play button hangs 12px below the waveform's row (see
+    // .open .play), so its row sits that much higher, with room to spare.
+    meta.style.cssText = `padding:0 ${insets.right}px ${insets.bottom + (open ? 28 : 0)}px ${insets.left}px`;
     // Covers stay on this page: a click plays (see the click handler), and
     // the way to the artist is on the back of the cover.
     const copy = document.createElement("div");
