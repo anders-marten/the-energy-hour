@@ -509,13 +509,18 @@ export async function renderDirectoryPage(artists, slug = null) {
        artist pages' Discover sheet. */
     .back { position: absolute; inset: 0; z-index: 3; overflow: hidden;
       background: radial-gradient(150% 70% at 50% 0%, var(--cover-color) 0%, var(--cover-color) 20%, #17151b 75%); }
-    .tile .back:not(.scrolled) { cursor: pointer; }
+    .tile .back { cursor: pointer; }
     .back-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px 28px; }
-    .back-turn { position: absolute; top: 12px; right: 14px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px;
-      border: 0; border-radius: 999px; background: rgb(255 255 255 / 14%); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-      color: var(--ink); font: 650 .78rem/1 "Inter", system-ui, sans-serif; cursor: pointer; }
-    .back-turn svg { width: 14px; height: 14px; }
-    .back-head { position: relative; display: flex; align-items: center; gap: 14px; padding-right: 130px; }
+    /* A round, see-through back arrow floats at the right edge, halfway down. */
+    .back-turn { position: absolute; top: 50%; right: 14px; z-index: 2; display: grid; place-items: center; width: 44px; height: 44px; margin-top: -22px; padding: 0;
+      border: 1px solid rgb(255 255 255 / 28%); border-radius: 50%; background: rgb(0 0 0 / 25%); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+      color: var(--ink); cursor: pointer; }
+    .back-turn svg { width: 20px; height: 20px; }
+    @media (hover: hover) { .back-turn:hover { background: rgb(255 255 255 / 18%); } }
+    /* The text keeps clear of the arrow; the strip of covers still runs to the edge. */
+    .tile .back-scroll { padding-right: 70px; }
+    .tile .back-strip { margin-right: -70px; padding-right: 70px; }
+    .back-head { position: relative; display: flex; align-items: center; gap: 14px; }
     .back-thumb { flex: 0 0 64px; width: 64px; height: 64px; object-fit: cover; clip-path: polygon(7% 0, 100% 0, 93% 100%, 0 100%); }
     .back .artist { display: flex; align-items: center; gap: 6px; color: var(--accent); font-size: .7rem; }
     .back .eq { display: none; }
@@ -564,9 +569,6 @@ export async function renderDirectoryPage(artists, slug = null) {
     .back-grip::before { content: ""; position: absolute; top: 12px; left: 50%; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: rgb(255 255 255 / 45%); }
     .back-page { touch-action: pan-y; }
     .back-page .back-title { font-size: 2rem; }
-    /* The room on the right is for "Vänd tillbaka" on a turned cover; the
-       phone sheet has no such button, so its title takes the full width. */
-    .back-page .back-head { padding-right: 0; }
     .back-head > div { flex: 1; min-width: 0; }
     html.story-page-open, html.story-page-open body { overflow: hidden; }
     /* The open cover: the controls, waveform and play button on one line,

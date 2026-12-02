@@ -317,7 +317,7 @@ function boot() {
   // same content slides up from the bottom as a sheet joined to the player
   // panel, like Discover on the artist pages. It follows the playing track.
 
-  const TURN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const TURN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const SERVICES = [["spotify", "Spotify"], ["appleMusic", "Apple Music"], ["tidal", "Tidal"], ["soundcloud", "SoundCloud"], ["youtube", "YouTube"], ["musicbrainz", "MusicBrainz"]];
   const wide = matchMedia("(min-width: 900px)");
   const storyPage = document.getElementById("story-page");
@@ -374,15 +374,17 @@ function boot() {
     const turn = document.createElement("button");
     turn.type = "button";
     turn.className = page ? "back-grip" : "back-turn";
-    if (page) turn.setAttribute("aria-label", "Stäng");
-    else turn.innerHTML = `Vänd tillbaka ${TURN_ICON}`;
-    turn.addEventListener("click", closeStory);
-    // Until its text has been scrolled, a click anywhere on a turned cover
-    // turns it back, so browsing the covers needs no hunt for the button.
+    turn.setAttribute("aria-label", page ? "Stäng" : "Vänd tillbaka");
     if (!page) {
-      scroller.addEventListener("scroll", () => back.classList.add("scrolled"), { once: true });
+      turn.title = "Vänd tillbaka";
+      turn.innerHTML = TURN_ICON;
+    }
+    turn.addEventListener("click", closeStory);
+    // A click anywhere on a turned cover turns it back (scrolling needs no
+    // click), so browsing the covers needs no hunt for the button.
+    if (!page) {
       back.addEventListener("click", (event) => {
-        if (back.classList.contains("scrolled") || event.target.closest("a, button, input, .back-strip")
+        if (event.target.closest("a, button, input, .back-strip")
           || String(getSelection?.() || "")) return;
         closeStory();
       });
