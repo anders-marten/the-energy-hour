@@ -540,8 +540,6 @@ export async function renderDirectoryPage(artists, slug = null) {
     .back-strip-item img { display: block; width: 100%; height: 100%; object-fit: cover; }
     .back-strip-item span { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #1b1110; }
     .back-strip-item svg { width: 13px; height: 13px; fill: currentColor; }
-    .back-all { justify-self: start; display: inline-flex; align-items: center; height: 36px; margin-top: 14px; padding: 0 16px; border-radius: 24px;
-      background: #fff; color: #080808; font-size: .8rem; font-weight: 750; text-decoration: none; }
     /* Phone: the story is a sheet that slides up from the bottom and meets
        the player panel, over a dimmed page. */
     #story-page { position: fixed; inset: 0; z-index: 4; background: rgb(0 0 0 / 55%); }

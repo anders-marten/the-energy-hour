@@ -449,9 +449,7 @@ function boot() {
       button.insertAdjacentHTML("beforeend", `<span>${PLAY_ICON}</span>`);
       strip.append(button);
     }
-    const all = text("a", "back-all", artist ? `Alla ${artist.count} spår av ${artist.name}` : "Till artisten");
-    all.href = artist?.href || track.href;
-    card.append(strip, all);
+    card.append(strip);
     scroller.append(story, lyrics, info, card);
 
     chips.addEventListener("click", (event) => {
