@@ -18,6 +18,9 @@ import { weightedOrder, unitsFor, pack, layout, tileStyle, isNew, waveBars, cont
 // The same icons as the artist pages (src/app.js).
 const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10-6.4a1 1 0 0 0 0-1.7l-10-6.4A1 1 0 0 0 8 5.6z"/></svg>';
 const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>';
+// The open cover's play button hangs 12px below the waveform's row (see
+// .open .play), so its row sits higher, with room to spare above the cut.
+const metaPadding = (insets, open) => `padding:0 ${insets.right}px ${insets.bottom + (open ? 28 : 0)}px ${insets.left}px`;
 const ARROW_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const WAVE_BAR = 3;
 const WAVE_GAP = 2;
@@ -93,9 +96,7 @@ function boot() {
 
     const meta = document.createElement("div");
     meta.className = "meta";
-    // The open cover's play button hangs 12px below the waveform's row (see
-    // .open .play), so its row sits that much higher, with room to spare.
-    meta.style.cssText = `padding:0 ${insets.right}px ${insets.bottom + (open ? 28 : 0)}px ${insets.left}px`;
+    meta.style.cssText = metaPadding(insets, open);
     // Covers stay on this page: a click plays (see the click handler), and
     // the way to the artist is on the back of the cover.
     const copy = document.createElement("div");
@@ -163,8 +164,7 @@ function boot() {
       node.dataset.width = String(width);
       node.className = "tile" + (big ? " big" : "") + (open ? " open" : "");
       node.style.cssText = `${tileStyle(tile)};--accent:${track.accent}`;
-      node.querySelector(".meta").style.cssText =
-        `padding:0 ${tile.insets.right}px ${tile.insets.bottom}px ${tile.insets.left}px`;
+      node.querySelector(".meta").style.cssText = metaPadding(tile.insets, open);
     }
     for (const node of existing.values()) {
       if (!fade) {
