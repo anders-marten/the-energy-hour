@@ -4,9 +4,14 @@ function handler(event) {
   if (host !== "the-energy-hour.com" && host !== "www.the-energy-hour.com") return request;
 
   const pairs = [];
-  for (const [name, parameter] of Object.entries(request.querystring)) {
-    for (const entry of parameter.multiValue || [parameter]) {
-      pairs.push(name + "=" + entry.value);
+  const query = request.querystring;
+  const names = Object.keys(query);
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    const parameter = query[name];
+    const entries = parameter.multiValue || [parameter];
+    for (let j = 0; j < entries.length; j++) {
+      pairs.push(name + "=" + entries[j].value);
     }
   }
 
