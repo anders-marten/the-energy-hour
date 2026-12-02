@@ -57,6 +57,7 @@ function boot() {
   const nowTitle = $(".player-title");
   const nowArtist = $(".player-artist");
   const toggleButton = $(".player-play");
+  const peek = document.querySelector(".player-peek");
   const energyCache = new Map();
   let energy = null;
   let current = null;
@@ -642,15 +643,17 @@ function boot() {
     if (!drawer.hidden) closeDrawer();
     else closeStory();
   });
-  // Phone: a swipe up on the panel opens the story (the grip line on top
-  // says so). The seek bar keeps its own drags.
+  // Phone: a swipe up on the panel, or on the sheet's top peeking out from
+  // behind it, opens the story; so does a tap on that top. The seek bar
+  // keeps its own drags.
   let lift = null;
-  player.addEventListener("touchstart", (event) => {
+  peek.addEventListener("click", openStory);
+  const startLift = (event) => {
     if (wide.matches || storyOpen || event.touches.length !== 1 || !player.classList.contains("has-story")
       || event.target.closest(".player-seek")) return;
     lift = { y: event.touches[0].clientY, x: event.touches[0].clientX };
-  }, { passive: true });
-  player.addEventListener("touchmove", (event) => {
+  };
+  const moveLift = (event) => {
     if (!lift) return;
     const dy = event.touches[0].clientY - lift.y;
     const dx = event.touches[0].clientX - lift.x;
@@ -663,10 +666,14 @@ function boot() {
       lift = null;
       openStory();
     }
-  }, { passive: false });
+  };
   const endLift = () => { lift = null; };
-  player.addEventListener("touchend", endLift);
-  player.addEventListener("touchcancel", endLift);
+  for (const node of [player, peek]) {
+    node.addEventListener("touchstart", startLift, { passive: true });
+    node.addEventListener("touchmove", moveLift, { passive: false });
+    node.addEventListener("touchend", endLift);
+    node.addEventListener("touchcancel", endLift);
+  }
 
   $(".player-now").addEventListener("click", (event) => {
     // The panel's title opens and closes the story, like on the artist pages;
@@ -1035,8 +1042,10 @@ function boot() {
     nowTitle.textContent = track.title;
     nowArtist.textContent = track.artist;
     player.style.setProperty("--accent", track.accent);
-    if (track.color) player.style.setProperty("--cover-color", track.color);
-    else player.style.removeProperty("--cover-color");
+    for (const node of [player, peek]) {
+      if (track.color) node.style.setProperty("--cover-color", track.color);
+      else node.style.removeProperty("--cover-color");
+    }
     player.classList.toggle("has-story", Boolean(track.story || track.lyrics));
     player.hidden = false;
     document.body.classList.add("has-player");

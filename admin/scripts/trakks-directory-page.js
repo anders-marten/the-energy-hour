@@ -599,16 +599,19 @@ export async function renderDirectoryPage(artists, slug = null) {
       transition: transform .45s cubic-bezier(.2,.9,.25,1.05), opacity .3s, --cover-color .6s ease; }
     .player[hidden] { display: none; }
     .player { z-index: 5; }
-    /* Phone: when the track has a story, a grip line in a row of its own
-       above the panel says a swipe up opens it. */
-    .player-grip { display: none; }
+    /* Phone: when the track has a story, the top of its sheet peeks out
+       from behind the panel, grip line and all, as a hint that a swipe up
+       opens it. It sinks back while the panel is away or the sheet open. */
+    .player-peek { display: none; }
     @media (max-width: 899px) {
-      .player.has-story { height: 146px; padding-top: 30px; }
-      .player.has-story .player-grip { display: block; position: absolute; top: 0; left: 0; right: 0; height: 30px; }
-      .player-grip::before { content: ""; position: absolute; top: 12px; left: 50%; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: rgb(255 255 255 / 45%); }
-      body.story-open .player-grip { visibility: hidden; }
+      .player-peek { display: block; position: fixed; z-index: 4; left: calc(max(8px, env(safe-area-inset-left)) + 12px); right: calc(max(8px, env(safe-area-inset-right)) + 12px);
+        bottom: calc(max(8px, env(safe-area-inset-bottom)) + 116px - 24px); max-width: 616px; height: 48px; margin: 0 auto; padding: 0; box-sizing: border-box;
+        border: 1px solid var(--panel-edge); border-bottom: 0; border-radius: 22px 22px 0 0; cursor: grab; touch-action: none;
+        background: radial-gradient(150% 300% at 50% 0%, var(--cover-color) 0%, var(--cover-color) 20%, #17151b 75%);
+        transform: translateY(24px); opacity: 0; pointer-events: none; transition: transform .35s cubic-bezier(.2,.9,.25,1.05), opacity .25s, --cover-color .6s ease; }
+      .player-peek::before { content: ""; position: absolute; top: 9px; left: 50%; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: rgb(255 255 255 / 45%); }
+      body:not(.story-open) .player.has-story:not([hidden]):not(.tucked) + .player-peek { transform: none; opacity: 1; pointer-events: auto; }
       body.has-player main > section:last-of-type { padding-bottom: calc(180px + env(safe-area-inset-bottom)); }
-      .back-page .back-scroll { padding-bottom: 180px; }
     }
     /* While the open tile's controls are on screen the panel waits below the
        bottom edge, and it slides up as soon as they scroll away. */
@@ -679,7 +682,6 @@ export async function renderDirectoryPage(artists, slug = null) {
   </main>
   <section id="story-page" aria-label="Berättelse" hidden></section>
   <footer class="player" id="player" hidden>
-    <div class="player-grip" aria-hidden="true"></div>
     <div class="player-progress"><span class="player-elapsed">0:00</span><span class="player-seek-wrap"><canvas class="player-wave" aria-hidden="true"></canvas><input class="player-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position i spåret" disabled></span><span class="player-length">0:00</span></div>
     <a class="player-now" href="/"><img alt=""><span class="player-title"></span><span class="player-artist"></span></a>
     <div class="player-controls" role="group" aria-label="Uppspelning">
@@ -688,6 +690,7 @@ export async function renderDirectoryPage(artists, slug = null) {
       <button class="player-skip player-next" type="button" aria-label="Nästa spår"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16.5" y="5" width="2.5" height="14" rx="1"/><path d="M5 5.8v12.4a1 1 0 0 0 1.5.86L15 13.86a1 1 0 0 0 0-1.72l-8.5-5.2A1 1 0 0 0 5 5.8z"/></svg></button>
     </div>
   </footer>
+  <button class="player-peek" type="button" aria-label="Upptäck historien" tabindex="-1"></button>
   <script type="application/json" id="trakks-tracks">${scriptJson(tracks)}</script>
   <script type="application/json" id="trakks-artists">${scriptJson(artistCards)}</script>
   <script type="module">
