@@ -604,8 +604,8 @@ export async function renderDirectoryPage(artists, slug = null) {
        opens it. It sinks back while the panel is away or the sheet open. */
     .player-peek { display: none; }
     @media (max-width: 899px) {
-      .player-peek { display: block; position: fixed; z-index: 4; left: calc(max(8px, env(safe-area-inset-left)) + 12px); right: calc(max(8px, env(safe-area-inset-right)) + 12px);
-        bottom: calc(max(8px, env(safe-area-inset-bottom)) + 116px - 24px); max-width: 616px; height: 48px; margin: 0 auto; padding: 0; box-sizing: border-box;
+      .player-peek { display: block; position: fixed; z-index: 4; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right));
+        bottom: calc(max(8px, env(safe-area-inset-bottom)) + 116px - 24px); max-width: 640px; height: 48px; margin: 0 auto; padding: 0; box-sizing: border-box;
         border: 1px solid var(--panel-edge); border-bottom: 0; border-radius: 22px 22px 0 0; cursor: grab; touch-action: none;
         background: radial-gradient(150% 300% at 50% 0%, var(--cover-color) 0%, var(--cover-color) 20%, #17151b 75%);
         transform: translateY(24px); opacity: 0; pointer-events: none; transition: transform .35s cubic-bezier(.2,.9,.25,1.05), opacity .25s, --cover-color .6s ease; }
