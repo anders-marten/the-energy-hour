@@ -561,6 +561,10 @@ export async function renderDirectoryPage(artists, slug = null) {
     .back-grip::before { content: ""; position: absolute; top: 12px; left: 50%; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: rgb(255 255 255 / 45%); }
     .back-page { touch-action: pan-y; }
     .back-page .back-title { font-size: 2rem; }
+    /* The room on the right is for "Vänd tillbaka" on a turned cover; the
+       phone sheet has no such button, so its title takes the full width. */
+    .back-page .back-head { padding-right: 0; }
+    .back-head > div { flex: 1; min-width: 0; }
     html.story-page-open, html.story-page-open body { overflow: hidden; }
     .open .play { width: 56px; height: 56px; }
     .open .play svg { width: 22px; height: 22px; }
