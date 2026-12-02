@@ -530,11 +530,28 @@ function boot() {
         }
       }
     } else if (tile && tile.dataset.id === current.id && !tile.querySelector(".back")) {
-      tile.append(buildStory(current, false));
-      tile.classList.add("turned");
+      const turn = () => {
+        tile.append(buildStory(current, false));
+        tile.classList.add("turned");
+        storyTrack = current.id;
+      };
+      if (storyTrack === current.id || reducedMotion.matches) turn();
+      else {
+        // Another cover was turned: this one unfolds showing its front for
+        // a moment, then turns over to its own story.
+        clearTimeout(flipTimer);
+        flipTimer = setTimeout(() => {
+          if (storyOpen && wide.matches && tile.isConnected && tile.classList.contains("open")
+            && current?.id === tile.dataset.id && !tile.querySelector(".back")) turnTile(tile, turn);
+        }, 1000);
+      }
     }
     tuck();
   }
+  // The track whose story a turned cover shows, and the pending turn of the
+  // next one.
+  let storyTrack = null;
+  let flipTimer = 0;
 
   // The cover rotates edge-on, swaps to its other side, and rotates back.
   function turnTile(tile, swap) {
@@ -554,6 +571,7 @@ function boot() {
   function openStory() {
     if (storyOpen || !current) return;
     storyOpen = true;
+    storyTrack = current.id;
     document.body.classList.add("story-open");
     if (!wide.matches) showStory();
     else turnTile(openTile(), showStory);
