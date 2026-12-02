@@ -433,9 +433,11 @@ function boot() {
     card.classList.add("back-artist");
     card.append(text("h5", "back-artist-name", track.artist));
     if (artist?.about) card.append(text("p", "back-about", artist.about));
+    // Up to ten of the artist's other tracks, scrolled sideways, and at the
+    // end "…", which leads to the artist's page.
     const strip = document.createElement("div");
     strip.className = "back-strip";
-    for (const other of tracks.filter((item) => item.artistSlug === track.artistSlug && item.id !== track.id).slice(0, 4)) {
+    for (const other of tracks.filter((item) => item.artistSlug === track.artistSlug && item.id !== track.id).slice(0, 10)) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "back-strip-item";
@@ -449,6 +451,11 @@ function boot() {
       button.insertAdjacentHTML("beforeend", `<span>${PLAY_ICON}</span>`);
       strip.append(button);
     }
+    const more = text("a", "back-strip-more", "…");
+    more.href = artist?.href || `/${track.artistSlug}/`;
+    more.dataset.artist = track.artistSlug;
+    more.setAttribute("aria-label", `Alla spår av ${track.artist}`);
+    strip.append(more);
     card.append(strip);
     scroller.append(story, lyrics, info, card);
 
@@ -457,11 +464,23 @@ function boot() {
       const target = part && scroller.querySelector(`[data-part="${part}"]`);
       if (target) scroller.scrollTo({ top: target.offsetTop - 12, behavior: reducedMotion.matches ? "auto" : "smooth" });
     });
-    // Covers on the back play their track; the back then follows it.
+    // A cover on the back closes the story and plays its track, as a cover
+    // in the mosaic does. "…" closes it and opens the artist's page from the top.
     strip.addEventListener("click", (event) => {
+      if (event.target.closest(".back-strip-more")) {
+        event.preventDefault();
+        closeStory();
+        storyClosing.then(() => {
+          if (filter === track.artistSlug) scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
+          else setFilter(track.artistSlug, true);
+        });
+        return;
+      }
       const id = event.target.closest("[data-id]")?.dataset.id;
       const next = tracks.find((item) => item.id === id);
-      if (next) start(next);
+      if (!next) return;
+      closeStory();
+      start(next, true, true);
     });
 
     back.append(turn, scroller);
@@ -485,6 +504,8 @@ function boot() {
       }
     }
     if (page) {
+      // Reopened while it was still sliding away: stop that, so it shows.
+      if (!storyPage.hidden) storyPage.getAnimations({ subtree: true }).forEach((animation) => animation.cancel());
       if (storyPage.firstElementChild?.dataset.track !== current.id) storyPage.replaceChildren(buildStory(current, true));
       if (storyPage.hidden) {
         storyPage.hidden = false;
@@ -525,12 +546,19 @@ function boot() {
     else turnTile(openTile(), showStory);
   }
 
+  // Settles once the phone sheet has slid away and the page can scroll again.
+  let storyClosing = Promise.resolve();
+
   function closeStory() {
     if (!storyOpen) return;
     storyOpen = false;
     document.body.classList.remove("story-open");
     if (!storyPage.hidden) {
+      let done = false;
       const finish = () => {
+        // Once only, and not if the story opened again meanwhile.
+        if (done || storyOpen) return;
+        done = true;
         storyPage.hidden = true;
         storyPage.getAnimations().forEach((animation) => animation.cancel());
         storyPage.replaceChildren();
@@ -543,7 +571,12 @@ function boot() {
         const from = storyPage.firstElementChild ? getComputedStyle(storyPage.firstElementChild).transform : "none";
         storyPage.firstElementChild?.animate([{ transform: from === "none" ? "none" : from }, { transform: "translateY(100%)" }],
           { duration: 280, easing: "cubic-bezier(.22,.61,.36,1)", fill: "forwards" });
-        storyPage.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, fill: "forwards" }).finished.then(finish);
+        // The animation's end closes it; the timer does if the page is not
+        // being drawn (a background tab), so the page never stays locked.
+        storyClosing = Promise.race([
+          storyPage.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, fill: "forwards" }).finished,
+          new Promise((resolve) => setTimeout(resolve, 450))
+        ]).then(finish, finish);
       }
     }
     const tile = root.querySelector(".tile.turned");
@@ -892,6 +925,11 @@ function boot() {
   // follows it if it moves). Resolves once it is there.
   let settling = 0;
   function scrollToUnfold(track) {
+    // A closing sheet still locks the page; scroll once it has gone.
+    return storyClosing.then(() => scrollIntoPlace(track));
+  }
+
+  function scrollIntoPlace(track) {
     if (wide.matches || reducedMotion.matches) return Promise.resolve();
     const node = root.querySelector(`.tile[data-id="${CSS.escape(track.id)}"]:not(.leaving)`);
     if (!node) return Promise.resolve();

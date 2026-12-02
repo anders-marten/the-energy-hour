@@ -533,10 +533,16 @@ export async function renderDirectoryPage(artists, slug = null) {
     .back-artist { display: grid; padding-top: 22px; border-top: 1px solid rgb(255 255 255 / 14%); }
     .back-artist-name { margin: 0 0 8px; font-family: var(--display); font-size: 2.1rem; font-weight: 800; line-height: .95; letter-spacing: -.045em; }
     .back-about { font-size: .875rem; }
-    .back-strip { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 14px; }
-    .back-strip-item { position: relative; padding: 0; border: 0; aspect-ratio: 1; background: #111; cursor: pointer; }
-    .back-strip-item:nth-child(odd) { clip-path: polygon(0 0, 100% 0, 95% 100%, 0 100%); }
-    .back-strip-item:nth-child(even) { clip-path: polygon(5% 0, 100% 0, 100% 100%, 0 100%); margin-left: -4%; width: 104%; }
+    /* The artist's other tracks scroll sideways, edge to edge, with room
+       between the covers; "…" at the end leads to the artist's page. */
+    .back-strip { display: flex; gap: 10px; margin: 14px -22px 0; padding: 0 22px 6px; overflow-x: auto; overscroll-behavior-x: contain;
+      scroll-snap-type: x mandatory; scroll-padding-inline: 22px; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 25%) transparent; }
+    .back-page .back-strip { margin-inline: -20px; padding-inline: 20px; scroll-padding-inline: 20px; }
+    .back-strip-item, .back-strip-more { flex: 0 0 auto; width: 124px; aspect-ratio: 1; scroll-snap-align: start; clip-path: polygon(5% 0, 100% 0, 95% 100%, 0 100%); }
+    .back-strip-item { position: relative; padding: 0; border: 0; background: #111; cursor: pointer; }
+    .back-strip-more { display: grid; place-items: center; background: rgb(255 255 255 / 9%); color: var(--ink);
+      font: 800 2.4rem/1 var(--display); letter-spacing: .02em; text-decoration: none; }
+    @media (hover: hover) { .back-strip-more:hover { background: rgb(255 255 255 / 16%); } }
     .back-strip-item img { display: block; width: 100%; height: 100%; object-fit: cover; }
     .back-strip-item span { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #1b1110; }
     .back-strip-item svg { width: 13px; height: 13px; fill: currentColor; }
