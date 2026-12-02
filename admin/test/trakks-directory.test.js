@@ -100,7 +100,34 @@ test("an open track unfolds in place and is the only big tile", () => {
   assert.deepEqual(pack(tracks, 6, NOW, "missing"), pack(tracks, 6, NOW));
 });
 
-test("the open tile's layout leaves room for its controls and still tiles without gaps", () => {
+test("a cover without a partner keeps its size, and the last track unfolds at full size", () => {
+  const lone = pack(makeTracks(5, 0), 2, NOW).at(-1).cols;
+  assert.deepEqual(lone.map((col) => col.tiles.map((tile) => tile.span)), [["top"]]);
+  const { tiles } = layout(pack(makeTracks(5, 0), 2, NOW), 375, 2);
+  // It stays a small cover: half the width, half the band's height.
+  assert.ok(tiles.at(-1).box.w < 375 * 0.6 && tiles.at(-1).box.h < 375 * 0.6);
+
+  // Wherever the open cover is, it is two columns wide and every band above
+  // it is full, so no empty place opens up over it.
+  for (const units of [2, 4, 6]) {
+    for (let count = 1; count <= 14; count += 1) {
+      for (let index = 0; index < count; index += 1) {
+        const openId = `t${index}`;
+        const bands = pack(makeTracks(count, 0), units, NOW, openId);
+        const where = `units ${units}, ${count} tracks, open ${index}`;
+        assert.equal(bands.flatMap((band) => band.cols.flatMap((col) => col.tiles)).length, count, where);
+        const at = bands.findIndex((band) => band.cols.some((col) => col.tiles.some((tile) => tile.open)));
+        assert.equal(bands[at].cols.find((col) => col.tiles.some((tile) => tile.open)).w, 2, where);
+        for (const band of bands.slice(0, at)) {
+          assert.equal(band.used, units, where);
+          assert.ok(band.cols.every((col) => col.tiles.length === 2 || col.tiles[0].span === "full"), where);
+        }
+      }
+    }
+  }
+});
+
+test("the open tile's layout leaves room for its controls and still tiles without gaps or overlaps", () => {
   const tracks = makeTracks(25, 4);
   for (const width of [375, 1280]) {
     const units = unitsFor(width);
@@ -109,9 +136,13 @@ test("the open tile's layout leaves room for its controls and still tiles withou
     assert.ok(open && open.box.w > width / units * 1.9);
     const shapes = tiles.map((tile) => tile.polygon.map(([x, y]) => [x + tile.box.x, y + tile.box.y]));
     const random = seeded(width);
+    // The last band may leave transparent places; every other band is full.
+    const full = height - 2.1 * width / units;
     for (let i = 0; i < 2000; i += 1) {
       const point = [random() * width + 0.013, random() * height + 0.017];
-      assert.equal(shapes.filter((shape) => inside(point, shape)).length, 1);
+      const hits = shapes.filter((shape) => inside(point, shape)).length;
+      if (point[1] < full) assert.equal(hits, 1);
+      else assert.ok(hits <= 1);
     }
   }
 });
@@ -122,21 +153,23 @@ test("the player steps aside only while the open tile's controls are on screen",
   assert.equal(controlsOnScreen({ top: 700, bottom: 1075 }, 54, 812), false, "controls still below the screen");
 });
 
-test("the tiles cover the mosaic without gaps or overlaps", () => {
+test("the tiles cover the mosaic without gaps or overlaps, but for the last band's empty places", () => {
   const tracks = makeTracks(31, 5);
   for (const width of [375, 820, 1280]) {
     const units = unitsFor(width);
     const { height, tiles } = layout(pack(weightedOrder(tracks, NOW, seeded(width)), units, NOW), width, units);
     const shapes = tiles.map((tile) => tile.polygon.map(([x, y]) => [x + tile.box.x, y + tile.box.y]));
     const random = seeded(width + 1);
+    const full = height - 2.1 * width / units;
     for (let i = 0; i < 4000; i += 1) {
       const point = [random() * width, random() * height];
       const hits = shapes.filter((shape) => inside(point, shape)).length;
       // A sample can land exactly on a shared edge; anything else is a gap or overlap.
       if (hits !== 1) {
         const nudged = [point[0] + 0.013, point[1] + 0.017];
-        assert.equal(shapes.filter((shape) => inside(nudged, shape)).length, 1,
-          `width ${width}: point ${point.map((v) => v.toFixed(1))} is covered ${hits} times`);
+        const again = shapes.filter((shape) => inside(nudged, shape)).length;
+        if (point[1] < full) assert.equal(again, 1, `width ${width}: point ${point.map((v) => v.toFixed(1))} is covered ${hits} times`);
+        else assert.ok(again <= 1, `width ${width}: point ${point.map((v) => v.toFixed(1))} is covered ${hits} times`);
       }
     }
   }
@@ -307,18 +340,25 @@ test("an artist's page is the homepage with that artist chosen", async () => {
   assert.match(html, /<body data-artist="the-energy-hour"/);
   assert.match(html, /<h1 class="artist-name">The Energy Hour<\/h1>/, "the artist's name is the page heading");
   assert.match(html, /<p class="wordmark">/, "the wordmark is not a second h1");
-  assert.match(html, /<a class="bar-chip" href="\/" aria-label="The Energy Hour: visa alla artister"><span>The Energy Hour<\/span>/);
+  assert.match(html, /<p class="bar-artist">The Energy Hour<\/p>/);
   assert.match(html, /<a class="drawer-row" href="\/the-energy-hour\/" data-artist="the-energy-hour" aria-current="page">/);
-  assert.match(html, /<section class="catalog-artist" data-artist="funkma" hidden>/, "other artists' tracks are hidden");
   assert.match(html, /<section class="catalog-artist" data-artist="the-energy-hour">/);
+  // The page is about its own artist: no other artist's head or track links
+  // are in the HTML (the script builds them from the data on a switch).
+  assert.doesNotMatch(html, /<section class="catalog-artist" data-artist="funkma"/, "other artists' tracks are left out");
+  assert.doesNotMatch(html, /<section class="artist-head" data-artist="funkma"/, "other artists' heads are left out");
+  assert.doesNotMatch(html, /<a href="https:\/\/trakks.org\/funkma\/tracks\/t-funk\/">/);
   assert.ok(html.indexOf('data-artist="the-energy-hour"', html.indexOf("drawer-list")) < html.indexOf('data-artist="funkma"', html.indexOf("drawer-list")),
     "the drawer lists whoever released last first");
   await assert.rejects(renderDirectoryPage(artists, "nobody"), /Unknown artist/);
 
   const home = await renderDirectoryPage(artists);
   assert.match(home, /<body data-artist=""/);
-  assert.match(home, /<a class="bar-chip" href="\/" hidden/);
+  assert.match(home, /<p class="bar-artist" hidden>/);
   assert.match(home, /<li class="drawer-home" hidden>/);
+  assert.match(home, /<section class="catalog-artist" data-artist="funkma">/);
+  assert.match(home, /<section class="catalog-artist" data-artist="the-energy-hour">/);
+  assert.doesNotMatch(home, /<section class="artist-head"/);
 
   const schema = artistSchema(teh);
   assert.deepEqual([...new Set(schema["@graph"].map((node) => node["@type"]))], ["WebSite", "ProfilePage", "MusicGroup", "MusicRecording"]);

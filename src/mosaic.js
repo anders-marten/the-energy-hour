@@ -69,6 +69,9 @@ export function pack(order, units, now, openId = null) {
     const firstNew = list.findIndex((track) => isNew(track, now));
     if (firstNew > 0) list.unshift(...list.splice(firstNew, 1));
   }
+  // Covers that come after the open one at the very end, so that no empty
+  // place is left above it.
+  let rest = [];
   while (list.length) {
     const cols = [];
     const cap = opened ? 1 : bigCap(units, bands.length);
@@ -88,6 +91,22 @@ export function pack(order, units, now, openId = null) {
       };
       const track = opened && list[0].id === openId ? takeSmall() : list.shift();
       if (!track) {
+        // Only the open track is left and it needs two columns. Rather than
+        // unfold in a narrow one, it takes the place of the band's last
+        // columns, which move on to a band of their own. So the band above
+        // the open cover stays full and the empty places come last.
+        if (units - used < 2 && used > 0) {
+          const moved = [];
+          while (units - used < 2) {
+            const col = cols.pop();
+            used -= col.w;
+            moved.unshift(col);
+          }
+          cols.push({ w: 2, tiles: [{ track: list.shift(), span: "full", big: true, open: opened }] });
+          used += 2;
+          rest = [...moved, ...rest];
+          continue;
+        }
         cols.push({ w: 1, tiles: [{ track: list.shift(), span: "full", open: opened }] });
         used += 1;
         continue;
@@ -96,16 +115,29 @@ export function pack(order, units, now, openId = null) {
       let partnerIndex = list.findIndex((other) => !wantsBig(other));
       if (partnerIndex < 0) partnerIndex = opened ? -1 : (list.length ? 0 : -1);
       const partner = partnerIndex >= 0 ? list.splice(partnerIndex, 1)[0] : null;
+      if (!partner && opened && list.length === 1 && list[0].id === openId) {
+        rest.push({ w: 1, tiles: [{ track, span: "top" }] });
+        continue;
+      }
       cols.push({
         w: 1,
         tiles: partner
           ? [{ track, span: "top" }, { track: partner, span: "bottom" }]
-          : [{ track, span: "full" }]
+          // Without a partner the cover keeps its size; the place under it
+          // stays empty, a transparent cover.
+          : [{ track, span: "top" }]
       });
       used += 1;
     }
     bands.push({ cols, used });
   }
+  const last = bands.at(-1);
+  while (last && rest.length && last.used + rest[0].w <= units) {
+    const col = rest.shift();
+    last.cols.push(col);
+    last.used += col.w;
+  }
+  if (rest.length) bands.push({ cols: rest, used: rest.reduce((sum, col) => sum + col.w, 0) });
   return bands;
 }
 
@@ -141,11 +173,12 @@ export function layout(bands, width, units) {
   bands.forEach((band, bandIndex) => {
     const top = bandIndex * H;
     const middle = top + h;
-    const stretch = width / (band.used * unit); // the last band fills the width
+    // A last band that is not full keeps the covers' size and leaves the rest
+    // of the width empty; where it ends, its edge is slanted like the others.
     const X = [0];
-    band.cols.forEach((col) => X.push(X[X.length - 1] + col.w * unit * stretch));
+    band.cols.forEach((col) => X.push(X[X.length - 1] + col.w * unit));
     const n = band.cols.length;
-    const edge = (k) => (k === 0 || k === n)
+    const edge = (k) => (k === 0 || (k === n && X[n] >= width - 1e-6))
       ? () => X[k]
       : (y) => X[k] + lean * (Math.abs(y - middle) - h / 2);
 
@@ -203,7 +236,9 @@ export function layout(bands, width, units) {
       }
     });
   });
-  return { height: bands.length * H, tiles };
+  // When the last band has only top covers, the mosaic ends under them.
+  const height = tiles.length ? Math.min(bands.length * H, Math.max(...tiles.map((tile) => tile.box.y + tile.box.h))) : 0;
+  return { height, tiles };
 }
 
 /** CSS for a tile's box and clip path. */

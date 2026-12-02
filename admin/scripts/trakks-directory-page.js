@@ -305,14 +305,15 @@ export async function renderDirectoryPage(artists, slug = null) {
       `<span class="drawer-text"><b>${escape(artist.name)}</b><span class="drawer-sub">${escape(count(own.length, "spår", "spår"))}${own[0] ? ` · senast ${escape(own[0].title)}` : ""}</span>` +
       `${about ? `<span class="drawer-about">${escape(about)}</span>` : ""}</span><span class="drawer-go" aria-hidden="true"></span></a></li>`;
   }).join("\n      ");
-  // The head of an artist's page. All are in the page, the current one shown.
-  const heads = sorted.map((artist) => {
+  // The head of an artist's page. Only the page's own artist is in the HTML,
+  // so each artist's page is about that artist; the script builds the others
+  // from the embedded data when the reader switches.
+  const heads = (current ? [current] : []).map((artist) => {
     const own = artist.tracks || [];
     const about = firstParagraph(artist);
-    const tag = artist === current ? "h1" : "h2";
-    return `<section class="artist-head" data-artist="${escape(artist.slug)}" style="--cover-color:${own[0]?.color || "#26222d"}"${hidden(artist === current)}>
+    return `<section class="artist-head" data-artist="${escape(artist.slug)}" style="--cover-color:${own[0]?.color || "#26222d"}">
       <p class="artist-eyebrow">Artist på Trakks</p>
-      <${tag} class="artist-name">${escape(artist.name)}</${tag}>
+      <h1 class="artist-name">${escape(artist.name)}</h1>
       ${about ? `<p class="artist-about">${escape(about)}</p>` : ""}
       <p class="artist-stats">${escape(count(own.length, "spår", "spår"))}${own[0] ? ` · senast ${escape(own[0].title)}` : ""}</p>
     </section>`;
@@ -322,9 +323,11 @@ export async function renderDirectoryPage(artists, slug = null) {
     return `<li data-artist="${escape(artist.slug)}"${hidden(artist !== current)}><a href="${escape(artist.href)}"><span class="name">${escape(artist.name)}</span>` +
       `${about ? `<span class="about">${escape(about)}</span>` : ""}</a></li>`;
   }).join("\n        ");
-  // A plain index of every track, linking to its own page: readable without
-  // JavaScript and by search engines and AI assistants.
-  const catalog = sorted.filter((artist) => artist.tracks?.length).map((artist) => `<section class="catalog-artist" data-artist="${escape(artist.slug)}"${hidden(!current || artist === current)}>
+  // A plain index of the tracks, linking to their own pages: readable without
+  // JavaScript and by search engines and AI assistants. The homepage lists
+  // every artist's tracks, an artist's page only their own.
+  const hasTracks = tracks.length > 0;
+  const catalog = sorted.filter((artist) => artist.tracks?.length && (!current || artist === current)).map((artist) => `<section class="catalog-artist" data-artist="${escape(artist.slug)}">
         <h3><a href="${escape(artist.href)}">${escape(artist.name)}</a></h3>
         <ol>
           ${artist.tracks.map((track) => `<li><a href="${escape(track.page)}">${escape(track.title)}</a>${track.teaser ? ` <span>${escape(track.teaser)}</span>` : ""}</li>`).join("\n          ")}
@@ -391,11 +394,11 @@ export async function renderDirectoryPage(artists, slug = null) {
       background: rgb(0 0 0 / 72%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
     .bar .wordmark { font-size: 1.85rem; }
     .bar-count { margin: 0; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .bar-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 6px 0 13px; border-radius: 999px;
-      background: rgb(255 167 51 / 15%); color: #ffa733; font-size: .8rem; font-weight: 700; text-decoration: none; }
-    .bar-chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .bar-chip svg { flex: 0 0 auto; width: 20px; height: 20px; padding: 4px; box-sizing: border-box; border-radius: 50%; background: rgb(255 167 51 / 22%); }
-    .bar-chip[hidden], .bar-count[hidden] { display: none; }
+    /* On an artist's page the bar names the artist; the way back to all
+       artists is in the drawer. */
+    .bar-artist { min-width: 0; margin: 0; color: #ffa733; font: 750 1rem/1.2 var(--display); letter-spacing: -.01em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bar-artist[hidden], .bar-count[hidden] { display: none; }
     .bar-grip, .drawer-grip { position: absolute; left: 50%; bottom: 0; width: 88px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; transform: translateX(-50%); }
     .bar-grip::before, .drawer-grip::before { content: ""; position: absolute; left: 24px; bottom: 6px; width: 40px; height: 4px; border-radius: 2px; background: rgb(255 255 255 / 40%); }
     /* The artist drawer, pulled down over the bar. */
@@ -404,6 +407,12 @@ export async function renderDirectoryPage(artists, slug = null) {
       display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); background: #1c1921;
       border: 1px solid rgb(255 255 255 / 12%); border-top: 0; border-radius: 0 0 24px 24px; box-shadow: 0 24px 48px -12px #000; touch-action: pan-y; }
     .drawer[hidden], .drawer-scrim[hidden] { display: none; }
+    /* On a wide screen the bar is the folded drawer: a tab as wide as the
+       player panel, hanging from the top edge. */
+    @media (min-width: 700px) {
+      .bar { max-width: 640px; margin: 0 auto; box-sizing: border-box; border: 1px solid rgb(255 255 255 / 12%); border-top: 0;
+        border-radius: 0 0 24px 24px; background: rgb(28 25 33 / 88%); box-shadow: 0 14px 32px -14px #000; }
+    }
     @media (max-width: 640px) { .drawer { border-left: 0; border-right: 0; } }
     .drawer-top { cursor: pointer; user-select: none; display: flex; align-items: center; justify-content: space-between; min-height: 54px; padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
     .drawer-top .wordmark { font-size: 1.85rem; }
@@ -544,13 +553,14 @@ export async function renderDirectoryPage(artists, slug = null) {
     .open .play svg { width: 22px; height: 22px; }
     .artists { padding: 40px max(16px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
     body.has-player main > section:last-of-type { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+    .catalog + .artists { padding-top: 0; }
     .artists h2 { margin: 0 0 12px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
     .artists li[hidden], .catalog-artist[hidden] { display: none; }
     .artists ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
     .artists li a { display: grid; padding: 10px 16px; border: 1px solid var(--rule); border-radius: 14px; text-decoration: none; }
     .artists .name { font-family: var(--display); font-weight: 750; }
     .artists .about { font-size: .85rem; color: var(--muted); }
-    .catalog { padding: 0 max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); columns: 18rem; column-gap: 32px; }
+    .catalog { padding: 40px max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); columns: 18rem; column-gap: 32px; }
     .catalog > h2 { column-span: all; margin: 0 0 12px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
     .catalog-artist { break-inside: avoid-column; margin-bottom: 20px; }
     .catalog h3 { margin: 0 0 6px; font-family: var(--display); font-size: 1.2rem; font-weight: 800; letter-spacing: -.03em; }
@@ -611,7 +621,7 @@ export async function renderDirectoryPage(artists, slug = null) {
   <header class="bar">
     <${current ? "p" : "h1"} class="wordmark">${WORDMARK}</${current ? "p" : "h1"}>
     <p class="bar-count"${hidden(!current)}>${escape(totals)}</p>
-    <a class="bar-chip" href="/"${hidden(current)} aria-label="${escape(current ? `${current.name}: visa alla artister` : "Visa alla artister")}"><span>${escape(current?.name || "")}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></a>
+    <p class="bar-artist"${hidden(current)}>${escape(current?.name || "")}</p>
     <button class="bar-grip" type="button" aria-controls="artist-drawer" aria-expanded="false" aria-label="Visa artister"></button>
   </header>
   <div class="drawer-scrim" hidden></div>
@@ -627,6 +637,10 @@ export async function renderDirectoryPage(artists, slug = null) {
   <main>
     ${heads}
     <div id="mosaic" aria-label="Spår"></div>
+    ${hasTracks ? `<section class="catalog" aria-labelledby="catalog-heading">
+      <h2 id="catalog-heading">${current ? "Spår med länkar till låtarnas egna sidor" : "Alla spår med länkar till låtarnas egna sidor"}</h2>
+      ${catalog}
+    </section>` : ""}
     <section class="artists" aria-labelledby="artists-heading">
       <h2 id="artists-heading">${current ? "Fler artister på Trakks" : "Artister"}</h2>
       ${artists.length ? `<ul>
@@ -634,10 +648,6 @@ export async function renderDirectoryPage(artists, slug = null) {
         ${artistItems}
       </ul>` : "<p>Här visas artisterna när deras musik är publicerad.</p>"}
     </section>
-    ${catalog ? `<section class="catalog" aria-labelledby="catalog-heading">
-      <h2 id="catalog-heading">${current ? "Spår" : "Alla spår"}</h2>
-      ${catalog}
-    </section>` : ""}
   </main>
   <section id="story-page" aria-label="Berättelse" hidden></section>
   <footer class="player" id="player" hidden>

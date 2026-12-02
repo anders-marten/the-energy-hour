@@ -275,9 +275,15 @@ function boot() {
 
   // ---- the player panel steps aside for the open tile ----------------------
 
+  // The bottom of the Trakks bar on screen. While a sheet or the drawer locks
+  // the page, the bar is measured where it would be unstuck, so never above 0.
+  function barBottom() {
+    return Math.max(0, document.querySelector(".bar").getBoundingClientRect().bottom);
+  }
+
   function tuck() {
     const tile = openTile();
-    const bar = document.querySelector(".bar").getBoundingClientRect().bottom;
+    const bar = barBottom();
     const tucked = Boolean(tile) && !storyOpen && controlsOnScreen(tile.getBoundingClientRect(), bar, innerHeight);
     player.classList.toggle("tucked", tucked);
     player.inert = tucked;
@@ -287,7 +293,7 @@ function boot() {
   function reveal() {
     const tile = openTile();
     if (!tile) return;
-    const bar = document.querySelector(".bar").getBoundingClientRect().bottom;
+    const bar = barBottom();
     const rect = tile.getBoundingClientRect();
     if (rect.top >= bar && rect.bottom <= innerHeight) return;
     scrollBy({ top: rect.top - bar - 12, behavior: reducedMotion.matches ? "auto" : "smooth" });
@@ -531,6 +537,7 @@ function boot() {
         storyPage.getAnimations().forEach((animation) => animation.cancel());
         storyPage.replaceChildren();
         document.documentElement.classList.remove("story-page-open");
+        tuck();
       };
       if (reducedMotion.matches) finish();
       else {
@@ -620,7 +627,7 @@ function boot() {
   const drawer = document.getElementById("artist-drawer");
   const scrim = document.querySelector(".drawer-scrim");
   const drawerList = drawer.querySelector(".drawer-list");
-  const chip = bar.querySelector(".bar-chip");
+  const barArtist = bar.querySelector(".bar-artist");
   const homeTitle = document.body.dataset.homeTitle || document.title;
   const ease = "cubic-bezier(.22,.61,.36,1)";
   let pull = null;
@@ -684,8 +691,7 @@ function boot() {
     settleDrawer(false);
   }
 
-  bar.addEventListener("click", (event) => {
-    if (event.target.closest(".bar-chip")) return;
+  bar.addEventListener("click", () => {
     if (barGrip.getAttribute("aria-expanded") === "true") closeDrawer();
     else openDrawer();
   });
@@ -762,15 +768,65 @@ function boot() {
   drawer.addEventListener("touchend", endPush);
   drawer.addEventListener("touchcancel", endPush);
 
+  // An artist's page carries only its own head and track list; those of the
+  // other artists are built from the embedded data when they are first shown.
+  const tracksOf = (slug) => tracks.filter((track) => track.artistSlug === slug);
+  const tally = (n) => `${n} spår`;
+
+  function ensureHead(artist) {
+    if (document.querySelector(`.artist-head[data-artist="${CSS.escape(artist.slug)}"]`)) return;
+    const own = tracksOf(artist.slug);
+    const head = document.createElement("section");
+    head.className = "artist-head";
+    head.dataset.artist = artist.slug;
+    head.hidden = true;
+    head.style.setProperty("--cover-color", own[0]?.color || "#26222d");
+    head.append(text("p", "artist-eyebrow", "Artist på Trakks"), text("h2", "artist-name", artist.name));
+    if (artist.about) head.append(text("p", "artist-about", artist.about));
+    head.append(text("p", "artist-stats", tally(own.length) + (own[0] ? ` · senast ${own[0].title}` : "")));
+    root.before(head);
+  }
+
+  function ensureCatalog(artist) {
+    const catalog = document.querySelector(".catalog");
+    const own = tracksOf(artist.slug);
+    if (!catalog || !own.length || catalog.querySelector(`.catalog-artist[data-artist="${CSS.escape(artist.slug)}"]`)) return;
+    const part = document.createElement("section");
+    part.className = "catalog-artist";
+    part.dataset.artist = artist.slug;
+    const heading = document.createElement("h3");
+    const name = text("a", "", artist.name);
+    name.href = artist.href;
+    heading.append(name);
+    const list = document.createElement("ol");
+    for (const track of own) {
+      const item = document.createElement("li");
+      const link = text("a", "", track.title);
+      link.href = track.page;
+      item.append(link);
+      list.append(item);
+    }
+    part.append(heading, list);
+    // Artists keep the page's order: whoever released last first.
+    const later = artists.slice(artists.indexOf(artist) + 1)
+      .map((other) => catalog.querySelector(`.catalog-artist[data-artist="${CSS.escape(other.slug)}"]`)).find(Boolean);
+    catalog.insertBefore(part, later || null);
+  }
+
   // Shows the chosen artist (or all) in the bar, the head and the lists.
   function showFilter() {
     const artist = artists.find((item) => item.slug === filter);
+    if (artist) {
+      ensureHead(artist);
+      ensureCatalog(artist);
+    } else {
+      artists.forEach(ensureCatalog);
+    }
     document.body.dataset.artist = filter || "";
     document.title = artist ? `${artist.name} – Trakks` : homeTitle;
     bar.querySelector(".bar-count").hidden = Boolean(artist);
-    chip.hidden = !artist;
-    chip.querySelector("span").textContent = artist?.name || "";
-    chip.setAttribute("aria-label", artist ? `${artist.name}: visa alla artister` : "Visa alla artister");
+    barArtist.hidden = !artist;
+    barArtist.textContent = artist?.name || "";
     for (const head of document.querySelectorAll(".artist-head")) {
       const show = head.dataset.artist === filter;
       if (show && head.hidden && !reducedMotion.matches) {
@@ -789,7 +845,7 @@ function boot() {
     if (heading) heading.textContent = artist ? "Fler artister på Trakks" : "Artister";
     for (const part of document.querySelectorAll(".catalog-artist")) part.hidden = Boolean(artist) && part.dataset.artist !== filter;
     const catalogHeading = document.getElementById("catalog-heading");
-    if (catalogHeading) catalogHeading.textContent = artist ? "Spår" : "Alla spår";
+    if (catalogHeading) catalogHeading.textContent = artist ? "Spår med länkar till låtarnas egna sidor" : "Alla spår med länkar till låtarnas egna sidor";
   }
 
   function setFilter(slug, remember) {
@@ -833,11 +889,81 @@ function boot() {
 
   // ---- playback ----------------------------------------------------------
 
+  // On a phone the page first scrolls the chosen cover, as it is in the
+  // mosaic, up to just under the bar; only then does it unfold (and the page
+  // follows it if it moves). Resolves once it is there.
+  let settling = 0;
+  function scrollToUnfold(track) {
+    if (wide.matches || reducedMotion.matches) return Promise.resolve();
+    const node = root.querySelector(`.tile[data-id="${CSS.escape(track.id)}"]:not(.leaving)`);
+    if (!node) return Promise.resolve();
+    const most = document.documentElement.scrollHeight - innerHeight - scrollY;
+    const top = Math.max(-scrollY, Math.min(most, node.getBoundingClientRect().top - barBottom() - 12));
+    const run = ++settling;
+    if (Math.abs(top) < 4) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        removeEventListener("scrollend", done);
+        clearTimeout(timer);
+        if (run === settling) resolve();
+      };
+      const timer = setTimeout(done, 700);
+      addEventListener("scrollend", done);
+      scrollBy({ top, behavior: "smooth" });
+    });
+  }
+
+  // If the unfolding cover moves to another row, the page scrolls along with
+  // it frame by frame, so it grows where it is on screen.
+  function follow() {
+    const tile = openTile();
+    if (!tile || wide.matches || reducedMotion.matches) return;
+    let last = tile.getBoundingClientRect().top + scrollY;
+    const until = performance.now() + 520;
+    const stop = () => { cancelAnimationFrame(frame); removeEventListener("touchstart", stop); removeEventListener("wheel", stop); };
+    let frame = 0;
+    const step = (time) => {
+      if (openTile() !== tile) return stop();
+      // Move the page by however far the cover has moved since the last frame.
+      const here = tile.getBoundingClientRect().top + scrollY;
+      if (here !== last) scrollBy(0, here - last);
+      last = here;
+      if (time < until) frame = requestAnimationFrame(step);
+      else stop();
+    };
+    addEventListener("touchstart", stop, { passive: true });
+    addEventListener("wheel", stop, { passive: true });
+    frame = requestAnimationFrame(step);
+  }
+
   // Selects a track: it unfolds, and the panel shows it. `play` starts it.
-  function start(track, play = true) {
+  // `scrollFirst` brings the cover to its place before it unfolds.
+  function start(track, play = true, scrollFirst = false) {
     current = track;
     startListenSession(track.artistSlug === "the-energy-hour" ? track.id : "");
     audio.src = track.audio;
+    if (scrollFirst) {
+      // The music starts at once; the cover unfolds when it is in place.
+      if (play) audio.play().catch(() => syncState());
+      scrollToUnfold(track).then(() => {
+        if (current !== track) return;
+        show(track);
+        follow();
+        setTimeout(() => { reveal(); tuck(); }, 460);
+      });
+      return;
+    }
+    show(track);
+    if (!play) {
+      tuck();
+      return;
+    }
+    audio.play().catch(() => syncState());
+    setTimeout(() => { reveal(); tuck(); }, reducedMotion.matches ? 0 : 460);
+  }
+
+  // Shows the selected track: its cover unfolds and the panel takes it.
+  function show(track) {
     nowCover.src = track.cover;
     nowLink.href = track.href;
     nowTitle.textContent = track.title;
@@ -854,12 +980,6 @@ function boot() {
         title: track.title, artist: track.artist, artwork: [{ src: track.cover, sizes: "500x500", type: "image/jpeg" }]
       });
     }
-    if (!play) {
-      tuck();
-      return;
-    }
-    audio.play().catch(() => syncState());
-    setTimeout(() => { reveal(); tuck(); }, reducedMotion.matches ? 0 : 460);
   }
 
   function toggle(track) {
@@ -892,7 +1012,8 @@ function boot() {
     const track = tile && tracks.find((item) => item.id === tile.dataset.id);
     if (!track) return;
     if (button) {
-      toggle(track);
+      if (current && track.id === current.id) toggle(track);
+      else start(track, true, true);
       return;
     }
     if (event.target.closest(".back, a, button, input") || String(getSelection?.() || "")) return;
@@ -900,7 +1021,7 @@ function boot() {
       if (!storyOpen && (track.story || track.lyrics)) openStory();
       return;
     }
-    start(track);
+    start(track, true, true);
   });
   toggleButton.addEventListener("click", () => current && toggle(current));
   $(".player-prev").addEventListener("click", () => {
