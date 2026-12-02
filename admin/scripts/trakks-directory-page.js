@@ -480,6 +480,10 @@ export async function renderDirectoryPage(artists, slug = null) {
     /* The open tile: the playing track, unfolded in place. The shade covers
        only the lower part, so the cover itself shows. */
     .tile.open::after { background: linear-gradient(to top, rgb(0 0 0 / 88%) 0, rgb(0 0 0 / 55%) 30%, transparent 52%); }
+    /* So the text reads on a busy cover: from the artist's name down, the
+       cover fades to half the track's own colour. The text block starts at
+       the artist's name, so its background does the fade. */
+    .open .meta { background: linear-gradient(to bottom, transparent 0, color-mix(in srgb, var(--cover-color) 50%, transparent) 24px); }
     .open .artist { display: flex; align-items: center; gap: 6px; font-size: .7rem; color: var(--accent); }
     .eq { display: none; align-items: end; gap: 2px; height: 11px; }
     .eq i { width: 3px; height: 4px; border-radius: 1px; background: var(--accent); }
