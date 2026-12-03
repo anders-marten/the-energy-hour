@@ -440,10 +440,13 @@ export async function renderDirectoryPage(artists, slug = null) {
     .drawer-end > * { grid-area: 1 / 1; max-width: 100%; transition: opacity .3s; }
     .drawer.pulling .drawer-end > * { transition: none; }
     .drawer-foot .bar-artist, .drawer-foot .bar-count { opacity: calc(1 - var(--shade, 1)); pointer-events: none; }
-    .drawer-all { display: flex; align-items: center; gap: 10px; opacity: var(--shade, 1); color: var(--ink); text-decoration: none; white-space: nowrap;
-      font: 750 1rem/1.2 var(--display); letter-spacing: -.01em; }
-    /* Its arrow lines up with the arrows of the list above. */
-    .drawer-all .drawer-go { width: 18px; margin-right: 2px; font-family: Inter, system-ui, sans-serif; }
+    /* It lines up with the rows above: its text with the artists' names
+       (list and row padding, the covers and the gap), its arrow with theirs. */
+    .drawer-foot { position: relative; }
+    .drawer-all { position: absolute; top: 0; bottom: 6px; left: calc(10px + 8px + 84px + 14px); right: calc(10px + 8px);
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; opacity: var(--shade, 1);
+      color: var(--ink); text-decoration: none; white-space: nowrap; font: 750 1.12rem/1.1 var(--display); }
+    .drawer-all .drawer-go { flex: none; width: 18px; font-family: Inter, system-ui, sans-serif; }
     @media (hover: hover) { .drawer-all:hover { color: #ffa733; } }
     .drawer-label { display: flex; justify-content: space-between; margin: 14px 0 6px; padding: 0 16px; color: var(--muted); font-size: .65rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
     .drawer-list { list-style: none; margin: 0; padding: 0 10px 10px; overflow-y: auto; overscroll-behavior: contain; }
