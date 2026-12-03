@@ -625,6 +625,12 @@
         artistForm.elements.namedItem("slug").readOnly = Boolean(artistId);
         artistForm.elements.namedItem("build_enabled").checked = profile.build_enabled === true;
         artistForm.elements.namedItem("links").value = (profile.links ?? []).join("\n");
+        // Slug and subdomain follow the name while they are empty or still
+        // what the name gives; typing in one of them stops that.
+        const derived = artistSlug(profile.name ?? "");
+        for (const field of artistDerivedFields()) {
+          field.dataset.follow = !field.readOnly && (!field.value || field.value === derived) ? "1" : "";
+        }
         artistError.hidden = true;
         artistDialog.showModal();
       } catch (error) {
@@ -635,6 +641,30 @@
     }
 
     artistCancelButton.addEventListener("click", () => artistDialog.close());
+
+    // The same rule as the server's slugify() (admin/src/service.js), cut to
+    // the 63 characters a slug or subdomain may have.
+    function artistSlug(name) {
+      return String(name)
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/&/g, " and ")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 63)
+        .replace(/-+$/, "");
+    }
+    function artistDerivedFields() {
+      return ["slug", "subdomain"].map((name) => artistForm.elements.namedItem(name));
+    }
+    artistForm.elements.namedItem("name").addEventListener("input", (event) => {
+      const derived = artistSlug(event.target.value);
+      for (const field of artistDerivedFields()) if (field.dataset.follow) field.value = derived;
+    });
+    for (const field of artistDerivedFields()) {
+      field.addEventListener("input", () => { field.dataset.follow = field.value ? "" : "1"; });
+    }
     artistDialog.addEventListener("cancel", (event) => {
       if (savingArtist) event.preventDefault();
     });
