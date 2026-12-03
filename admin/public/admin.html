@@ -153,8 +153,6 @@
       [role="tabpanel"], .start { padding-inline: 14px !important; }
     }
 
-    .artist-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-    .artist-actions[hidden] { display: none; }
     #artist-dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 18px; color: var(--text); background: var(--field); }
     #artist-dialog::backdrop { background: rgb(0 0 0 / 65%); }
     #artist-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
@@ -203,10 +201,6 @@
         <div class="library-row">
           <h2>Låtar <span class="count" id="track-count"></span></h2>
           <button id="new-track" class="btn btn-primary" type="button">+ Ny låt</button>
-        </div>
-        <div id="artist-actions" class="artist-actions" hidden>
-          <button id="create-artist" class="btn" type="button">Ny artist</button>
-          <button id="edit-artist" class="btn" type="button">Redigera artist</button>
         </div>
         <label for="track-search" class="sr-only">Sök låt</label>
         <input id="track-search" class="search" type="search" placeholder="Sök titel" autocomplete="off">
@@ -409,9 +403,6 @@
     const artistPicker = $("#artist-picker");
     const artistChoice = $("#artist-choice");
     const headArtist = $("#head-artist");
-    const artistActions = $("#artist-actions");
-    const createArtistButton = $("#create-artist");
-    const editArtistButton = $("#edit-artist");
     const artistDialog = $("#artist-dialog");
     const artistForm = $("#artist-form");
     const artistError = $("#artist-error");
@@ -513,6 +504,7 @@
     let activeFilter = "all";
     let artists = [];
     let selectedArtist = null;
+    let canManageArtists = false;
     let pendingTrackWork = 0;
     let trackListRequest = 0;
     let editingArtistId = null;
@@ -554,18 +546,34 @@
       }
     }
 
+    // The header's artist list also holds a superadmin's artist actions,
+    // below the artists, so they sit with the artist they act on.
+    const EDIT_ARTIST = "action:edit-artist";
+    const NEW_ARTIST = "action:new-artist";
     function renderArtistOptions() {
-      artistChoice.replaceChildren(...artists.map((artist) => new Option(artist.name, artist.id)));
-      artistChoice.value = selectedArtist.id;
+      const options = artists.map((artist) => new Option(artist.name, artist.id));
+      if (!selectedArtist) {
+        const none = new Option("Ingen artist", "");
+        none.disabled = true;
+        options.unshift(none);
+      }
+      if (canManageArtists) {
+        const actions = document.createElement("optgroup");
+        actions.label = "Hantera";
+        if (selectedArtist) actions.append(new Option(`Redigera ${selectedArtist.name}…`, EDIT_ARTIST));
+        actions.append(new Option("Ny artist…", NEW_ARTIST));
+        options.push(actions);
+      }
+      artistChoice.replaceChildren(...options);
+      artistChoice.value = selectedArtist?.id ?? "";
     }
 
     function selectArtist(artist) {
       selectedArtist = artist;
       artistPicker.hidden = false;
-      artistChoice.value = artist.id;
+      renderArtistOptions();
       allTracks = [];
       trackSearch.value = "";
-      editArtistButton.disabled = false;
       newTrackButton.disabled = false;
       filterButtons.find((button) => button.dataset.filter === "all")?.click();
       setMessage("");
@@ -575,23 +583,27 @@
     async function showApp(user) {
       ({ artists } = await api("/api/artists"));
       selectedArtist = artists.find((artist) => artist.slug === "the-energy-hour") || artists[0];
-      const canManageArtists = user.role === "superadmin";
+      canManageArtists = user.role === "superadmin";
       login.hidden = true;
       logoutButton.hidden = false;
       app.hidden = !selectedArtist && !canManageArtists;
-      artistActions.hidden = !canManageArtists;
-      artistPicker.hidden = !selectedArtist;
+      artistPicker.hidden = !selectedArtist && !canManageArtists;
+      renderArtistOptions();
       if (!selectedArtist) {
-        editArtistButton.disabled = true;
         newTrackButton.disabled = true;
         setMessage("Kontot har ingen tilldelad artist.");
         return;
       }
-      renderArtistOptions();
       resetForm();
     }
 
     artistChoice.addEventListener("change", () => {
+      const action = artistChoice.value;
+      if (action === EDIT_ARTIST || action === NEW_ARTIST) {
+        artistChoice.value = selectedArtist?.id ?? "";
+        openArtistDialog(action === EDIT_ARTIST ? selectedArtist.id : null);
+        return;
+      }
       const next = artists.find((artist) => artist.id === artistChoice.value);
       if (pendingTrackWork || !next) {
         artistChoice.value = selectedArtist.id;
@@ -622,8 +634,6 @@
       }
     }
 
-    createArtistButton.addEventListener("click", () => openArtistDialog());
-    editArtistButton.addEventListener("click", () => openArtistDialog(selectedArtist.id));
     artistCancelButton.addEventListener("click", () => artistDialog.close());
     artistDialog.addEventListener("cancel", (event) => {
       if (savingArtist) event.preventDefault();
@@ -649,8 +659,6 @@
         const choice = { id: artist.id, name: artist.name, slug: artist.slug, site_url: current?.site_url ?? null };
         artists = [...artists.filter((entry) => entry.id !== choice.id), choice]
           .sort((a, b) => a.name.localeCompare(b.name, "sv"));
-        selectedArtist = choice;
-        renderArtistOptions();
         artistDialog.close();
         selectArtist(choice);
         setMessage("Artistprofilen sparades.");
