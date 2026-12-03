@@ -366,7 +366,7 @@ test("an artist's page is the homepage with that artist chosen", async () => {
   const home = await renderDirectoryPage(artists);
   assert.match(home, /<body data-artist=""/);
   assert.match(home, /<p class="bar-artist" hidden>/);
-  assert.match(home, /<a class="drawer-all" href="\/" hidden>/);
+  assert.match(home, /<a class="drawer-all" href="\/">Alla artister/);
   assert.match(home, /<section class="catalog-artist" data-artist="funkma">/);
   assert.match(home, /<section class="catalog-artist" data-artist="the-energy-hour">/);
   assert.doesNotMatch(home, /<section class="artist-head"/);

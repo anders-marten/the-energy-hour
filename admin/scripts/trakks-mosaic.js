@@ -967,7 +967,6 @@ function boot() {
       if ((row.dataset.artist || null) === filter) row.setAttribute("aria-current", "page");
       else row.removeAttribute("aria-current");
     }
-    drawer.querySelector(".drawer-all").hidden = !artist;
     for (const item of document.querySelectorAll(".artists li")) item.hidden = (item.dataset.artist || null) === filter;
     const heading = document.getElementById("artists-heading");
     if (heading) heading.textContent = artist ? "Fler artister på Trakks" : "Artister";
@@ -978,7 +977,11 @@ function boot() {
 
   function setFilter(slug, remember) {
     closeDrawer();
-    if (slug === filter) return;
+    // Choosing the page already shown takes it back to its start.
+    if (slug === filter) {
+      if (remember) scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
+      return;
+    }
     closeStory();
     filter = slug;
     order = orderFor(slug);

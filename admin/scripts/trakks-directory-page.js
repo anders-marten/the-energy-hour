@@ -434,16 +434,14 @@ export async function renderDirectoryPage(artists, slug = null) {
     /* On a wide screen the bar counts its padding and edge in its 54px; so
        does the foot. */
     @media (min-width: 700px) { .drawer-foot { min-height: 47px; } }
-    /* On an artist's page the way back to all artists sits in the foot,
-       where the bar names the artist: the name gives way to it as the
-       drawer opens. */
+    /* The way to all artists sits in the foot, where the bar names the
+       artist or counts the tracks: those give way to it as the drawer opens. */
     .drawer-end { display: grid; justify-items: end; align-items: center; min-width: 0; }
     .drawer-end > * { grid-area: 1 / 1; max-width: 100%; transition: opacity .3s; }
     .drawer.pulling .drawer-end > * { transition: none; }
-    .drawer-foot .bar-artist { opacity: calc(1 - var(--shade, 1)); pointer-events: none; }
+    .drawer-foot .bar-artist, .drawer-foot .bar-count { opacity: calc(1 - var(--shade, 1)); pointer-events: none; }
     .drawer-all { display: flex; align-items: center; gap: 10px; opacity: var(--shade, 1); color: var(--ink); text-decoration: none; white-space: nowrap;
       font: 750 1rem/1.2 var(--display); letter-spacing: -.01em; }
-    .drawer-all[hidden] { display: none; }
     /* Its arrow lines up with the arrows of the list above. */
     .drawer-all .drawer-go { width: 18px; margin-right: 2px; font-family: Inter, system-ui, sans-serif; }
     @media (hover: hover) { .drawer-all:hover { color: #ffa733; } }
@@ -704,7 +702,7 @@ export async function renderDirectoryPage(artists, slug = null) {
     <ul class="drawer-list">
       ${drawerRows}
     </ul>
-    <div class="drawer-foot"><span class="wordmark" aria-hidden="true">${WORDMARK}</span><span class="drawer-end"><span class="bar-count" aria-hidden="true"${hidden(!current)}>${escape(totals)}</span><span class="bar-artist" aria-hidden="true"${hidden(current)}>${escape(current?.name || "")}</span><a class="drawer-all" href="/"${hidden(current)}>Alla artister<span class="drawer-go" aria-hidden="true"></span></a></span></div>
+    <div class="drawer-foot"><span class="wordmark" aria-hidden="true">${WORDMARK}</span><span class="drawer-end"><span class="bar-count" aria-hidden="true"${hidden(!current)}>${escape(totals)}</span><span class="bar-artist" aria-hidden="true"${hidden(current)}>${escape(current?.name || "")}</span><a class="drawer-all" href="/">Alla artister<span class="drawer-go" aria-hidden="true"></span></a></span></div>
     <button class="drawer-grip" type="button" aria-label="Stäng artister"></button>
   </nav>
   <main>
