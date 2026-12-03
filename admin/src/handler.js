@@ -275,6 +275,55 @@ async function listArtists(user) {
   return json(200, { artists: listed });
 }
 
+// The audit actions that the jobs view shows as the pipeline's history.
+const JOB_ACTIONS = [
+  "validate-upload", "validate-upload-failed", "submit-track",
+  "process-track", "process-track-failed", "publish-track", "publish-track-failed", "publish-artist"
+];
+
+// What the upload and media pipeline is doing for the artists the user can
+// see: published tracks waiting for media-job or the playlist, what failed
+// and why, and the last week's job events. An artist on its way to
+// trakks.org comes from /api/artists, which already reads the marker.
+async function listJobs(user) {
+  const artistIds = (await accessibleArtists(user)).map((artist) => artist.id);
+  const pool = getPool();
+  const [{ rows: active }, { rows: failures }, { rows: events }] = await Promise.all([
+    pool.query(`
+      SELECT t.id AS track_id, t.title, t.status, t.updated_at, t.published_at, a.id AS artist_id, a.name AS artist_name,
+        coalesce((SELECT array_agg(DISTINCT u.kind) FROM energy_hour.track_upload u
+          WHERE u.track_id=t.id AND u.state='validated'), '{}') AS pending_kinds
+      FROM energy_hour.track t JOIN energy_hour.artist a ON a.id=t.artist_id
+      WHERE t.artist_id = ANY($1::uuid[]) AND t.submitted_at IS NOT NULL AND t.status IN ('uploaded','validated','ready')
+      ORDER BY t.updated_at`, [artistIds]),
+    // A failed track is an open problem until it is fixed. A failed upload
+    // on a track that did not fail (a published track keeps its live media)
+    // is listed for two weeks.
+    pool.query(`
+      SELECT * FROM (
+        SELECT 'track' AS source, t.id AS track_id, t.title, a.id AS artist_id, a.name AS artist_name, t.published_at,
+          NULL AS kind, NULL AS original_name, t.updated_at AS at,
+          coalesce(t.failure_reason, (SELECT u.failure_reason FROM energy_hour.track_upload u
+            WHERE u.track_id=t.id AND u.state='failed' ORDER BY u.updated_at DESC LIMIT 1)) AS reason
+        FROM energy_hour.track t JOIN energy_hour.artist a ON a.id=t.artist_id
+        WHERE t.artist_id = ANY($1::uuid[]) AND t.status='failed'
+        UNION ALL
+        SELECT 'upload', t.id, t.title, a.id, a.name, t.published_at, u.kind, u.original_name, u.updated_at, u.failure_reason
+        FROM energy_hour.track_upload u JOIN energy_hour.track t ON t.id=u.track_id JOIN energy_hour.artist a ON a.id=t.artist_id
+        WHERE t.artist_id = ANY($1::uuid[]) AND t.status <> 'failed' AND u.state='failed'
+          AND u.updated_at > now() - interval '14 days'
+      ) failure ORDER BY at DESC LIMIT 50`, [artistIds]),
+    pool.query(`
+      SELECT e.action, e.created_at AS at, t.id AS track_id, t.title, a.id AS artist_id, a.name AS artist_name
+      FROM energy_hour.admin_audit e
+      LEFT JOIN energy_hour.track t ON t.id=e.track_id
+      JOIN energy_hour.artist a ON a.id = coalesce(t.artist_id, e.artist_id)
+      WHERE a.id = ANY($1::uuid[]) AND e.action = ANY($2::text[]) AND e.created_at > now() - interval '7 days'
+      ORDER BY e.created_at DESC LIMIT 60`, [artistIds, JOB_ACTIONS])
+  ]);
+  return json(200, { active, failures, events, checked_at: new Date().toISOString() });
+}
+
 async function readPublicationMarker(trakksUrl) {
   try {
     const response = await fetch(new URL("content-version.txt", trakksUrl), {
@@ -958,6 +1007,7 @@ async function route(event) {
   if (!user) return json(401, { error: "Sign in required." });
   if (method === "GET" && path === "/api/session") return json(200, { ok: true, email: user.email, role: user.role });
   if (method === "GET" && path === "/api/artists") return listArtists(user);
+  if (method === "GET" && path === "/api/jobs") return listJobs(user);
   if (method === "POST" && path === "/api/artists") return manageArtist(event, method, null, user);
   const artistMatch = path.match(/^\/api\/artists\/([^/]+)$/);
   if (artistMatch && (method === "GET" || method === "PUT")) return manageArtist(event, method, artistMatch[1], user);

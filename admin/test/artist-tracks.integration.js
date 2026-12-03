@@ -303,6 +303,21 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     const replacement = await uploadAudio(oneSecondOfWav());
     await request("POST", path + "/uploads/" + replacement + "/validate", own);
     assert.deepEqual(await trackRow(), { status: "uploaded", audio_object_key: liveAudio });
+
+    // The jobs view shows the queued replacement, the refused file with its
+    // reason and both validations, for the user's own artists only.
+    const jobs = await request("GET", "/api/jobs", { cookie: artistUser.cookie });
+    for (const list of [jobs.active, jobs.failures, jobs.events]) {
+      assert.ok(list.every((job) => job.artist_id === artistId));
+    }
+    const queued = jobs.active.find((job) => job.track_id === trackId);
+    assert.deepEqual([queued.status, queued.pending_kinds], ["uploaded", ["audio"]]);
+    const refusedJob = jobs.failures.find((job) => job.track_id === trackId);
+    assert.deepEqual([refusedJob.source, refusedJob.kind], ["upload", "audio"]);
+    assert.ok(refusedJob.reason);
+    const actions = jobs.events.filter((job) => job.track_id === trackId).map((job) => job.action);
+    assert.ok(actions.includes("validate-upload") && actions.includes("validate-upload-failed"));
+    await request("GET", "/api/jobs", { cookie: null, status: 401 });
     async function readObject(key) {
       const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
       return object.Body.transformToString();

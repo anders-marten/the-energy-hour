@@ -12,6 +12,10 @@ A superadmin, or an account with more than one artist, starts the admin on the a
 
 A published track's title opens behind a lock; its slug never changes. Its audio (in "Mer") and cover take a new file after a confirmation. The upload is validated as for a new track, but the track keeps its live audio, energy curve and cover while the track is `uploaded`; a broken file is refused and changes nothing. media-job then processes only the new upload, swaps in its media, marks the upload `processed` (or `failed`, leaving the track as it was) and sets the track back to `ready`. A cover-only replacement keeps the live audio and energy curve. The old media objects stay in the bucket. Migration `014_upload_replacement.sql` adds the `processed` state and must run before the media-job that uses it is deployed.
 
+### Jobs
+
+"Jobb" in the header opens what the upload and media pipeline is doing for the artists the account can see (`GET /api/jobs`). "Pågår" lists published tracks waiting for media-job or the playlist, with any new file waiting to replace the live one, and artists whose page is on its way to trakks.org. A track that has waited 15 minutes is marked "Fastnat?", since media-job runs every two minutes. "Fel" lists failed tracks, and failed uploads of tracks that kept their published version, for two weeks, each with its stored reason, a copy button and a link to the track. An unexpected media-job error now stores its own message, shortened to 500 characters, rather than only "Bearbetningen misslyckades.". "Senaste veckan" lists the job events from `admin_audit`. The view refreshes every 20 seconds while it is open; the count on the button every two minutes.
+
 ## Homepage
 
 Run `node admin/scripts/build-trakks-directory.js /tmp/trakks-directory` with a profile database available to generate a static preview. The generator lists enabled artists with valid public publication markers. A missing marker omits that artist; an unexpected response fails the build.

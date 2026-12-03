@@ -273,7 +273,11 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
     return { id: track.id, ok: true };
   } catch (error) {
     await lockClient.query("ROLLBACK").catch(() => {});
-    const reason = error instanceof ProcessingError ? error.message : "Bearbetningen misslyckades.";
+    // An unexpected error keeps its own message (shortened) so the admin's
+    // jobs view can show what went wrong without the job's logs.
+    const detail = String(error?.message || error || "").replace(/\s+/g, " ").trim().slice(0, 500);
+    const reason = error instanceof ProcessingError ? error.message
+      : detail ? `Bearbetningen misslyckades: ${detail}` : "Bearbetningen misslyckades.";
     if (!(error instanceof ProcessingError)) console.error(`Processing failed for track ${track.id}`, error);
     await lockClient.query(
       "UPDATE energy_hour.track SET status='failed', failure_reason=$1, updated_at=now() WHERE id=$2",

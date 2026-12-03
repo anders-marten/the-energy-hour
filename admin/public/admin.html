@@ -142,6 +142,40 @@
     .danger-zone { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; color: var(--muted); font-size: 0.85rem; }
     #publish-result { margin: 0; word-break: break-all; }
 
+    /* The jobs view: the pipeline's queue, its errors and its history. */
+    #jobs-button { position: relative; }
+    #jobs-button .job-count { margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 0.78rem; }
+    #jobs-button .job-count.bad { background: var(--bad-bg); color: var(--bad); }
+    #jobs-button .job-count.wip { background: var(--wip-bg); color: var(--wip); }
+    .job-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 10px 6px; border-top: 1px solid var(--line); }
+    .job-row:first-child { border-top: 0; }
+    .job-row strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .job-row .sub { display: block; color: var(--muted); font-size: 0.85rem; }
+    .job-row .row-actions { justify-content: flex-end; }
+    .job-error { grid-column: 1 / -1; margin: 4px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--bad-bg); color: var(--bad); font: 0.82rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+    .job-events { margin: 6px 0 0; padding: 0; list-style: none; font-size: 0.88rem; }
+    .job-events li { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 10px; padding: 6px; border-top: 1px solid var(--line); }
+    .job-events li:first-child { border-top: 0; }
+    .job-events time { color: var(--muted); white-space: nowrap; }
+    .job-events .bad { color: var(--bad); }
+    #jobs-view .empty { margin: 8px 6px 0; color: var(--muted); font-size: 0.9rem; }
+    @media (max-width: 560px) {
+      .job-row { grid-template-columns: minmax(0, 1fr); }
+      .job-row strong { white-space: normal; }
+      .job-row .row-actions { justify-content: flex-start; }
+      .job-events li { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    }
+    /* A phone has room for the back button, the artist, Jobb and Logga ut,
+       not the wordmark as well. */
+    @media (max-width: 480px) {
+      .topbar { gap: 6px; }
+      .topbar h1 { display: none; }
+      #artist-picker { flex: 1; min-width: 0; }
+      #artist-picker select { width: 100%; }
+      #jobs-button { margin-left: auto; }
+      #jobs-button, #logout { padding-inline: 10px; }
+    }
+
     /* Narrow screens: room for the title and the save state. */
     @media (max-width: 480px) {
       body { padding-inline: 8px; }
@@ -211,6 +245,7 @@
       <label class="sr-only" for="artist-choice">Artist</label>
       <select id="artist-choice"></select>
     </div>
+    <button id="jobs-button" class="btn btn-quiet" type="button" hidden aria-label="Jobb">Jobb<span class="job-count" hidden></span></button>
     <button id="logout" class="btn btn-quiet" type="button" hidden>Logga ut</button>
   </div>
   <p id="message" role="status"></p>
@@ -242,6 +277,21 @@
         </div>
       </div>
       <div id="artist-list"></div>
+    </div>
+
+    <!-- Jobs -->
+    <div id="jobs-view" class="card" hidden>
+      <div class="library-row">
+        <h2>Jobb <span class="count" id="jobs-checked"></span></h2>
+        <button id="jobs-refresh" class="btn" type="button">Uppdatera</button>
+      </div>
+      <p class="hint">Media-jobbet bearbetar nya filer varannan minut. Artistsidor byggs av deployen var tionde minut. Vyn uppdateras av sig själv medan den är öppen.</p>
+      <div class="section-title">Pågår <span class="count" id="jobs-active-count"></span></div>
+      <div id="jobs-active"></div>
+      <div class="section-title">Fel <span class="count" id="jobs-failure-count"></span></div>
+      <div id="jobs-failures"></div>
+      <div class="section-title">Senaste veckan</div>
+      <ul id="jobs-events" class="job-events"></ul>
     </div>
 
     <!-- Library -->
@@ -477,6 +527,8 @@
     const login = $("#login");
     const app = $("#app");
     const logoutButton = $("#logout");
+    const jobsButton = $("#jobs-button");
+    const jobsView = $("#jobs-view");
     const artistPicker = $("#artist-picker");
     const artistChoice = $("#artist-choice");
     const headArtist = $("#head-artist");
@@ -658,6 +710,8 @@
       newArtistButton.hidden = !canManageArtists;
       login.hidden = true;
       logoutButton.hidden = false;
+      jobsButton.hidden = false;
+      loadJobs();
       app.hidden = !selectedArtist && !canManageArtists;
       artistPicker.hidden = !selectedArtist && !canManageArtists;
       renderArtistOptions();
@@ -709,19 +763,23 @@
       return `Syns inte på trakks.org · ${published === 1 ? "1 publicerad låt" : `${published} publicerade låtar`}`;
     }
 
+    // On a phone the button is only the arrow; its name stays for screen readers.
     function updateBackButton() {
-      if (!trackEditor.hidden) {
-        backToLibraryButton.textContent = "← Låtar";
-        backToLibraryButton.hidden = false;
-      } else if (useArtistList && !trackLibrary.hidden) {
-        backToLibraryButton.textContent = "← Artister";
-        backToLibraryButton.hidden = false;
-      } else {
-        backToLibraryButton.hidden = true;
-      }
+      let target = null;
+      if (!jobsView.hidden) target = useArtistList ? "Artister" : "Låtar";
+      else if (!trackEditor.hidden) target = "Låtar";
+      else if (useArtistList && !trackLibrary.hidden) target = "Artister";
+      backToLibraryButton.hidden = !target;
+      if (!target) return;
+      const label = document.createElement("span");
+      label.className = "back-label";
+      label.textContent = ` ${target}`;
+      backToLibraryButton.replaceChildren("←", label);
+      backToLibraryButton.setAttribute("aria-label", `Till ${target.toLowerCase()}`);
     }
 
     function showArtistLibrary(refresh = true) {
+      jobsView.hidden = true;
       trackEditor.hidden = true;
       trackLibrary.hidden = true;
       artistLibrary.hidden = false;
@@ -1402,6 +1460,7 @@
       // published track on the overview of what is left to add.
       selectTab(selectedTrackPublished ? "overview" : "text");
       refreshEditor();
+      jobsView.hidden = true;
       trackLibrary.hidden = true;
       trackEditor.hidden = false;
       updateBackButton();
@@ -1442,6 +1501,7 @@
       publishResult.hidden = true;
       trackEditor.hidden = true;
       artistLibrary.hidden = true;
+      $("#jobs-view").hidden = true;
       trackLibrary.hidden = false;
       updateBackButton();
       loadTracks();
@@ -1908,7 +1968,8 @@
 
     backToLibraryButton.addEventListener("click", () => {
       setMessage("");
-      if (trackEditor.hidden && useArtistList) showArtistLibrary();
+      if (!jobsView.hidden && useArtistList) showArtistLibrary();
+      else if (trackEditor.hidden && useArtistList) showArtistLibrary();
       else resetForm();
     });
 
@@ -1977,6 +2038,242 @@
         await showApp(await api("/api/session"));
       } catch (error) { setMessage(error.message, true); }
     });
+
+    // ---- Jobs: what the upload and media pipeline is doing ----
+
+    const jobsCount = jobsButton.querySelector(".job-count");
+    const JOB_STUCK_MINUTES = 15;
+    const KIND_NAME = { audio: "ljudfil", cover: "omslag", thumbnail: "miniatyr", lyrics: "lyrics" };
+    const JOB_EVENT = {
+      "validate-upload": "Fil godkänd",
+      "validate-upload-failed": "Fil underkänd",
+      "submit-track": "Låt publicerad",
+      "process-track": "Bearbetad av media-jobbet",
+      "process-track-failed": "Bearbetningen misslyckades",
+      "publish-track": "Lagd i spellistan",
+      "publish-track-failed": "Kunde inte läggas i spellistan",
+      "publish-artist": "Artisten publicerad"
+    };
+    let jobsData = null;
+    let jobArtists = [];
+    let jobsRequest = 0;
+
+    function minutesSince(value) {
+      return Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 60000));
+    }
+    function ago(value) {
+      const minutes = minutesSince(value);
+      if (minutes < 1) return "nyss";
+      if (minutes < 60) return `${minutes} min sedan`;
+      const hours = Math.round(minutes / 60);
+      if (hours < 24) return `${hours} h sedan`;
+      return formatDate(value);
+    }
+    function clock(value) {
+      const date = new Date(value);
+      const sameDay = date.toDateString() === new Date().toDateString();
+      return sameDay
+        ? date.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" })
+        : date.toLocaleDateString("sv-SE", { day: "numeric", month: "short" }) + " " + date.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+    }
+    function trackName(job) {
+      return `${job.title || "Namnlös låt"} · ${job.artist_name}`;
+    }
+
+    function activeJobDetail(job) {
+      const NEW = { audio: "ny ljudfil", cover: "nytt omslag" };
+      const kinds = (job.pending_kinds || []).map((kind) => NEW[kind] || `ny ${KIND_NAME[kind] || kind}`);
+      const minutes = minutesSince(job.updated_at);
+      const stuck = minutes >= JOB_STUCK_MINUTES;
+      let what;
+      if (job.status === "ready") what = "Bearbetad, väntar på att läggas i spellistan";
+      else if (job.published_at && kinds.length) {
+        const list = kinds.join(" och ");
+        what = `${list[0].toUpperCase()}${list.slice(1)} väntar på media-jobbet. Den nuvarande syns tills dess`;
+      } else what = "Ljud och omslag väntar på media-jobbet";
+      const waited = stuck
+        ? `Har väntat i ${minutes} min, längre än vanligt. Media-jobbet kan ha stannat.`
+        : `Sedan ${ago(job.updated_at)}`;
+      return { what, waited, stuck };
+    }
+
+    function jobRow({ title, lines, badge, error, actions = [] }) {
+      const row = document.createElement("div");
+      row.className = "job-row";
+      const main = document.createElement("div");
+      main.style.minWidth = "0";
+      const name = document.createElement("strong");
+      name.textContent = title;
+      main.append(name);
+      for (const line of lines.filter(Boolean)) {
+        const sub = document.createElement("span");
+        sub.className = "sub";
+        sub.textContent = line;
+        main.append(sub);
+      }
+      const side = document.createElement("div");
+      side.className = "row-actions";
+      const label = document.createElement("span");
+      label.className = `badge ${badge.kind}`;
+      label.textContent = badge.label;
+      side.append(label, ...actions);
+      row.append(main, side);
+      if (error) {
+        const text = document.createElement("pre");
+        text.className = "job-error";
+        text.textContent = error;
+        row.append(text);
+      }
+      return row;
+    }
+
+    function jobButton(text, onClick) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-quiet";
+      button.textContent = text;
+      button.addEventListener("click", onClick);
+      return button;
+    }
+
+    async function openJobTrack(job) {
+      const artist = artists.find((candidate) => candidate.id === job.artist_id);
+      if (!artist || pendingTrackWork) return;
+      if (selectedArtist?.id !== artist.id) selectArtist(artist);
+      await loadTracks();
+      const track = allTracks.find((candidate) => candidate.id === job.track_id);
+      if (track) openTrack(track);
+      else setMessage("Låten finns inte längre.", true);
+    }
+
+    async function copyJobError(job, button) {
+      const text = [trackName(job), clock(job.at), job.reason || ""].join("\n");
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = "Kopierat";
+      } catch {
+        button.textContent = "Gick inte";
+      }
+      setTimeout(() => { button.textContent = "Kopiera"; }, 1600);
+    }
+
+    function failureLines(job) {
+      if (job.source === "upload") {
+        const file = [KIND_NAME[job.kind] || job.kind, job.original_name].filter(Boolean).join(" ");
+        return [`Filen underkändes: ${file}`, job.published_at ? "Den publicerade versionen ligger kvar." : "", clock(job.at)];
+      }
+      return [job.published_at ? "Den publicerade versionen ligger kvar." : "", clock(job.at)];
+    }
+
+    function renderJobs() {
+      if (!jobsData) return;
+      const publishing = jobArtists.filter((artist) => ["publishing", "unknown"].includes(artist.publication));
+      const activeCount = jobsData.active.length + publishing.length;
+      const failureCount = jobsData.failures.length;
+
+      jobsCount.hidden = !(activeCount || failureCount);
+      jobsCount.textContent = String(failureCount || activeCount);
+      jobsCount.className = `job-count ${failureCount ? "bad" : "wip"}`;
+      jobsButton.setAttribute("aria-label", `Jobb: ${activeCount} pågår, ${failureCount} fel`);
+      if (jobsView.hidden) return;
+
+      $("#jobs-checked").textContent = `kollat ${clock(jobsData.checked_at)}`;
+      $("#jobs-active-count").textContent = activeCount ? String(activeCount) : "";
+      $("#jobs-failure-count").textContent = failureCount ? String(failureCount) : "";
+
+      const active = $("#jobs-active");
+      active.replaceChildren();
+      for (const job of jobsData.active) {
+        const { what, waited, stuck } = activeJobDetail(job);
+        active.append(jobRow({
+          title: trackName(job), lines: [what, waited],
+          badge: stuck ? { label: "Fastnat?", kind: "bad" } : { label: job.status === "ready" ? "Spellistan" : "Bearbetas", kind: "wip" },
+          actions: [jobButton("Öppna", () => openJobTrack(job))]
+        }));
+      }
+      for (const artist of publishing) {
+        const address = String(artist.trakks_url).replace(/^https?:\/\//, "").replace(/\/$/, "");
+        active.append(jobRow({
+          title: artist.name,
+          lines: artist.publication === "publishing"
+            ? [`Sidan byggs och syns på ${address} inom cirka tio minuter`]
+            : [`${address} svarade inte, så det går inte att se om sidan är ute`],
+          badge: artist.publication === "publishing" ? { label: "Publiceras…", kind: "wip" } : { label: "Status okänd", kind: "draft" }
+        }));
+      }
+      if (!active.children.length) active.innerHTML = '<p class="empty">Inget pågår just nu.</p>';
+
+      const failures = $("#jobs-failures");
+      failures.replaceChildren();
+      for (const job of jobsData.failures) {
+        const copy = jobButton("Kopiera", () => copyJobError(job, copy));
+        failures.append(jobRow({
+          title: trackName(job), lines: failureLines(job),
+          badge: { label: job.source === "upload" ? "Underkänd" : "Fel", kind: "bad" },
+          error: job.reason || "Inget felmeddelande sparades.",
+          actions: [copy, jobButton("Öppna", () => openJobTrack(job))]
+        }));
+      }
+      if (!failures.children.length) failures.innerHTML = '<p class="empty">Inga fel.</p>';
+
+      const events = $("#jobs-events");
+      events.replaceChildren();
+      for (const job of jobsData.events) {
+        const item = document.createElement("li");
+        const time = document.createElement("time");
+        time.dateTime = job.at;
+        time.textContent = clock(job.at);
+        const text = document.createElement("span");
+        text.className = job.action.endsWith("-failed") ? "bad" : "";
+        text.textContent = `${JOB_EVENT[job.action] || job.action}: ${job.track_id ? trackName(job) : job.artist_name}`;
+        item.append(time, text);
+        events.append(item);
+      }
+      if (!events.children.length) events.innerHTML = '<li class="empty">Inga jobb den senaste veckan.</li>';
+    }
+
+    // The artist list is only read while the view is open: it asks
+    // trakks.org whether each enabled artist's page is out.
+    async function loadJobs() {
+      const request = ++jobsRequest;
+      const withArtists = !jobsView.hidden;
+      try {
+        const [data, artistData] = await Promise.all([
+          api("/api/jobs"),
+          withArtists ? api("/api/artists") : null
+        ]);
+        if (request !== jobsRequest) return;
+        jobsData = data;
+        if (artistData) jobArtists = artistData.artists;
+        renderJobs();
+      } catch (error) {
+        if (request === jobsRequest && !jobsView.hidden) setMessage(error.message, true);
+      }
+    }
+
+    function showJobs() {
+      if (pendingTrackWork) return;
+      setMessage("");
+      artistLibrary.hidden = true;
+      trackLibrary.hidden = true;
+      trackEditor.hidden = true;
+      jobsView.hidden = false;
+      updateBackButton();
+      window.scrollTo(0, 0);
+      renderJobs();
+      loadJobs();
+    }
+
+    jobsButton.addEventListener("click", showJobs);
+    $("#jobs-refresh").addEventListener("click", loadJobs);
+    // Every 20 s while the view is open, otherwise every two minutes for
+    // the count on the button; never while the tab is in the background.
+    let jobsTick = 0;
+    setInterval(() => {
+      if (jobsButton.hidden || document.visibilityState !== "visible") return;
+      jobsTick += 1;
+      if (!jobsView.hidden || jobsTick % 6 === 0) loadJobs();
+    }, 20000);
 
     logoutButton.addEventListener("click", async () => {
       try { await api("/api/logout", { method: "POST" }); } catch {}
