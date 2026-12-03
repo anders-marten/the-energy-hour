@@ -817,7 +817,8 @@ function boot() {
     settleDrawer(false);
   }
 
-  bar.addEventListener("click", () => {
+  bar.addEventListener("click", (event) => {
+    if (event.target.closest(".bar-home")) return;
     if (barGrip.getAttribute("aria-expanded") === "true") closeDrawer();
     else openDrawer();
   });

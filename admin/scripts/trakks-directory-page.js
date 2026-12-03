@@ -400,6 +400,10 @@ export async function renderDirectoryPage(artists, slug = null) {
       border-bottom: 1px solid rgb(255 255 255 / 14%); border-radius: var(--bar-radius); cursor: pointer; touch-action: none; user-select: none;
       background: var(--bar-bg); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
     .bar .wordmark, .drawer-foot .wordmark { font-size: 1.85rem; }
+    /* The wordmark leads home, as logos do: the homepage goes back to its
+       start, an artist's page to all artists. A pull from it still opens
+       the drawer. */
+    .bar-home { color: inherit; text-decoration: none; }
     .bar-count { margin: 0; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
     /* On an artist's page the bar names the artist; the way back to all
        artists is in the drawer. */
@@ -694,7 +698,7 @@ export async function renderDirectoryPage(artists, slug = null) {
 </head>
 <body data-artist="${escape(current?.slug || "")}" data-home-title="${escape(HOME_TITLE)}">
   <header class="bar">
-    <${current ? "p" : "h1"} class="wordmark">${WORDMARK}</${current ? "p" : "h1"}>
+    <a class="bar-home" href="/" aria-label="Trakks, alla artister"><${current ? "p" : "h1"} class="wordmark">${WORDMARK}</${current ? "p" : "h1"}></a>
     <p class="bar-count"${hidden(!current)}>${escape(totals)}</p>
     <p class="bar-artist"${hidden(current)}>${escape(current?.name || "")}</p>
     <button class="bar-grip" type="button" aria-controls="artist-drawer" aria-expanded="false" aria-label="Visa artister"></button>
