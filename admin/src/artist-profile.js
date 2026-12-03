@@ -1,5 +1,17 @@
 const LABEL = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+// Names an artist's slug (trakks.org/<slug>/) or subdomain
+// (<subdomain>.trakks.org) cannot take: the first path segments the CDN
+// keeps from the artist routing (docs/trakks-routing/production-baseline.md)
+// and the hostnames trakks.org uses or will use for itself. admin.html
+// checks the same list as the name is typed; a test keeps them equal.
+export const RESERVED_ARTIST_NAMES = ["admin", "api", "app", "cdn", "mail", "media", "published", "static", "test", "www"];
+export const RESERVED_ARTIST_PREFIXES = ["routing-sandbox-"];
+
+export function isReservedArtistName(value) {
+  return RESERVED_ARTIST_NAMES.includes(value) || RESERVED_ARTIST_PREFIXES.some((prefix) => value.startsWith(prefix));
+}
+
 export function validateArtistProfile(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("Artistprofilen måste vara ett objekt.");
@@ -9,9 +21,13 @@ export function validateArtistProfile(input) {
   if (!name) throw new Error("Ange artistens namn.");
   const slug = profileText(input.slug, 63, "Sluggen");
   if (!slug || !LABEL.test(slug)) throw new Error("Sluggen får bara innehålla små bokstäver a–z, siffror och bindestreck.");
+  if (isReservedArtistName(slug)) throw new Error(`Sluggen ”${slug}” är reserverad för trakks.org. Välj en annan.`);
   const subdomain = profileText(input.subdomain, 63, "Subdomänen");
   if (subdomain && !LABEL.test(subdomain)) {
     throw new Error("Ange bara subdomänens namn före .trakks.org.");
+  }
+  if (subdomain && isReservedArtistName(subdomain)) {
+    throw new Error(`Subdomänen ”${subdomain}” är reserverad för trakks.org. Välj en annan.`);
   }
 
   const tagline = profileText(input.tagline, 200, "Tagline");

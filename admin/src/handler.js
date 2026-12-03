@@ -236,7 +236,7 @@ function artistSiteUrl(artist) {
 
 async function accessibleArtists(user, artistId = null) {
   const { rows } = await getPool().query(
-    "SELECT a.id, a.slug, a.name, a.site_url FROM energy_hour.artist a " +
+    "SELECT a.id, a.slug, a.name, a.subdomain, a.site_url FROM energy_hour.artist a " +
     "WHERE ($1::uuid IS NULL OR a.id=$1) AND ($2::boolean OR EXISTS (" +
     "SELECT 1 FROM energy_hour.admin_membership m WHERE m.user_id=$3 AND m.artist_id=a.id)) " +
     "ORDER BY a.name, a.id",
@@ -290,7 +290,12 @@ async function manageArtist(event, method, artistId, user) {
       ? json(409, { error: "Sluggen kan inte ändras efter att artisten har skapats." })
       : json(404, { error: "Artisten finns inte." });
   } catch (error) {
-    if (error.code === "23505") return json(409, { error: "Sluggen eller subdomänen används redan." });
+    if (error.code === "23505") {
+      // The unique constraints from migrations 007 and 010.
+      if (error.constraint === "artist_subdomain_key") return json(409, { error: "Subdomänen används redan av en annan artist." });
+      if (error.constraint === "artist_slug_key") return json(409, { error: "Sluggen används redan av en annan artist." });
+      return json(409, { error: "Sluggen eller subdomänen används redan." });
+    }
     throw error;
   }
 }

@@ -156,7 +156,7 @@
     #artist-dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 18px; color: var(--text); background: var(--field); }
     #artist-dialog::backdrop { background: rgb(0 0 0 / 65%); }
     #artist-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-    #artist-error { color: var(--bad); }
+    #artist-error, .field-problem { color: var(--bad); }
 
     /* Login */
     #login { max-width: 420px; margin: 40px auto 0; padding: 18px; }
@@ -347,11 +347,13 @@
       <div class="field-grid">
         <div>
           <label for="artist-slug">Slug</label>
-          <input id="artist-slug" name="slug" required maxlength="63" spellcheck="false">
+          <input id="artist-slug" name="slug" required maxlength="63" spellcheck="false" aria-describedby="artist-slug-problem">
+          <p id="artist-slug-problem" class="hint field-problem" hidden></p>
         </div>
         <div>
           <label for="artist-subdomain">Subdomän på trakks.org</label>
-          <input id="artist-subdomain" name="subdomain" maxlength="63" spellcheck="false">
+          <input id="artist-subdomain" name="subdomain" maxlength="63" spellcheck="false" aria-describedby="artist-subdomain-problem">
+          <p id="artist-subdomain-problem" class="hint field-problem" hidden></p>
         </div>
       </div>
       <label for="artist-tagline">Tagline</label>
@@ -631,6 +633,7 @@
         for (const field of artistDerivedFields()) {
           field.dataset.follow = !field.readOnly && (!field.value || field.value === derived) ? "1" : "";
         }
+        checkArtistNames();
         artistError.hidden = true;
         artistDialog.showModal();
       } catch (error) {
@@ -658,12 +661,47 @@
     function artistDerivedFields() {
       return ["slug", "subdomain"].map((name) => artistForm.elements.namedItem(name));
     }
+
+    // The same names as admin/src/artist-profile.js's RESERVED_ARTIST_NAMES
+    // and RESERVED_ARTIST_PREFIXES (a test keeps them equal). The server
+    // checks again on save; this only says it sooner.
+    const RESERVED_ARTIST_NAMES = ["admin", "api", "app", "cdn", "mail", "media", "published", "static", "test", "www"];
+    const RESERVED_ARTIST_PREFIXES = ["routing-sandbox-"];
+    const ARTIST_LABEL = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+    // What is wrong with a slug or subdomain, said under its field as it is
+    // typed; a superadmin's artist list has every artist to compare with.
+    function artistNameProblem(field) {
+      const value = field.value.trim();
+      if (!value || field.readOnly) return "";
+      if (!ARTIST_LABEL.test(value)) return "Bara små bokstäver a–z, siffror och bindestreck.";
+      if (RESERVED_ARTIST_NAMES.includes(value) || RESERVED_ARTIST_PREFIXES.some((prefix) => value.startsWith(prefix))) {
+        return "Reserverad för trakks.org. Välj en annan.";
+      }
+      const owner = artists.find((artist) => artist.id !== editingArtistId && artist[field.name] === value);
+      return owner ? `Används redan av ${owner.name}.` : "";
+    }
+    function checkArtistNames() {
+      for (const field of artistDerivedFields()) {
+        const problem = artistNameProblem(field);
+        const note = $(`#artist-${field.name}-problem`);
+        note.textContent = problem;
+        note.hidden = !problem;
+        field.setCustomValidity(problem);
+        field.setAttribute("aria-invalid", problem ? "true" : "false");
+      }
+    }
+
     artistForm.elements.namedItem("name").addEventListener("input", (event) => {
       const derived = artistSlug(event.target.value);
       for (const field of artistDerivedFields()) if (field.dataset.follow) field.value = derived;
+      checkArtistNames();
     });
     for (const field of artistDerivedFields()) {
-      field.addEventListener("input", () => { field.dataset.follow = field.value ? "" : "1"; });
+      field.addEventListener("input", () => {
+        field.dataset.follow = field.value ? "" : "1";
+        checkArtistNames();
+      });
     }
     artistDialog.addEventListener("cancel", (event) => {
       if (savingArtist) event.preventDefault();
@@ -686,7 +724,7 @@
           body: JSON.stringify(profile)
         });
         const current = artists.find((entry) => entry.id === artist.id);
-        const choice = { id: artist.id, name: artist.name, slug: artist.slug, site_url: current?.site_url ?? null };
+        const choice = { id: artist.id, name: artist.name, slug: artist.slug, subdomain: artist.subdomain, site_url: current?.site_url ?? null };
         artists = [...artists.filter((entry) => entry.id !== choice.id), choice]
           .sort((a, b) => a.name.localeCompare(b.name, "sv"));
         artistDialog.close();
