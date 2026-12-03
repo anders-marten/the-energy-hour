@@ -453,8 +453,9 @@ export async function renderDirectoryPage(artists, slug = null) {
     .stack img { position: absolute; top: 0; width: 44px; height: 60px; object-fit: cover; clip-path: polygon(18% 0, 100% 0, 82% 100%, 0 100%); }
     .stack img:nth-child(2) { left: 20px; }
     .stack img:nth-child(3) { left: 40px; }
-    .stack-mark { display: grid; place-items: center; }
-    .stack-mark .wordmark { font-size: 1.2rem; }
+    /* The way back to all artists comes last, without covers, its text in
+       line with the artists' names. */
+    .drawer-home .drawer-text { grid-column: 2; }
     html.drawer-open, html.drawer-open body { overflow: hidden; }
     /* The head of an artist's page, glowing in the colour of the latest cover. */
     .artist-head { position: relative; isolation: isolate; display: grid; gap: 8px; margin-top: -20px;
@@ -691,8 +692,8 @@ export async function renderDirectoryPage(artists, slug = null) {
   <nav class="drawer" id="artist-drawer" aria-label="Artister" hidden>
     <p class="drawer-label"><span>Artister</span><span>Senast släppt först</span></p>
     <ul class="drawer-list">
-      <li class="drawer-home"${hidden(current)}><a class="drawer-row" href="/" data-artist=""><span class="stack stack-mark"><span class="wordmark">${WORDMARK}</span></span><span class="drawer-text"><b>Alla artister</b><span class="drawer-sub">${escape(totals)}</span></span><span class="drawer-go" aria-hidden="true"></span></a></li>
       ${drawerRows}
+      <li class="drawer-home"${hidden(current)}><a class="drawer-row" href="/" data-artist=""><span class="drawer-text"><b>Alla artister</b><span class="drawer-sub">${escape(totals)}</span></span><span class="drawer-go" aria-hidden="true"></span></a></li>
     </ul>
     <div class="drawer-foot" aria-hidden="true"><span class="wordmark">${WORDMARK}</span><span class="bar-count"${hidden(!current)}>${escape(totals)}</span><span class="bar-artist"${hidden(current)}>${escape(current?.name || "")}</span></div>
     <button class="drawer-grip" type="button" aria-label="Stäng artister"></button>
