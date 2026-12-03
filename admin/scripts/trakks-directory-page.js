@@ -626,7 +626,8 @@ export async function renderDirectoryPage(artists, slug = null) {
       .player-peek { display: block; position: fixed; z-index: 4; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right));
         bottom: calc(max(8px, env(safe-area-inset-bottom)) + 116px - 24px); max-width: 640px; height: 48px; margin: 0 auto; padding: 0; box-sizing: border-box;
         border: 1px solid var(--panel-edge); border-bottom: 0; border-radius: 22px 22px 0 0; cursor: grab; touch-action: none;
-        background: radial-gradient(150% 300% at 50% 0%, var(--cover-color) 0%, var(--cover-color) 20%, #17151b 75%);
+        /* A shade darker than the panel, so it reads as lying behind it. */
+        background: linear-gradient(rgb(0 0 0 / 28%), rgb(0 0 0 / 28%)), radial-gradient(150% 300% at 50% 0%, var(--cover-color) 0%, var(--cover-color) 20%, #17151b 75%);
         opacity: 0; pointer-events: none; transition: opacity .25s, --cover-color .6s ease; }
       .player-peek::before { content: ""; position: absolute; top: 9px; left: 50%; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: rgb(255 255 255 / 45%); }
       body:not(.story-open) .player.has-story:not([hidden]):not(.tucked) + .player-peek { opacity: 1; pointer-events: auto; }
