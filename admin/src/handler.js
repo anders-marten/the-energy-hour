@@ -6,7 +6,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   MAX_BODY_BYTES, createSession, verifySession, validateTrackUpdate, randomChallengeCode, challengeHash,
   ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer,
-  securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES
+  securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES, artistPublication
 } from "./service.js";
 import { verifyPassphrase } from "./passphrase.js";
 import { validateArtistProfile } from "./artist-profile.js";
@@ -245,9 +245,68 @@ async function accessibleArtists(user, artistId = null) {
   return rows;
 }
 
+// Each artist with what the admin's artist list shows: its tracks, the
+// newest published covers, and whether it is on trakks.org yet.
 async function listArtists(user) {
   const artists = await accessibleArtists(user);
-  return json(200, { artists: artists.map((artist) => ({ ...artist, site_url: artistSiteUrl(artist) })) });
+  const { rows: stats } = await getPool().query(`
+    SELECT a.id, a.build_enabled,
+      (SELECT count(*)::int FROM energy_hour.track t WHERE t.artist_id=a.id) AS track_count,
+      (SELECT count(*)::int FROM energy_hour.track t WHERE t.artist_id=a.id AND t.submitted_at IS NOT NULL) AS published_count,
+      (SELECT max(t.submitted_at) FROM energy_hour.track t WHERE t.artist_id=a.id) AS latest_published_at,
+      coalesce((SELECT array_agg(k) FROM (
+        SELECT coalesce(t.thumbnail_object_key, t.cover_object_key) AS k FROM energy_hour.track t
+        WHERE t.artist_id=a.id AND t.submitted_at IS NOT NULL AND coalesce(t.thumbnail_object_key, t.cover_object_key) IS NOT NULL
+        ORDER BY t.submitted_at DESC LIMIT 3) newest), '{}') AS covers
+    FROM energy_hour.artist a WHERE a.id = ANY($1::uuid[])`, [artists.map((artist) => artist.id)]);
+  const byId = new Map(stats.map((row) => [row.id, row]));
+  const trakksOrigin = (process.env.ADMIN_TRAKKS_ORIGIN || "https://trakks.org").replace(/\/+$/, "");
+  const listed = await Promise.all(artists.map(async (artist) => {
+    const { id, ...stat } = byId.get(artist.id) || {};
+    const trakksUrl = `${trakksOrigin}/${artist.slug}/`;
+    const marker = stat.build_enabled ? await readPublicationMarker(trakksUrl) : null;
+    return {
+      ...artist, ...stat,
+      site_url: artistSiteUrl(artist),
+      trakks_url: trakksUrl,
+      publication: artistPublication(stat.build_enabled, marker)
+    };
+  }));
+  return json(200, { artists: listed });
+}
+
+async function readPublicationMarker(trakksUrl) {
+  try {
+    const response = await fetch(new URL("content-version.txt", trakksUrl), {
+      signal: AbortSignal.timeout(3000), redirect: "error"
+    });
+    return { ok: response.ok, status: response.status, text: response.ok ? await response.text() : "" };
+  } catch (error) {
+    return { error: error.message };
+  }
+}
+
+// Turns on an artist's site build, which puts the artist on trakks.org
+// within a deploy run (see list-build-targets.js). Only once the artist
+// has a published track, so the page is never built empty.
+async function publishArtist(artistId, user) {
+  if (user.role !== "superadmin") return json(403, { error: "Bara superadmin kan publicera artister." });
+  if (!UUID_PATTERN.test(artistId)) return json(404, { error: "Artisten finns inte." });
+  const { rows: [artist] } = await getPool().query(
+    "SELECT a.id, a.build_enabled, (SELECT count(*)::int FROM energy_hour.track t " +
+    "WHERE t.artist_id=a.id AND t.submitted_at IS NOT NULL) AS published_count FROM energy_hour.artist a WHERE a.id=$1",
+    [artistId]
+  );
+  if (!artist) return json(404, { error: "Artisten finns inte." });
+  if (!artist.published_count) return json(409, { error: "Publicera minst en låt innan artisten publiceras." });
+  if (!artist.build_enabled) {
+    await getPool().query("UPDATE energy_hour.artist SET build_enabled=true WHERE id=$1", [artistId]);
+    await getPool().query(
+      "INSERT INTO energy_hour.admin_audit(id,action,artist_id) VALUES($1,'publish-artist',$2)",
+      [randomUUID(), artistId]
+    );
+  }
+  return json(200, { ok: true });
 }
 
 const ARTIST_PROFILE_COLUMNS = "id, name, slug, subdomain, tagline, bio, links, accent_color, build_enabled";
@@ -855,6 +914,8 @@ async function route(event) {
   if (method === "POST" && path === "/api/artists") return manageArtist(event, method, null, user);
   const artistMatch = path.match(/^\/api\/artists\/([^/]+)$/);
   if (artistMatch && (method === "GET" || method === "PUT")) return manageArtist(event, method, artistMatch[1], user);
+  const publishMatch = path.match(/^\/api\/artists\/([^/]+)\/publish$/);
+  if (publishMatch && method === "POST") return publishArtist(publishMatch[1], user);
   const trackRoute = path.match(/^\/api\/tracks(?:\/([^/]+)(?:\/(submit|upload-url|uploaded|uploads\/([^/]+)\/validate))?)?$/);
   if (trackRoute) return routeTracks(event, method, trackRoute, user);
   if (method === "GET" && path === "/") return json(200, { ok: true, ui: "/admin" });

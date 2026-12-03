@@ -22,6 +22,18 @@ const SUPPORTED_IMAGE_TYPES = ["jpg", "png", "webp"];
 
 export class ValidationError extends Error {}
 
+// Where an artist stands on trakks.org, for the admin's artist list:
+// "saved" while its site build is off; once it is on, "published" when
+// trakks.org serves the artist's publication marker (the same check as
+// build-trakks-directory.js), "publishing" until then, and "unknown" when
+// the marker could not be read.
+export function artistPublication(buildEnabled, marker) {
+  if (!buildEnabled) return "saved";
+  if (!marker || marker.error) return "unknown";
+  if (marker.status === 404) return "publishing";
+  return marker.ok && /^[a-f0-9]{64}$/.test(String(marker.text || "").trim()) ? "published" : "unknown";
+}
+
 // Failed passphrase attempts per email in a rolling window, shared across
 // all admin function instances through admin_audit.
 export const LOGIN_FAILURE_LIMIT = 10;

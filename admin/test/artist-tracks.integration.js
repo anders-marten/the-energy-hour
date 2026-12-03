@@ -60,7 +60,9 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     ADMIN_S3_REGION: "us-east-1",
     ADMIN_S3_ACCESS_KEY: credentials.accessKeyId,
     ADMIN_S3_SECRET_KEY: credentials.secretAccessKey,
-    TEH_PLAYLIST_MODE: "prefixed"
+    TEH_PLAYLIST_MODE: "prefixed",
+    // Nothing listens here: an enabled artist's marker cannot be read.
+    ADMIN_TRAKKS_ORIGIN: "http://127.0.0.1:9"
   });
   delete process.env.ADMIN_SITE_BUCKET;
   delete process.env.ADMIN_TEM_SECRET_KEY;
@@ -68,6 +70,7 @@ test("database sign-in and artist memberships scope the entire track workflow", 
   const { handle } = await import("../src/handler.js");
   const trackIds = [];
   let createdArtistId;
+  let emptyArtistId;
   const requestEvent = (httpMethod, path, artist, body, cookie) => {
     const headers = cookie ? { cookie } : {};
     if (artist) headers["X-Artist-Id"] = artist;
@@ -312,6 +315,28 @@ test("database sign-in and artist memberships scope the entire track workflow", 
       assert.equal(await readObject("playlist.json"), prefixed);
     });
     await request("PUT", profilePath, { body: { ...edited, build_enabled: false } });
+
+    // Publishing an artist from the artist list turns its build on, once
+    // it has a published track, and only for a superadmin.
+    const listedArtist = async (id) => (await request("GET", "/api/artists")).artists.find((artist) => artist.id === id);
+    const saved = await listedArtist(createdArtistId);
+    assert.equal(saved.publication, "saved");
+    assert.equal(saved.published_count, 1);
+    assert.equal(saved.trakks_url, "http://127.0.0.1:9/" + edited.slug + "/");
+    await request("POST", profilePath + "/publish", { cookie: artistUser.cookie, status: 403 });
+    const { artist: empty } = await request("POST", "/api/artists", {
+      body: { name: "Tom artist", slug: "tom-" + artistId }, status: 201
+    });
+    emptyArtistId = empty.id;
+    const refused = await request("POST", "/api/artists/" + emptyArtistId + "/publish", { status: 409 });
+    assert.match(refused.error, /minst en låt/);
+    await request("POST", profilePath + "/publish");
+    assert.equal((await listedArtist(createdArtistId)).publication, "unknown");
+    const { rows: audit } = await owner.query(
+      "SELECT action FROM energy_hour.admin_audit WHERE artist_id=$1", [createdArtistId]
+    );
+    assert.deepEqual(audit.map(({ action }) => action), ["publish-artist"]);
+    await request("PUT", profilePath, { body: { ...edited, build_enabled: false } });
     assert.deepEqual(pushTargets(), beforeActivation);
     assert.deepEqual(onboardingTargets(), beforeOnboarding);
     assert.deepEqual(policySlugs(), beforePolicy);
@@ -328,7 +353,8 @@ test("database sign-in and artist memberships scope the entire track workflow", 
       [trackIds, emailHashes]);
     await owner.query("DELETE FROM energy_hour.admin_user WHERE id=ANY($1)", [users.map(({ id }) => id)]);
     await owner.query("DELETE FROM energy_hour.track WHERE id = ANY($1)", [trackIds]);
-    await owner.query("DELETE FROM energy_hour.artist WHERE id=ANY($1)", [[artistId, createdArtistId].filter(Boolean)]);
+    await owner.query("DELETE FROM energy_hour.admin_audit WHERE artist_id=ANY($1)", [[createdArtistId, emptyArtistId].filter(Boolean)]);
+    await owner.query("DELETE FROM energy_hour.artist WHERE id=ANY($1)", [[artistId, createdArtistId, emptyArtistId].filter(Boolean)]);
     await owner.end();
     const { Contents = [] } = await s3.send(new ListObjectsV2Command({ Bucket: bucket }));
     if (Contents.length) {

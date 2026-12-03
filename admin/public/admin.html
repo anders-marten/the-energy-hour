@@ -156,7 +156,26 @@
     #artist-dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 18px; color: var(--text); background: var(--field); }
     #artist-dialog::backdrop { background: rgb(0 0 0 / 65%); }
     #artist-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-    #artist-error, .field-problem { color: var(--bad); }
+    #artist-error, #publish-error, .field-problem { color: var(--bad); }
+    #publish-dialog { width: min(440px, calc(100% - 24px)); padding: 18px; color: var(--text); background: var(--field); }
+    #publish-dialog::backdrop { background: rgb(0 0 0 / 65%); }
+    #publish-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    #publish-facts { margin: 12px 0 0; padding-left: 20px; color: var(--muted); line-height: 1.7; }
+    /* The artist list: the admin's start for a superadmin or an account
+       with several artists. Each row shows where the artist stands on
+       trakks.org; a row opens the artist's tracks. */
+    #artist-list { display: grid; padding: 6px 12px 12px; }
+    .artist-row { grid-template-columns: 60px minmax(0, 1fr) auto; }
+    @media (max-width: 560px) {
+      .artist-row { grid-template-columns: 60px minmax(0, 1fr); row-gap: 8px; }
+      .artist-row .covers { grid-row: span 2; }
+      .artist-row .row-actions { grid-column: 2; flex-wrap: wrap; }
+    }
+    .covers { display: flex; gap: 2px; width: 60px; height: 48px; }
+    .covers > * { flex: 1; min-width: 0; height: 100%; border-radius: 4px; object-fit: cover; background: #2a2730; }
+    .row-actions { display: flex; gap: 6px; align-items: center; }
+    .row-actions .badge { margin-right: 4px; }
+    .row-actions .btn { padding: 6px 11px; font-size: 0.9rem; }
     /* The accent as a swatch that opens the system colour picker, next to
        the hex code it keeps in step with. Dashed while no accent is set. */
     .color-field { display: flex; gap: 8px; align-items: stretch; margin-top: 4px; }
@@ -206,6 +225,17 @@
   </section>
 
   <section id="app" hidden>
+    <!-- Artists -->
+    <div id="artist-library" class="card" hidden>
+      <div class="sticky library-head">
+        <div class="library-row" style="margin-bottom:0">
+          <h2>Artister <span class="count" id="artist-count"></span></h2>
+          <button id="new-artist" class="btn" type="button" hidden>+ Ny artist</button>
+        </div>
+      </div>
+      <div id="artist-list"></div>
+    </div>
+
     <!-- Library -->
     <div id="track-library" class="card">
       <div class="sticky library-head">
@@ -350,6 +380,18 @@
     </div>
   </section>
 
+  <dialog id="publish-dialog" class="card" aria-labelledby="publish-dialog-title">
+    <form id="publish-form">
+      <h2 id="publish-dialog-title"></h2>
+      <ul id="publish-facts"></ul>
+      <p id="publish-error" role="alert" hidden></p>
+      <footer>
+        <button id="publish-cancel" class="btn" type="button">Avbryt</button>
+        <button id="publish-confirm" class="btn btn-primary" type="submit">Publicera</button>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog id="artist-dialog" class="card" aria-labelledby="artist-dialog-title">
     <h2 id="artist-dialog-title">Artistprofil</h2>
     <form id="artist-form">
@@ -378,8 +420,6 @@
         <input id="artist-accent-picker" type="color" aria-label="Välj accentfärg" value="#f8f5ef">
         <input id="artist-accent" name="accent_color" maxlength="7" placeholder="#ffa733" spellcheck="false">
       </div>
-      <label class="check"><input id="artist-build-enabled" name="build_enabled" type="checkbox"> Aktivera sajtpublicering</label>
-      <p>Aktivera när artisten har en spellista som sajten kan byggas från.</p>
       <p id="artist-error" role="alert" hidden></p>
       <footer>
         <button id="artist-cancel" class="btn" type="button">Avbryt</button>
@@ -562,23 +602,13 @@
       }
     }
 
-    // The header's artist list also holds a superadmin's artist actions,
-    // below the artists, so they sit with the artist they act on.
-    const EDIT_ARTIST = "action:edit-artist";
-    const NEW_ARTIST = "action:new-artist";
+    // The header's artist list, to switch artist from anywhere.
     function renderArtistOptions() {
       const options = artists.map((artist) => new Option(artist.name, artist.id));
       if (!selectedArtist) {
         const none = new Option("Ingen artist", "");
         none.disabled = true;
         options.unshift(none);
-      }
-      if (canManageArtists) {
-        const actions = document.createElement("optgroup");
-        actions.label = "Hantera";
-        if (selectedArtist) actions.append(new Option(`Redigera ${selectedArtist.name}…`, EDIT_ARTIST));
-        actions.append(new Option("Ny artist…", NEW_ARTIST));
-        options.push(actions);
       }
       artistChoice.replaceChildren(...options);
       artistChoice.value = selectedArtist?.id ?? "";
@@ -600,6 +630,8 @@
       ({ artists } = await api("/api/artists"));
       selectedArtist = artists.find((artist) => artist.slug === "the-energy-hour") || artists[0];
       canManageArtists = user.role === "superadmin";
+      useArtistList = canManageArtists || artists.length > 1;
+      newArtistButton.hidden = !canManageArtists;
       login.hidden = true;
       logoutButton.hidden = false;
       app.hidden = !selectedArtist && !canManageArtists;
@@ -607,22 +639,240 @@
       renderArtistOptions();
       if (!selectedArtist) {
         newTrackButton.disabled = true;
-        setMessage("Kontot har ingen tilldelad artist.");
-        return;
+        if (!canManageArtists) setMessage("Kontot har ingen tilldelad artist.");
+      } else {
+        resetForm();
       }
-      resetForm();
+      if (useArtistList) showArtistLibrary(false);
     }
 
-    artistChoice.addEventListener("change", () => {
-      const action = artistChoice.value;
-      if (action === EDIT_ARTIST || action === NEW_ARTIST) {
-        artistChoice.value = selectedArtist?.id ?? "";
-        openArtistDialog(action === EDIT_ARTIST ? selectedArtist.id : null);
+    // ---- The artist list ----
+
+    const artistLibrary = $("#artist-library");
+    const artistList = $("#artist-list");
+    const artistCount = $("#artist-count");
+    const newArtistButton = $("#new-artist");
+    const publishDialog = $("#publish-dialog");
+    const publishForm = $("#publish-form");
+    const publishError = $("#publish-error");
+    const publishConfirmButton = $("#publish-confirm");
+    const publishCancelButton = $("#publish-cancel");
+    let useArtistList = false;
+    let publishingArtist = null;
+    let artistListRequest = 0;
+
+    const PUBLICATION = {
+      saved: { label: "Sparad", kind: "draft" },
+      publishing: { label: "Publiceras…", kind: "wip" },
+      published: { label: "Publicerad", kind: "ok" },
+      unknown: { label: "Status okänd", kind: "draft" }
+    };
+
+    function trackCountText(count) {
+      return count === 1 ? "1 låt" : `${count} låtar`;
+    }
+
+    function artistDetail(artist) {
+      const address = String(artist.trakks_url).replace(/^https?:\/\//, "").replace(/\/$/, "");
+      const published = artist.published_count || 0;
+      if (artist.publication === "published") {
+        const latest = formatDate(artist.latest_published_at);
+        return [address, trackCountText(published), latest && `senast ${latest}`].filter(Boolean).join(" · ");
+      }
+      if (artist.publication === "publishing") return `Syns på ${address} inom cirka tio minuter · ${trackCountText(published)}`;
+      if (artist.publication === "unknown") return `${address} svarade inte · ${trackCountText(published)}`;
+      if (!published) return `Syns inte på trakks.org · ${artist.track_count ? "inga publicerade låtar än" : "inga låtar än"}`;
+      return `Syns inte på trakks.org · ${published === 1 ? "1 publicerad låt" : `${published} publicerade låtar`}`;
+    }
+
+    function updateBackButton() {
+      if (!trackEditor.hidden) {
+        backToLibraryButton.textContent = "← Låtar";
+        backToLibraryButton.hidden = false;
+      } else if (useArtistList && !trackLibrary.hidden) {
+        backToLibraryButton.textContent = "← Artister";
+        backToLibraryButton.hidden = false;
+      } else {
+        backToLibraryButton.hidden = true;
+      }
+    }
+
+    function showArtistLibrary(refresh = true) {
+      trackEditor.hidden = true;
+      trackLibrary.hidden = true;
+      artistLibrary.hidden = false;
+      updateBackButton();
+      renderArtistList();
+      if (refresh) loadArtists();
+    }
+
+    async function loadArtists() {
+      const request = ++artistListRequest;
+      try {
+        const data = await api("/api/artists");
+        if (request !== artistListRequest) return;
+        artists = data.artists;
+        if (selectedArtist) selectedArtist = artists.find((artist) => artist.id === selectedArtist.id) || selectedArtist;
+        renderArtistOptions();
+        renderArtistList();
+      } catch (error) {
+        if (request === artistListRequest) setMessage(error.message, true);
+      }
+    }
+
+    function renderArtistList() {
+      artistCount.textContent = artists.length ? String(artists.length) : "";
+      artistList.replaceChildren();
+      if (!artists.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty";
+        empty.textContent = "Inga artister ännu. Börja med Ny artist.";
+        artistList.append(empty);
         return;
       }
+      for (const artist of artists) {
+        const row = document.createElement("div");
+        row.className = "track-row artist-row";
+        row.tabIndex = 0;
+        row.setAttribute("role", "button");
+        row.setAttribute("aria-label", `Öppna ${artist.name}s låtar`);
+
+        const covers = document.createElement("div");
+        covers.className = "covers";
+        for (let index = 0; index < 3; index += 1) {
+          const key = artist.covers?.[index];
+          if (key) {
+            const image = document.createElement("img");
+            image.alt = "";
+            image.loading = "lazy";
+            showImage(image, mediaUrl(key));
+            covers.append(image);
+          } else {
+            covers.append(document.createElement("span"));
+          }
+        }
+
+        const main = document.createElement("div");
+        main.style.minWidth = "0";
+        const name = document.createElement("strong");
+        name.textContent = artist.name;
+        const sub = document.createElement("span");
+        sub.className = "sub";
+        sub.textContent = artistDetail(artist);
+        main.append(name, sub);
+
+        const status = PUBLICATION[artist.publication] || PUBLICATION.unknown;
+        const badge = document.createElement("span");
+        badge.className = `badge ${status.kind}`;
+        badge.textContent = status.label;
+
+        const actions = document.createElement("div");
+        actions.className = "row-actions";
+        actions.append(badge);
+        if (canManageArtists) {
+          const edit = document.createElement("button");
+          edit.type = "button";
+          edit.className = "btn btn-quiet";
+          edit.textContent = "Redigera";
+          edit.setAttribute("aria-label", `Redigera ${artist.name}`);
+          edit.addEventListener("click", (event) => {
+            event.stopPropagation();
+            openArtistDialog(artist.id);
+          });
+          actions.append(edit);
+        }
+        if (canManageArtists && artist.publication === "saved") {
+          const publish = document.createElement("button");
+          publish.type = "button";
+          publish.className = "btn";
+          publish.textContent = "Publicera…";
+          publish.addEventListener("click", (event) => {
+            event.stopPropagation();
+            openPublishDialog(artist);
+          });
+          actions.append(publish);
+        } else if (artist.publication === "published") {
+          const link = document.createElement("a");
+          link.className = "app-link";
+          link.href = artist.trakks_url;
+          link.target = "_blank";
+          link.rel = "noopener";
+          link.textContent = "trakks.org ↗";
+          link.addEventListener("click", (event) => event.stopPropagation());
+          actions.append(link);
+        }
+
+        const open = () => {
+          if (pendingTrackWork) return;
+          selectArtist(artist);
+          window.scrollTo(0, 0);
+        };
+        row.addEventListener("click", open);
+        row.addEventListener("keydown", (event) => {
+          if (event.target === row && (event.key === "Enter" || event.key === " ")) {
+            event.preventDefault();
+            open();
+          }
+        });
+        row.append(covers, main, actions);
+        artistList.append(row);
+      }
+    }
+
+    function openPublishDialog(artist) {
+      if (pendingTrackWork || publishDialog.open || artistDialog.open) return;
+      if (!artist.published_count) {
+        setMessage(`Publicera minst en låt för ${artist.name} först. Annars blir sidan på trakks.org tom.`, true);
+        return;
+      }
+      setMessage("");
+      publishingArtist = artist;
+      const address = String(artist.trakks_url).replace(/^https?:\/\//, "").replace(/\/$/, "");
+      $("#publish-dialog-title").textContent = `Publicera ${artist.name} på trakks.org?`;
+      const facts = [
+        `Sidan ${address} byggs med ${trackCountText(artist.published_count)}.`,
+        `${artist.name} syns på startsidan och i artistlådan.`,
+        "Det tar ungefär tio minuter."
+      ].map((text) => {
+        const item = document.createElement("li");
+        item.textContent = text;
+        return item;
+      });
+      $("#publish-facts").replaceChildren(...facts);
+      publishError.hidden = true;
+      publishDialog.showModal();
+    }
+
+    publishCancelButton.addEventListener("click", () => publishDialog.close());
+    publishDialog.addEventListener("cancel", (event) => {
+      if (publishConfirmButton.disabled) event.preventDefault();
+    });
+    publishForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!publishingArtist || publishConfirmButton.disabled) return;
+      publishConfirmButton.disabled = true;
+      publishCancelButton.disabled = true;
+      publishError.hidden = true;
+      try {
+        await api(`/api/artists/${encodeURIComponent(publishingArtist.id)}/publish`, { method: "POST" });
+        publishDialog.close();
+        setMessage(`${publishingArtist.name} publiceras. Sidan syns på trakks.org inom cirka tio minuter.`);
+        await loadArtists();
+      } catch (error) {
+        publishError.textContent = error.message;
+        publishError.hidden = false;
+      } finally {
+        publishConfirmButton.disabled = false;
+        publishCancelButton.disabled = false;
+      }
+    });
+
+    newArtistButton.addEventListener("click", () => openArtistDialog());
+
+    artistChoice.addEventListener("change", () => {
       const next = artists.find((artist) => artist.id === artistChoice.value);
       if (pendingTrackWork || !next) {
-        artistChoice.value = selectedArtist.id;
+        artistChoice.value = selectedArtist?.id ?? "";
         return;
       }
       selectArtist(next);
@@ -639,7 +889,6 @@
           artistForm.elements.namedItem(field).value = profile[field] ?? "";
         }
         artistForm.elements.namedItem("slug").readOnly = Boolean(artistId);
-        artistForm.elements.namedItem("build_enabled").checked = profile.build_enabled === true;
         artistForm.elements.namedItem("links").value = (profile.links ?? []).join("\n");
         // Slug and subdomain follow the name while they are empty or still
         // what the name gives; typing in one of them stops that.
@@ -747,7 +996,6 @@
       artistError.hidden = true;
       try {
         const profile = Object.fromEntries(new FormData(artistForm));
-        profile.build_enabled = artistForm.elements.namedItem("build_enabled").checked;
         profile.links = profile.links.split(/\r?\n/).map((link) => link.trim()).filter(Boolean);
         const path = editingArtistId ? "/api/artists/" + editingArtistId : "/api/artists";
         const { artist } = await api(path, {
@@ -755,13 +1003,9 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(profile)
         });
-        const current = artists.find((entry) => entry.id === artist.id);
-        const choice = { id: artist.id, name: artist.name, slug: artist.slug, subdomain: artist.subdomain, site_url: current?.site_url ?? null };
-        artists = [...artists.filter((entry) => entry.id !== choice.id), choice]
-          .sort((a, b) => a.name.localeCompare(b.name, "sv"));
         artistDialog.close();
-        selectArtist(choice);
-        setMessage("Artistprofilen sparades.");
+        setMessage(editingArtistId ? `${artist.name} sparades.` : `${artist.name} sparades. Artisten syns inte på trakks.org förrän du publicerar den.`);
+        await loadArtists();
       } catch (error) {
         artistError.textContent = error.message;
         artistError.hidden = false;
@@ -1089,7 +1333,7 @@
       refreshEditor();
       trackLibrary.hidden = true;
       trackEditor.hidden = false;
-      backToLibraryButton.hidden = trackEditor.hidden;
+      updateBackButton();
       window.scrollTo(0, 0);
       setMessage("");
     }
@@ -1122,8 +1366,9 @@
       coverPreview.hidden = true;
       publishResult.hidden = true;
       trackEditor.hidden = true;
-      backToLibraryButton.hidden = trackEditor.hidden;
+      artistLibrary.hidden = true;
       trackLibrary.hidden = false;
+      updateBackButton();
       loadTracks();
     }
 
@@ -1134,7 +1379,7 @@
       refreshEditor();
       trackLibrary.hidden = true;
       trackEditor.hidden = false;
-      backToLibraryButton.hidden = trackEditor.hidden;
+      updateBackButton();
       window.scrollTo(0, 0);
       setMessage("");
     }
@@ -1480,7 +1725,8 @@
 
     backToLibraryButton.addEventListener("click", () => {
       setMessage("");
-      resetForm();
+      if (trackEditor.hidden && useArtistList) showArtistLibrary();
+      else resetForm();
     });
 
     async function deleteTrack(trackId, title) {
