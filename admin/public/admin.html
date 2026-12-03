@@ -159,6 +159,10 @@
     .job-events time { color: var(--muted); white-space: nowrap; }
     .job-events .bad { color: var(--bad); }
     #jobs-view .empty { margin: 8px 6px 0; color: var(--muted); font-size: 0.9rem; }
+    /* Room inside the card; headings and text line up with the rows' own inset. */
+    #jobs-view { padding: 18px 16px 12px; }
+    #jobs-view > .library-row, #jobs-view > .hint, #jobs-view > .section-title { padding-inline: 6px; }
+    @media (max-width: 480px) { #jobs-view { padding: 14px 10px 8px; } }
     @media (max-width: 560px) {
       .job-row { grid-template-columns: minmax(0, 1fr); }
       .job-row strong { white-space: normal; }
