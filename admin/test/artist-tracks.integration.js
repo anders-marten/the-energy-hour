@@ -282,6 +282,27 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     assert.deepEqual((await playlist()).map(({ title, slug }) => [title, slug]), [["Nytt namn " + artistId, slug]]);
     await request("PATCH", path, { ...own, body: { title: "Annat", slug: "annat-" + artistId }, status: 409 });
     await request("PATCH", path, { ...own, body: { title: slug } });
+
+    // A new audio file for a processed, published track keeps the live
+    // audio until media-job has processed the new one: the track is only
+    // queued again. A file that fails validation leaves the track as it is.
+    const liveAudio = slug + "/" + trackId + "-live.m4a";
+    await owner.query("UPDATE energy_hour.track SET status='published', audio_object_key=$1 WHERE id=$2", [liveAudio, trackId]);
+    async function uploadAudio(body) {
+      const replacement = await request("POST", path + "/upload-url", { ...own, body: uploadBody });
+      const put = await fetch(replacement.url, { method: "PUT", headers: { "Content-Type": "audio/wav" }, body });
+      assert.equal(put.ok, true, await put.text());
+      await request("POST", path + "/uploaded", { ...own, body: { uploadId: replacement.uploadId } });
+      return replacement.uploadId;
+    }
+    const broken = await uploadAudio(Buffer.from("not audio"));
+    await request("POST", path + "/uploads/" + broken + "/validate", { ...own, status: 422 });
+    const trackRow = async () => (await owner.query(
+      "SELECT status, audio_object_key FROM energy_hour.track WHERE id=$1", [trackId])).rows[0];
+    assert.deepEqual(await trackRow(), { status: "published", audio_object_key: liveAudio });
+    const replacement = await uploadAudio(oneSecondOfWav());
+    await request("POST", path + "/uploads/" + replacement + "/validate", own);
+    assert.deepEqual(await trackRow(), { status: "uploaded", audio_object_key: liveAudio });
     async function readObject(key) {
       const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
       return object.Body.transformToString();

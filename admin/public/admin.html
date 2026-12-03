@@ -338,7 +338,7 @@
             <progress id="cover-progress" value="0" max="100" hidden></progress>
           </div>
           <img id="cover-preview" class="cover-preview" alt="Omslag" hidden>
-          <p class="hint" id="cover-locked" hidden>Omslaget kan inte bytas efter publicering ännu.</p>
+          <p class="hint" id="cover-locked" hidden>Ett nytt omslag ersätter det nuvarande i appen och på trakks.org när det har bearbetats, oftast inom några minuter.</p>
           <p class="hint">Fälten sparas när du lämnar dem.</p>
         </div>
 
@@ -378,6 +378,12 @@
         <div role="tabpanel" id="panel-more" aria-labelledby="tab-more" hidden>
           <div class="section-title">Ljudfil</div>
           <p class="hint" id="audio-info"></p>
+          <div id="replace-audio-drop" class="dropzone" tabindex="0" role="button" aria-label="Välj eller släpp en ny ljudfil" hidden>
+            <p id="replace-audio-label">Släpp en ny ljudfil här, eller klicka för att välja en</p>
+            <small>Valfritt ljudformat, högst 200 MB. Den nuvarande spelas tills den nya är bearbetad.</small>
+            <input id="replace-audio-file" type="file" accept="audio/*">
+            <progress id="replace-audio-progress" value="0" max="100" hidden></progress>
+          </div>
           <div id="featured-fields">
             <div class="section-title">I appen <span class="save-state" aria-live="polite"></span></div>
             <label class="check"><input id="featured" type="checkbox"> Utvald låt</label>
@@ -1131,6 +1137,9 @@
         const released = track.release_date ? `Släppt ${formatDate(track.release_date)}` : `Publicerad ${formatDate(track.published_at || track.submitted_at)}`;
         return { key: "published", label: "Publicerad", kind: "ok", detail: released };
       }
+      // A live track keeps its processed (non-upload) audio key while a replacement is processed.
+      const live = track.audio_object_key && !track.audio_object_key.startsWith("uploads/");
+      if (track.submitted_at && live) return { key: "processing", label: "Bearbetas", kind: "wip", detail: "Ny fil bearbetas, den nuvarande spelas tills dess" };
       if (track.submitted_at) return { key: "processing", label: "Bearbetas", kind: "wip", detail: "Publicerad, ljud och omslag bearbetas" };
       return { key: "draft", label: "Utkast", kind: "draft", detail: track.audio_object_key ? "Ljudfil uppladdad" : "Ingen ljudfil än" };
     }
@@ -1282,8 +1291,7 @@
         const action = document.createElement("span");
         action.className = "go";
         // Audio, title and cover are fixed once a track is published.
-        const locked = selectedTrackPublished && ["audio", "title", "cover"].includes(item.key);
-        action.textContent = !item.done ? "Lägg till →" : locked ? "Visa →" : "Ändra →";
+        action.textContent = !item.done ? "Lägg till →" : "Ändra →";
         li.append(mark, text, action);
         li.tabIndex = 0;
         li.setAttribute("role", "button");
@@ -1349,15 +1357,15 @@
       publishButton.hidden = selectedTrackPublished || !hasAudio;
       applyTitleLock();
       titleReq.hidden = selectedTrackPublished;
-      coverDrop.hidden = selectedTrackPublished;
       coverLocked.hidden = !selectedTrackPublished;
+      replaceAudioDrop.hidden = !selectedTrackPublished;
       cancelButton.hidden = selectedTrackPublished || !currentTrackId;
       deleteTrackButton.hidden = !selectedTrackPublished;
       dangerText.textContent = selectedTrackPublished
         ? "Tar bort låten, låtsidan och alla filer permanent."
         : "Kastar utkastet och dess uppladdade filer.";
       audioInfo.textContent = selectedTrackPublished
-        ? "Ljudfilen kan inte bytas efter publicering ännu."
+        ? "En ny ljudfil ersätter den nuvarande i appen och på trakks.org när den har bearbetats. Längd och vågform räknas om."
         : "Ljudfilen är uppladdad och validerad.";
     }
 
@@ -1428,6 +1436,9 @@
       coverFileInput.value = "";
       coverProgress.hidden = true;
       coverPreview.hidden = true;
+      // Looked up here: resetForm can run before the replacement consts below exist.
+      $("#replace-audio-label").textContent = "Släpp en ny ljudfil här, eller klicka för att välja en";
+      $("#replace-audio-progress").hidden = true;
       publishResult.hidden = true;
       trackEditor.hidden = true;
       artistLibrary.hidden = true;
@@ -1552,8 +1563,26 @@
       }
     }
 
+    // A published track's media is swapped by media-job once the new file
+    // is processed (see validateUpload in admin/src/handler.js); until then
+    // the current file stays live.
+    function confirmReplacement(what) {
+      const title = currentTrack?.title || "låten";
+      return confirm(`Byta ${what} på "${title}"?\n\nDen nya filen ersätter den nuvarande i appen och på trakks.org när den har bearbetats, oftast inom några minuter. Den nuvarande syns tills dess.`);
+    }
+    function markReplacementQueued(text) {
+      if (currentTrack) currentTrack.status = "uploaded";
+      setGlobalState(`✓ ${text}`, "is-saved");
+      setMessage(`${text} Den nuvarande syns i appen tills den nya är bearbetad.`);
+      refreshEditor();
+    }
+
     async function handleCoverFile(file) {
       if (!file) return;
+      if (selectedTrackPublished && !confirmReplacement("omslag")) {
+        coverFileInput.value = "";
+        return;
+      }
       const finish = beginTrackWork();
       try {
         coverPreview.onerror = null;
@@ -1565,8 +1594,12 @@
         // Marks the cover as present for the overview; the real key comes
         // with the next list load.
         currentTrack.cover_object_key = currentTrack.cover_object_key || "uploaded";
-        setGlobalState("✓ Omslaget är uppladdat", "is-saved");
-        refreshEditor();
+        if (selectedTrackPublished) {
+          markReplacementQueued("Det nya omslaget är uppladdat och bearbetas.");
+        } else {
+          setGlobalState("✓ Omslaget är uppladdat", "is-saved");
+          refreshEditor();
+        }
         headCover.onerror = null;
         headCover.src = coverPreview.src;
       } catch (error) {
@@ -1591,7 +1624,34 @@
         onFile(event.dataTransfer.files[0]);
       });
     }
+    const replaceAudioDrop = $("#replace-audio-drop");
+    const replaceAudioInput = $("#replace-audio-file");
+    const replaceAudioProgress = $("#replace-audio-progress");
+    const replaceAudioLabel = $("#replace-audio-label");
+    async function handleReplacementAudio(file) {
+      if (!file || !selectedTrackPublished) return;
+      if (!confirmReplacement("ljudfil")) {
+        replaceAudioInput.value = "";
+        return;
+      }
+      const finish = beginTrackWork();
+      try {
+        setGlobalState("Laddar upp ljudfil…");
+        const validated = await uploadAndValidate("audio", file, replaceAudioProgress);
+        replaceAudioLabel.textContent = `Ny ljudfil uppladdad: ${file.name}`;
+        const seconds = validated.durationSeconds ? ` (${Math.round(validated.durationSeconds)} s)` : "";
+        markReplacementQueued(`Den nya ljudfilen är validerad${seconds} och bearbetas.`);
+      } catch (error) {
+        replaceAudioProgress.hidden = true;
+        setGlobalState(error.message, "error");
+        setMessage(error.message, true);
+      } finally {
+        replaceAudioInput.value = "";
+        finish();
+      }
+    }
     wireDropzone(audioDrop, audioFileInput, handleAudioFile);
+    wireDropzone(replaceAudioDrop, replaceAudioInput, handleReplacementAudio);
     wireDropzone(coverDrop, coverFileInput, handleCoverFile);
 
     // ---- Saving ----

@@ -188,3 +188,82 @@ for (const existingEnergy of [false, true]) {
     }
   });
 }
+
+test("run() swaps a published track's cover, then its audio, keeping what was not replaced", async () => {
+  const owner = new pg.Pool({ connectionString: OWNER_URL, ssl: false });
+  const s3 = s3Client();
+  await s3.send(new CreateBucketCommand({ Bucket: SOURCE_BUCKET })).catch(() => {});
+  await s3.send(new CreateBucketCommand({ Bucket: TARGET_BUCKET })).catch(() => {});
+  const { readFileSync } = await import("node:fs");
+
+  const id = randomUUID();
+  const audioKey = `${id}-aaaa1111.m4a`;
+  const coverKey = `${id}-cover-bbbb2222.jpg`;
+  const energyKey = `${id}-energy-cccc3333.json`;
+  await s3.send(new PutObjectCommand({ Bucket: TARGET_BUCKET, Key: audioKey, Body: readFileSync(makeWavFile()), ContentType: "audio/mp4" }));
+  await s3.send(new PutObjectCommand({ Bucket: TARGET_BUCKET, Key: coverKey, Body: makePngBuffer(600, 600), ContentType: "image/jpeg" }));
+  await s3.send(new PutObjectCommand({ Bucket: TARGET_BUCKET, Key: energyKey, Body: "{}" }));
+  const publishedAt = new Date("2026-01-02T03:04:05Z");
+  // Live, as media-job left it: status published, the queue set again by a
+  // new upload (validateUpload sets 'uploaded').
+  await owner.query(
+    `INSERT INTO energy_hour.track(id,title,slug,status,submitted_at,published_at,audio_object_key,cover_object_key,
+       thumbnail_object_key,duration_seconds,energy_object_key,cover_color)
+     VALUES($1,$2,$3,'uploaded',now(),$4,$5,$6,$6,1,$7,'#123456')`,
+    [id, `Replace ${id}`, `replace-${id}`, publishedAt, audioKey, coverKey, energyKey]
+  );
+  async function addUpload(kind, key, body, contentType) {
+    await s3.send(new PutObjectCommand({ Bucket: SOURCE_BUCKET, Key: key, Body: body, ContentType: contentType }));
+    const uploadId = randomUUID();
+    await owner.query(
+      "INSERT INTO energy_hour.track_upload(id,track_id,kind,object_key,content_type,state) VALUES($1,$2,$3,$4,$5,'validated')",
+      [uploadId, id, kind, key, contentType]
+    );
+    return uploadId;
+  }
+  async function runUntilPublished(uploadId) {
+    const { run } = await import("../src/handler.js");
+    let row;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await run();
+      ({ rows: [row] } = await owner.query(
+        `SELECT t.*, (SELECT state FROM energy_hour.track_upload WHERE id=$2) AS upload_state
+         FROM energy_hour.track t WHERE t.id=$1`, [id, uploadId]));
+      if (row.status === "published" && row.upload_state === "processed") break;
+    }
+    return row;
+  }
+
+  try {
+    setJobEnv();
+    process.env.TEH_PLAYLIST_MODE = "root";
+
+    const coverUpload = await addUpload("cover", `uploads/${id}/cover.png`, makePngBuffer(700, 700), "image/png");
+    const covered = await runUntilPublished(coverUpload);
+    assert.equal(covered.status, "published");
+    assert.equal(covered.upload_state, "processed");
+    assert.equal(covered.audio_object_key, audioKey, "a new cover keeps the published audio");
+    assert.equal(covered.energy_object_key, energyKey, "and its energy curve");
+    assert.notEqual(covered.cover_object_key, coverKey);
+    assert.notEqual(covered.thumbnail_object_key, coverKey);
+    assert.equal(covered.published_at.toISOString(), publishedAt.toISOString());
+
+    await owner.query("UPDATE energy_hour.track SET status='uploaded' WHERE id=$1", [id]);
+    const audioUpload = await addUpload("audio", `uploads/${id}/audio.wav`, readFileSync(makeWavFile()), "audio/wav");
+    const replaced = await runUntilPublished(audioUpload);
+    assert.equal(replaced.status, "published");
+    assert.equal(replaced.upload_state, "processed");
+    assert.notEqual(replaced.audio_object_key, audioKey);
+    assert.match(replaced.energy_object_key, /-energy-[0-9a-f]{8}\.json$/);
+    assert.notEqual(replaced.energy_object_key, energyKey);
+    assert.equal(replaced.cover_object_key, covered.cover_object_key, "a new audio file keeps the new cover");
+
+    const playlist = JSON.parse(Buffer.from(await (await s3.send(new GetObjectCommand({ Bucket: TARGET_BUCKET, Key: "playlist.json" }))).Body.transformToByteArray()).toString("utf8"));
+    const entry = playlist.find((item) => item.id === id);
+    assert.ok(entry.audio.endsWith(replaced.audio_object_key));
+    assert.ok(entry.cover.endsWith(replaced.cover_object_key));
+  } finally {
+    await owner.query("DELETE FROM energy_hour.track WHERE id=$1", [id]);
+    await owner.end();
+  }
+});

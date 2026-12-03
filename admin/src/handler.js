@@ -827,8 +827,9 @@ async function failUpload(trackId, uploadId, reason) {
     `UPDATE energy_hour.track_upload SET state='failed', failure_reason=$1, updated_at=now() WHERE id=$2`,
     [reason, uploadId]
   );
+  // A published track keeps playing what it has; only the upload failed.
   await getPool().query(
-    "UPDATE energy_hour.track SET status='failed', updated_at=now() WHERE id=$1",
+    "UPDATE energy_hour.track SET status='failed', updated_at=now() WHERE id=$1 AND submitted_at IS NULL",
     [trackId]
   );
   await getPool().query(
@@ -872,17 +873,30 @@ async function validateUpload(trackId, uploadId) {
         `UPDATE energy_hour.track_upload SET state='validated', byte_size=$1, sha256=$2, updated_at=now() WHERE id=$3`,
         [head.ContentLength, sha256, uploadId]
       );
+      // Until media-job has processed a track, its keys point at the
+      // upload itself. Once it has, they point at the published media,
+      // which keeps playing: a new file for a published track only queues
+      // it for media-job again (status 'uploaded'), which swaps the media
+      // in the playlist when it is done. A key under uploads/ is never
+      // published, so it can simply be replaced.
+      const keepPublished = (column) =>
+        `CASE WHEN ${column} IS NOT NULL AND ${column} NOT LIKE 'uploads/%' THEN ${column} ELSE $1 END`;
       if (upload.kind === "audio") {
         await client.query(
-          "UPDATE energy_hour.track SET audio_object_key=$1, duration_seconds=$2, updated_at=now() WHERE id=$3",
+          `UPDATE energy_hour.track SET audio_object_key=${keepPublished("audio_object_key")}, duration_seconds=$2, updated_at=now() WHERE id=$3`,
           [upload.object_key, durationSeconds, trackId]
         );
       } else if (upload.kind === "cover") {
         await client.query(
-          "UPDATE energy_hour.track SET cover_object_key=$1, updated_at=now() WHERE id=$2",
+          `UPDATE energy_hour.track SET cover_object_key=${keepPublished("cover_object_key")}, updated_at=now() WHERE id=$2`,
           [upload.object_key, trackId]
         );
       }
+      await client.query(
+        "UPDATE energy_hour.track SET status='uploaded', failure_reason=NULL, updated_at=now() " +
+        "WHERE id=$1 AND submitted_at IS NOT NULL AND status IN ('ready','published','failed')",
+        [trackId]
+      );
       await client.query(
         "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'validate-upload',$2)",
         [randomUUID(), trackId]

@@ -105,7 +105,8 @@ async function publishIfMissing(s3, bucket, key, buffer, contentType) {
 
 async function findCandidateTracks(pool) {
   const { rows } = await pool.query(
-    `SELECT t.id, t.title, t.duration_seconds, t.cover_object_key, t.thumbnail_object_key, artist.slug AS artist_slug
+    `SELECT t.id, t.title, t.duration_seconds, t.audio_object_key, t.energy_object_key,
+       t.cover_object_key, t.thumbnail_object_key, artist.slug AS artist_slug
      FROM energy_hour.track t JOIN energy_hour.artist artist ON artist.id=t.artist_id
      WHERE status = 'uploaded'
        -- Gate on the admin's explicit "Publicera" (see admin/src/handler.js's
@@ -113,9 +114,11 @@ async function findCandidateTracks(pool) {
        -- validated audio upload would be processed and published the
        -- moment this job next runs, even mid-edit.
        AND submitted_at IS NOT NULL
+       -- A new track waits for its audio; a published one is queued again
+       -- by a new audio file or cover (see validateUpload in the admin).
        AND EXISTS (
          SELECT 1 FROM energy_hour.track_upload u
-         WHERE u.track_id = t.id AND u.kind = 'audio' AND u.state = 'validated'
+         WHERE u.track_id = t.id AND u.kind IN ('audio', 'cover') AND u.state = 'validated'
        )
      ORDER BY t.created_at ASC
      LIMIT $1`,
@@ -124,13 +127,23 @@ async function findCandidateTracks(pool) {
   return rows;
 }
 
+// The uploads this run processes: per kind the newest, which replaces any
+// older one still waiting. All of them are marked processed (or failed)
+// together, by id, so an upload validated during the run waits for the next.
 async function loadValidatedUploads(client, trackId) {
   const { rows } = await client.query(
-    `SELECT kind, object_key, content_type FROM energy_hour.track_upload
-     WHERE track_id = $1 AND state = 'validated'`,
+    `SELECT id, kind, object_key, content_type FROM energy_hour.track_upload
+     WHERE track_id = $1 AND state = 'validated'
+     ORDER BY created_at ASC`,
     [trackId]
   );
-  return Object.fromEntries(rows.map((row) => [row.kind, row]));
+  return { ...Object.fromEntries(rows.map((row) => [row.kind, row])), ids: rows.map((row) => row.id) };
+}
+
+// Media that is already live, as opposed to a key that still points at the
+// upload itself (see validateUpload in the admin).
+function publishedKey(key) {
+  return key && !key.startsWith("uploads/") ? key : null;
 }
 
 async function processAudio(s3, sourceBucket, targetBucket, trackId, upload, title, expectedDuration, tempDir) {
@@ -194,14 +207,23 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
   }
 
   let tempDir;
+  let uploads = { ids: [] };
   try {
-    const uploads = await loadValidatedUploads(lockClient, track.id);
-    if (!uploads.audio) throw new ProcessingError("No validated audio upload found.");
+    uploads = await loadValidatedUploads(lockClient, track.id);
+    // A published track that only gets a new cover keeps its audio and
+    // energy curve as they are.
+    const liveAudio = publishedKey(track.audio_object_key);
+    if (!uploads.audio && !liveAudio) throw new ProcessingError("No validated audio upload found.");
 
     tempDir = await mkdtemp(path.join(tmpdir(), "media-job-"));
     const mediaId = `${track.artist_slug}/${track.id}`;
-    const audio = await processAudio(s3, sourceBucket, targetBucket, mediaId, uploads.audio, track.title, Number(track.duration_seconds), tempDir);
-    const energyKey = await publishEnergy(s3, targetBucket, mediaId, audio.path);
+    let audioKey = liveAudio;
+    let energyKey = track.energy_object_key;
+    if (uploads.audio) {
+      const audio = await processAudio(s3, sourceBucket, targetBucket, mediaId, uploads.audio, track.title, Number(track.duration_seconds), tempDir);
+      audioKey = audio.key;
+      energyKey = await publishEnergy(s3, targetBucket, mediaId, audio.path);
+    }
 
     let cover = null;
     if (uploads.cover) {
@@ -224,16 +246,24 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
 
     await lockClient.query("BEGIN");
     await lockClient.query(
+      "UPDATE energy_hour.track_upload SET state='processed', updated_at=now() WHERE id = ANY($1)",
+      [uploads.ids]
+    );
+    // An upload validated while this run worked stays queued for the next.
+    await lockClient.query(
       `UPDATE energy_hour.track SET
          audio_object_key = $1,
          cover_object_key = coalesce($2, cover_object_key),
          thumbnail_object_key = coalesce($3, thumbnail_object_key),
          energy_object_key = $5,
          cover_color = $6,
-         status = 'ready',
+         status = CASE WHEN EXISTS (
+           SELECT 1 FROM energy_hour.track_upload u WHERE u.track_id = $4 AND u.state = 'validated'
+         ) THEN 'uploaded' ELSE 'ready' END,
+         failure_reason = NULL,
          updated_at = now()
        WHERE id = $4`,
-      [audio.key, cover?.key ?? null, thumbnail?.key ?? null, track.id, energyKey, color]
+      [audioKey, cover?.key ?? null, thumbnail?.key ?? null, track.id, energyKey, color]
     );
     await lockClient.query(
       "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'process-track',$2)",
@@ -248,6 +278,11 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
     await lockClient.query(
       "UPDATE energy_hour.track SET status='failed', failure_reason=$1, updated_at=now() WHERE id=$2",
       [reason, track.id]
+    );
+    // Not retried as is: a new upload queues the track again.
+    await lockClient.query(
+      "UPDATE energy_hour.track_upload SET state='failed', failure_reason=$1, updated_at=now() WHERE id = ANY($2)",
+      [reason, uploads.ids]
     );
     // The track stays visible on the site, in its "bearbetning pågår" state
     // (submitTrack already published a stub for it - see
