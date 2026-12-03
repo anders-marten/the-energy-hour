@@ -157,6 +157,17 @@
     #artist-dialog::backdrop { background: rgb(0 0 0 / 65%); }
     #artist-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
     #artist-error, .field-problem { color: var(--bad); }
+    /* The accent as a swatch that opens the system colour picker, next to
+       the hex code it keeps in step with. Dashed while no accent is set. */
+    .color-field { display: flex; gap: 8px; align-items: stretch; margin-top: 4px; }
+    .color-field input { margin: 0; }
+    .color-field input[type="color"] { flex: 0 0 46px; width: 46px; height: auto; padding: 4px; cursor: pointer; }
+    .color-field input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+    .color-field input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
+    .color-field input[type="color"]::-moz-color-swatch { border: 0; border-radius: 5px; }
+    .color-field input[type="color"].is-empty { border-style: dashed; }
+    .color-field input[type="color"].is-empty::-webkit-color-swatch { opacity: 0.25; }
+    .color-field input[type="color"].is-empty::-moz-color-swatch { opacity: 0.25; }
 
     /* Login */
     #login { max-width: 420px; margin: 40px auto 0; padding: 18px; }
@@ -363,7 +374,10 @@
       <label for="artist-links">Länkar, en https-adress per rad</label>
       <textarea id="artist-links" name="links" spellcheck="false"></textarea>
       <label for="artist-accent">Accentfärg</label>
-      <input id="artist-accent" name="accent_color" maxlength="7" placeholder="#ffa733" spellcheck="false">
+      <div class="color-field">
+        <input id="artist-accent-picker" type="color" aria-label="Välj accentfärg" value="#f8f5ef">
+        <input id="artist-accent" name="accent_color" maxlength="7" placeholder="#ffa733" spellcheck="false">
+      </div>
       <label class="check"><input id="artist-build-enabled" name="build_enabled" type="checkbox"> Aktivera sajtpublicering</label>
       <p>Aktivera när artisten har en spellista som sajten kan byggas från.</p>
       <p id="artist-error" role="alert" hidden></p>
@@ -634,6 +648,7 @@
           field.dataset.follow = !field.readOnly && (!field.value || field.value === derived) ? "1" : "";
         }
         checkArtistNames();
+        showAccent();
         artistError.hidden = true;
         artistDialog.showModal();
       } catch (error) {
@@ -691,6 +706,23 @@
         field.setAttribute("aria-invalid", problem ? "true" : "false");
       }
     }
+
+    // The swatch picks a colour into the hex field; a full hex code typed
+    // there moves the swatch. An empty field leaves the accent unset (the
+    // site then falls back, see build-trakks-directory.js's accentFor()).
+    const accentInput = $("#artist-accent");
+    const accentPicker = $("#artist-accent-picker");
+    function showAccent() {
+      const value = accentInput.value.trim();
+      const valid = /^#[0-9a-f]{6}$/i.test(value);
+      if (valid) accentPicker.value = value.toLowerCase();
+      accentPicker.classList.toggle("is-empty", !valid);
+    }
+    accentInput.addEventListener("input", showAccent);
+    accentPicker.addEventListener("input", () => {
+      accentInput.value = accentPicker.value;
+      accentPicker.classList.remove("is-empty");
+    });
 
     artistForm.elements.namedItem("name").addEventListener("input", (event) => {
       const derived = artistSlug(event.target.value);
