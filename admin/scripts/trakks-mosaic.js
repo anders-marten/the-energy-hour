@@ -967,7 +967,7 @@ function boot() {
       if ((row.dataset.artist || null) === filter) row.setAttribute("aria-current", "page");
       else row.removeAttribute("aria-current");
     }
-    drawerList.querySelector(".drawer-home").hidden = !artist;
+    drawer.querySelector(".drawer-all").hidden = !artist;
     for (const item of document.querySelectorAll(".artists li")) item.hidden = (item.dataset.artist || null) === filter;
     const heading = document.getElementById("artists-heading");
     if (heading) heading.textContent = artist ? "Fler artister på Trakks" : "Artister";
