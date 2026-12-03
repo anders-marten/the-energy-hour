@@ -456,12 +456,15 @@ async function updateTrack(event, trackId) {
         if (!rows.length) { await client.query("ROLLBACK"); return json(404, { error: "Track not found." }); }
         submittedAt = rows[0].submitted_at;
         // The slug is part of the track's public URL and the lyrics file's key
-        // (lyrics/<slug>.txt) - changing it after the track already went live
-        // would silently break a bookmarked/shared link, so renaming is only
-        // allowed before the first "Publicera".
+        // (lyrics/<slug>.txt), so once the track is live a new title keeps
+        // the slug it was published with: a bookmarked or shared link still
+        // works. The admin asks before it unlocks a published title.
         if (patch.title !== undefined && submittedAt) {
-          await client.query("ROLLBACK");
-          return json(409, { error: "Titeln kan inte ändras efter publicering." });
+          if (patch.slugExplicit) {
+            await client.query("ROLLBACK");
+            return json(409, { error: "Adressen kan inte ändras efter publicering." });
+          }
+          delete patch.slug;
         }
 
         // Only one track is featured (the app opens on it, and the site

@@ -157,6 +157,13 @@
     #artist-dialog::backdrop { background: rgb(0 0 0 / 65%); }
     #artist-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
     #artist-delete { margin-right: auto; }
+    /* A published track's title, with the lock that opens it for a rename. */
+    .lock-field { display: flex; gap: 8px; margin-top: 4px; }
+    .lock-field input { margin: 0; }
+    .lock-btn { flex: 0 0 auto; padding: 0 12px; color: var(--muted); }
+    .lock-btn .lock-open, .lock-btn.is-open .lock-closed { display: none; }
+    .lock-btn.is-open .lock-open { display: block; }
+    .lock-btn.is-open { color: var(--accent); border-color: var(--accent); }
     #artist-error, #publish-error, .field-problem { color: var(--bad); }
     #publish-dialog { width: min(440px, calc(100% - 24px)); padding: 18px; color: var(--text); background: var(--field); }
     #publish-dialog::backdrop { background: rgb(0 0 0 / 65%); }
@@ -308,7 +315,13 @@
 
         <div role="tabpanel" id="panel-text" aria-labelledby="tab-text" hidden>
           <label for="title"><span>Titel <span class="req" id="title-req">krävs</span><span id="title-lock" hidden>· låst efter publicering</span></span><span class="save-state" data-state-for="title"></span></label>
-          <input id="title">
+          <div class="lock-field">
+            <input id="title">
+            <button id="title-unlock" class="btn lock-btn" type="button" hidden aria-label="Lås upp titeln" title="Lås upp titeln">
+              <svg class="lock-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              <svg class="lock-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg>
+            </button>
+          </div>
           <label for="teaser"><span>Teaser</span><span class="save-state" data-state-for="teaser"></span></label>
           <input id="teaser" placeholder="En mening om låten">
           <p class="hint">Raden i låtlistan och beskrivningen i Googles sökresultat.</p>
@@ -558,6 +571,9 @@
     // looking publish-ready while the server still has no title at all,
     // and /submit later fails with "Låten saknar en titel.".
     let titleConfirmedValue = null;
+    // A published track's title is locked until the lock beside it is
+    // opened (with a confirmation); saving or leaving it locks it again.
+    let titleUnlocked = false;
     let allTracks = [];
     let activeFilter = "all";
     let artists = [];
@@ -1331,8 +1347,7 @@
       metadataSection.hidden = !hasAudio;
       tabsEl.hidden = !hasAudio;
       publishButton.hidden = selectedTrackPublished || !hasAudio;
-      titleInput.disabled = selectedTrackPublished;
-      titleLock.hidden = !selectedTrackPublished;
+      applyTitleLock();
       titleReq.hidden = selectedTrackPublished;
       coverDrop.hidden = selectedTrackPublished;
       coverLocked.hidden = !selectedTrackPublished;
@@ -1352,6 +1367,7 @@
       selectedTrackPublished = Boolean(track.submitted_at);
       audioValidated = selectedTrackPublished || Boolean(track.audio_object_key);
       titleConfirmedValue = track.title || null;
+      titleUnlocked = false;
 
       titleInput.value = track.title || "";
       teaserInput.value = track.teaser || "";
@@ -1397,6 +1413,7 @@
       audioValidated = false;
       selectedTrackPublished = false;
       titleConfirmedValue = null;
+      titleUnlocked = false;
       audioDropLabel.textContent = AUDIO_DROP_DEFAULT;
       audioFileInput.value = "";
       audioProgress.hidden = true;
@@ -1630,9 +1647,68 @@
       });
     }
 
+    const titleUnlockButton = $("#title-unlock");
+    function applyTitleLock() {
+      titleInput.disabled = selectedTrackPublished && !titleUnlocked;
+      titleLock.hidden = !selectedTrackPublished;
+      titleLock.textContent = titleUnlocked ? "· upplåst, sparas när du lämnar fältet" : "· låst efter publicering";
+      titleUnlockButton.hidden = !selectedTrackPublished;
+      titleUnlockButton.classList.toggle("is-open", titleUnlocked);
+      const label = titleUnlocked ? "Lås titeln igen utan att spara" : "Lås upp titeln";
+      titleUnlockButton.setAttribute("aria-label", label);
+      titleUnlockButton.title = label;
+    }
+    function lockTitle(restore) {
+      if (restore) titleInput.value = currentTrack?.title || "";
+      titleUnlocked = false;
+      applyTitleLock();
+    }
+    // Pressing the open lock must not first blur (and so save) the title.
+    titleUnlockButton.addEventListener("pointerdown", (event) => {
+      if (titleUnlocked) event.preventDefault();
+    });
+    titleUnlockButton.addEventListener("click", () => {
+      if (titleUnlocked) {
+        lockTitle(true);
+        return;
+      }
+      const title = currentTrack?.title || "låten";
+      if (!confirm(`Byta titel på "${title}"?\n\nLåten är publicerad, så den nya titeln syns i appen och på trakks.org direkt. Adressen till låtsidan behålls, så länkar som redan delats fungerar.`)) return;
+      titleUnlocked = true;
+      applyTitleLock();
+      titleInput.focus();
+      titleInput.select();
+    });
+    titleInput.addEventListener("keydown", (event) => {
+      if (!titleUnlocked) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        lockTitle(true);
+        titleUnlockButton.focus();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        titleInput.blur();
+      }
+    });
+
     titleInput.addEventListener("input", updatePublishButton);
     titleInput.addEventListener("blur", async () => {
       const value = titleInput.value;
+      if (selectedTrackPublished) {
+        if (!titleUnlocked) return;
+        const renamed = value.trim();
+        if (!renamed || renamed === (currentTrack?.title || "")) {
+          lockTitle(true);
+          return;
+        }
+        if (await autosaveField("title", renamed)) {
+          titleConfirmedValue = renamed;
+          titleInput.value = renamed;
+          lockTitle(false);
+          setMessage(`Titeln ändrades till "${renamed}". Adressen till låtsidan är densamma.`);
+        }
+        return;
+      }
       if (value === titleConfirmedValue) return;
       if (await autosaveField("title", value)) {
         titleConfirmedValue = value;

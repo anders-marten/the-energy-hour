@@ -275,6 +275,13 @@ test("database sign-in and artist memberships scope the entire track workflow", 
       return JSON.parse(await object.Body.transformToString());
     }
     assert.deepEqual((await playlist()).map(({ id, title }) => [id, title]), [[trackId, slug]]);
+
+    // A published track can be renamed; it keeps the slug it went live with.
+    const renamed = await request("PATCH", path, { ...own, body: { title: "Nytt namn " + artistId } });
+    assert.deepEqual([renamed.track.title, renamed.track.slug], ["Nytt namn " + artistId, slug]);
+    assert.deepEqual((await playlist()).map(({ title, slug }) => [title, slug]), [["Nytt namn " + artistId, slug]]);
+    await request("PATCH", path, { ...own, body: { title: "Annat", slug: "annat-" + artistId }, status: 409 });
+    await request("PATCH", path, { ...own, body: { title: slug } });
     async function readObject(key) {
       const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
       return object.Body.transformToString();
