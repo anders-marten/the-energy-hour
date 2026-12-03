@@ -722,8 +722,8 @@ function boot() {
   });
 
   // ---- artists: the drawer and the switch between pages ------------------
-  // The drawer hides behind the Trakks bar. A tap on the bar or a pull down
-  // opens it; a swipe up, the grip line, the dimmed page or Escape closes it.
+  // The drawer hides above the screen, the Trakks bar standing in for its
+  // foot. A tap on the bar or a pull down opens it; a swipe up, the grip line, the dimmed page or Escape closes it.
   // Choosing an artist (there, or from any link to an artist's page) changes
   // the mosaic in place and the address with it.
 
@@ -732,7 +732,6 @@ function boot() {
   const drawer = document.getElementById("artist-drawer");
   const scrim = document.querySelector(".drawer-scrim");
   const drawerList = drawer.querySelector(".drawer-list");
-  const barArtist = bar.querySelector(".bar-artist");
   const homeTitle = document.body.dataset.homeTitle || document.title;
   const ease = "cubic-bezier(.22,.61,.36,1)";
   let pull = null;
@@ -742,50 +741,72 @@ function boot() {
     return transform === "none" ? 0 : new DOMMatrixReadOnly(transform).m42;
   }
 
-  // Opens or closes the drawer from wherever it is (a pull leaves it partway).
-  function settleDrawer(open) {
-    const wasHidden = drawer.hidden;
+  // Where the drawer rests when closed: its foot exactly over the bar, which
+  // sticks to the top of the screen (locking the page unsticks it, so its
+  // height is what counts, not where it is).
+  const closedOffset = () => Math.min(0, bar.offsetHeight - drawer.offsetHeight);
+
+  // Places the drawer at `offset` (0 is open) and shades its surface and the
+  // page behind it to match.
+  function placeDrawer(offset, closed) {
+    const shown = closed ? Math.max(0, Math.min(1, 1 - offset / closed)) : 1;
+    drawer.style.transform = `translateY(${offset}px)`;
+    drawer.style.setProperty("--shade", String(shown));
+    scrim.style.opacity = String(shown);
+  }
+
+  // Brings the drawer out over the bar, still closed, ready to move.
+  function takeOut() {
+    closeStory();
     drawer.hidden = false;
-    let from = wasHidden ? -drawer.offsetHeight : drawerOffset();
-    drawer.getAnimations().forEach((animation) => animation.cancel());
-    scrim.getAnimations().forEach((animation) => animation.cancel());
-    drawer.style.transform = "";
-    scrim.style.opacity = "";
-    if (!open && wasHidden) {
-      drawer.hidden = true;
-      return;
-    }
-    if (open) {
-      scrim.hidden = false;
-      document.documentElement.classList.add("drawer-open");
-      barGrip.setAttribute("aria-expanded", "true");
-      if (!reducedMotion.matches) {
-        drawer.animate([{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 300, easing: ease });
-        scrim.animate([{ opacity: Math.max(0, 1 + from / drawer.offsetHeight) }, { opacity: 1 }], { duration: 300 });
-      }
-      return;
-    }
-    barGrip.setAttribute("aria-expanded", "false");
+    scrim.hidden = false;
+    document.documentElement.classList.add("drawer-open");
+    drawer.classList.add("pulling");
+    const closed = closedOffset();
+    placeDrawer(closed, closed);
+    return closed;
+  }
+
+  // Opens or closes the drawer from wherever it is (a pull leaves it partway).
+  // Only the latest move may finish, so a close begun while the drawer is
+  // still opening is not cut short when the opening ends.
+  let drawerMoves = 0;
+  function settleDrawer(open) {
+    if (drawer.hidden && !open) return;
+    const closed = drawer.hidden ? takeOut() : closedOffset();
+    const from = drawerOffset();
+    const to = open ? 0 : closed;
+    const move = ++drawerMoves;
     const finish = () => {
-      drawer.hidden = true;
-      scrim.hidden = true;
+      if (move !== drawerMoves) return;
       drawer.getAnimations().forEach((animation) => animation.cancel());
       scrim.getAnimations().forEach((animation) => animation.cancel());
+      if (open) return;
+      drawer.hidden = true;
+      scrim.hidden = true;
       document.documentElement.classList.remove("drawer-open");
+      if (restoreFocus) barGrip.focus({ preventScroll: true });
     };
-    if (drawer.contains(document.activeElement)) barGrip.focus({ preventScroll: true });
-    if (reducedMotion.matches) {
+    const restoreFocus = !open && drawer.contains(document.activeElement);
+    barGrip.setAttribute("aria-expanded", String(open));
+    drawer.getAnimations().forEach((animation) => animation.cancel());
+    scrim.getAnimations().forEach((animation) => animation.cancel());
+    // The surface shade follows by its own transition.
+    void drawer.offsetWidth;
+    drawer.classList.remove("pulling");
+    placeDrawer(to, closed);
+    if (reducedMotion.matches || Math.abs(to - from) < 1) {
       finish();
       return;
     }
-    const height = drawer.offsetHeight;
-    drawer.animate([{ transform: `translateY(${from}px)` }, { transform: `translateY(${-height - 8}px)` }], { duration: 260, easing: ease, fill: "forwards" });
-    scrim.animate([{ opacity: Math.max(0, 1 + from / height) }, { opacity: 0 }], { duration: 260, fill: "forwards" }).finished.then(finish);
+    const duration = open ? 300 : 260;
+    const fromShade = closed ? Math.max(0, Math.min(1, 1 - from / closed)) : 1;
+    drawer.animate([{ transform: `translateY(${from}px)` }, { transform: `translateY(${to}px)` }], { duration, easing: ease });
+    scrim.animate([{ opacity: fromShade }, { opacity: open ? 1 : 0 }], { duration, easing: ease }).finished.then(finish, () => {});
   }
 
   function openDrawer() {
     if (barGrip.getAttribute("aria-expanded") === "true") return;
-    closeStory();
     settleDrawer(true);
     const here = drawerList.querySelector("[aria-current]");
     here?.scrollIntoView({ block: "nearest" });
@@ -800,15 +821,16 @@ function boot() {
     if (barGrip.getAttribute("aria-expanded") === "true") closeDrawer();
     else openDrawer();
   });
-  // The drawer's own Trakks row covers the bar, so a click there closes it too.
-  drawer.querySelector(".drawer-top").addEventListener("click", closeDrawer);
+  // The drawer's foot stands in for the bar, so a click there closes it.
+  drawer.querySelector(".drawer-foot").addEventListener("click", closeDrawer);
   drawer.querySelector(".drawer-grip").addEventListener("click", closeDrawer);
   scrim.addEventListener("click", closeDrawer);
 
-  // Pull the drawer down from the bar; it follows the finger.
+  // Pull the drawer down from the bar: the foot takes the bar's place and
+  // follows the finger.
   bar.addEventListener("touchstart", (event) => {
     if (event.touches.length !== 1 || !drawer.hidden) return;
-    pull = { y: event.touches[0].clientY, active: false, height: 0 };
+    pull = { y: event.touches[0].clientY, active: false, closed: 0 };
   }, { passive: true });
   bar.addEventListener("touchmove", (event) => {
     if (!pull) return;
@@ -817,40 +839,36 @@ function boot() {
       if (dy < 8) return;
       pull.active = true;
       pull.y = event.touches[0].clientY;
-      closeStory();
-      drawer.hidden = false;
-      scrim.hidden = false;
-      document.documentElement.classList.add("drawer-open");
-      pull.height = drawer.offsetHeight;
+      pull.closed = takeOut();
     }
     if (event.cancelable) event.preventDefault();
-    const offset = Math.min(0, event.touches[0].clientY - pull.y - pull.height);
-    drawer.style.transform = `translateY(${offset}px)`;
-    scrim.style.opacity = String(1 + offset / pull.height);
+    placeDrawer(Math.min(0, pull.closed + event.touches[0].clientY - pull.y), pull.closed);
   }, { passive: false });
   const endPull = () => {
     if (!pull) return;
-    const { active, height } = pull;
+    const { active, closed } = pull;
     pull = null;
     if (!active) return;
     // Past a third of the way it opens; otherwise it goes back.
-    settleDrawer(drawerOffset() > -height * 2 / 3);
+    settleDrawer(drawerOffset() > closed * 2 / 3);
   };
   bar.addEventListener("touchend", endPull);
   bar.addEventListener("touchcancel", endPull);
 
-  // Swipe the drawer up to close it, once its list is scrolled to the end.
+  // Push the drawer back up by its foot, or by the list once it is scrolled
+  // to the end.
   let push = null;
   drawer.addEventListener("touchstart", (event) => {
-    if (event.touches.length !== 1) return;
-    push = { y: event.touches[0].clientY, x: event.touches[0].clientX, active: false };
+    if (event.touches.length !== 1 || drawer.hidden) return;
+    push = { y: event.touches[0].clientY, x: event.touches[0].clientX, active: false, closed: 0,
+      foot: Boolean(event.target.closest(".drawer-foot, .drawer-grip")) };
   }, { passive: true });
   drawer.addEventListener("touchmove", (event) => {
     if (!push) return;
     const dy = event.touches[0].clientY - push.y;
     const dx = event.touches[0].clientX - push.x;
     if (!push.active) {
-      const atEnd = drawerList.scrollTop + drawerList.clientHeight >= drawerList.scrollHeight - 1;
+      const atEnd = push.foot || drawerList.scrollTop + drawerList.clientHeight >= drawerList.scrollHeight - 1;
       if (!atEnd || dy > 0 || Math.abs(dx) > Math.abs(dy)) {
         if (Math.abs(dy) > 8 || Math.abs(dx) > 8) push = null;
         return;
@@ -858,11 +876,14 @@ function boot() {
       if (dy > -8) return;
       push.active = true;
       push.y = event.touches[0].clientY;
+      push.closed = closedOffset();
+      drawerMoves += 1;
+      drawer.getAnimations().forEach((animation) => animation.cancel());
+      scrim.getAnimations().forEach((animation) => animation.cancel());
+      drawer.classList.add("pulling");
     }
     if (event.cancelable) event.preventDefault();
-    const offset = Math.min(0, event.touches[0].clientY - push.y);
-    drawer.style.transform = `translateY(${offset}px)`;
-    scrim.style.opacity = String(1 + offset / drawer.offsetHeight);
+    placeDrawer(Math.max(push.closed, Math.min(0, event.touches[0].clientY - push.y)), push.closed);
   }, { passive: false });
   const endPush = () => {
     if (!push) return;
@@ -929,9 +950,11 @@ function boot() {
     }
     document.body.dataset.artist = filter || "";
     document.title = artist ? `${artist.name} – Trakks` : homeTitle;
-    bar.querySelector(".bar-count").hidden = Boolean(artist);
-    barArtist.hidden = !artist;
-    barArtist.textContent = artist?.name || "";
+    for (const count of document.querySelectorAll(".bar-count")) count.hidden = Boolean(artist);
+    for (const name of document.querySelectorAll(".bar-artist")) {
+      name.hidden = !artist;
+      name.textContent = artist?.name || "";
+    }
     for (const head of document.querySelectorAll(".artist-head")) {
       const show = head.dataset.artist === filter;
       if (show && head.hidden && !reducedMotion.matches) {

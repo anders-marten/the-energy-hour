@@ -391,13 +391,15 @@ export async function renderDirectoryPage(artists, slug = null) {
     body { margin: 0; }
     a { color: inherit; }
     :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-    /* The Trakks bar. The artist drawer hides behind it: a tap on the bar or
-       a pull down opens it, which the grip line under the bar hints at. */
+    /* The Trakks bar. It is the bottom edge of the artist drawer, which hides
+       above the screen: a tap on the bar or a pull down opens it, which the
+       grip line under the bar hints at. */
+    :root { --bar-bg: rgb(0 0 0 / 72%); --bar-radius: 0 0 20px 20px; }
     .bar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 1rem;
       min-height: 54px; padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left));
-      border-bottom: 1px solid rgb(255 255 255 / 14%); border-radius: 0 0 20px 20px; cursor: pointer; touch-action: none; user-select: none;
-      background: rgb(0 0 0 / 72%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-    .bar .wordmark { font-size: 1.85rem; }
+      border-bottom: 1px solid rgb(255 255 255 / 14%); border-radius: var(--bar-radius); cursor: pointer; touch-action: none; user-select: none;
+      background: var(--bar-bg); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+    .bar .wordmark, .drawer-foot .wordmark { font-size: 1.85rem; }
     .bar-count { margin: 0; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
     /* On an artist's page the bar names the artist; the way back to all
        artists is in the drawer. */
@@ -406,24 +408,34 @@ export async function renderDirectoryPage(artists, slug = null) {
     .bar-artist[hidden], .bar-count[hidden] { display: none; }
     .bar-grip, .drawer-grip { position: absolute; left: 50%; bottom: 0; width: 88px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; transform: translateX(-50%); }
     .bar-grip::before, .drawer-grip::before { content: ""; position: absolute; left: 24px; bottom: 6px; width: 40px; height: 4px; border-radius: 2px; background: rgb(255 255 255 / 40%); }
-    /* The artist drawer, pulled down over the bar. */
+    /* The artist drawer. Its foot is a copy of the bar: while the drawer is
+       out, the foot takes the bar's place and moves down with the finger, the
+       list coming into view above it. Closed, it waits with the foot exactly
+       over the bar. Its surface turns from the bar's see-through black to
+       solid as it opens (--shade). */
     .drawer-scrim { position: fixed; inset: 0; z-index: 7; background: rgb(0 0 0 / 55%); }
     .drawer { position: fixed; z-index: 8; top: 0; left: 0; right: 0; max-width: 640px; max-height: 84dvh; margin: 0 auto; box-sizing: border-box;
-      display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); background: #1c1921;
-      border: 1px solid rgb(255 255 255 / 12%); border-top: 0; border-radius: 0 0 24px 24px; box-shadow: 0 24px 48px -12px #000; touch-action: pan-y; }
+      display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); background: var(--bar-bg);
+      -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgb(255 255 255 / 14%); border-radius: var(--bar-radius); box-shadow: 0 24px 48px -12px rgb(0 0 0 / calc(var(--shade, 1) * 100%)); touch-action: pan-y; }
+    .drawer::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: #1c1921; opacity: var(--shade, 1); transition: opacity .3s; }
+    .drawer.pulling::before { transition: none; }
     .drawer[hidden], .drawer-scrim[hidden] { display: none; }
+    html.drawer-open .bar { visibility: hidden; }
     /* On a wide screen the bar is the folded drawer: a tab as wide as the
        player panel, hanging from the top edge. */
     @media (min-width: 700px) {
-      .bar { max-width: 640px; margin: 0 auto; box-sizing: border-box; border: 1px solid rgb(255 255 255 / 12%); border-top: 0;
-        border-radius: 0 0 24px 24px; background: rgb(28 25 33 / 88%); box-shadow: 0 14px 32px -14px #000; }
+      :root { --bar-bg: rgb(28 25 33 / 88%); --bar-radius: 0 0 24px 24px; }
+      .bar, .drawer { max-width: 640px; margin: 0 auto; box-sizing: border-box; border: 1px solid rgb(255 255 255 / 12%); border-top: 0; }
+      .bar { box-shadow: 0 14px 32px -14px #000; }
     }
-    @media (max-width: 640px) { .drawer { border-left: 0; border-right: 0; } }
-    .drawer-top { cursor: pointer; user-select: none; display: flex; align-items: center; justify-content: space-between; min-height: 54px; padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
-    .drawer-top .wordmark { font-size: 1.85rem; }
-    .drawer-count { font-size: .75rem; color: var(--muted); }
-    .drawer-label { display: flex; justify-content: space-between; margin: 4px 0 6px; padding: 0 16px; color: var(--muted); font-size: .65rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
-    .drawer-list { list-style: none; margin: 0; padding: 0 10px 30px; overflow-y: auto; overscroll-behavior: contain; }
+    .drawer-foot { flex: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 54px; user-select: none;
+      padding: 0 max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left)); }
+    /* On a wide screen the bar counts its padding and edge in its 54px; so
+       does the foot. */
+    @media (min-width: 700px) { .drawer-foot { min-height: 47px; } }
+    .drawer-label { display: flex; justify-content: space-between; margin: 14px 0 6px; padding: 0 16px; color: var(--muted); font-size: .65rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+    .drawer-list { list-style: none; margin: 0; padding: 0 10px 10px; overflow-y: auto; overscroll-behavior: contain; }
     .drawer-list li + li { border-top: 1px solid rgb(255 255 255 / 7%); }
     .drawer-list li[hidden] { display: none; }
     .drawer-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) 18px; gap: 14px; align-items: center; padding: 12px 8px; border-radius: 14px; text-decoration: none; }
@@ -677,12 +689,12 @@ export async function renderDirectoryPage(artists, slug = null) {
   </header>
   <div class="drawer-scrim" hidden></div>
   <nav class="drawer" id="artist-drawer" aria-label="Artister" hidden>
-    <div class="drawer-top"><span class="wordmark" aria-hidden="true">${WORDMARK}</span><span class="drawer-count">${escape(totals)}</span></div>
     <p class="drawer-label"><span>Artister</span><span>Senast släppt först</span></p>
     <ul class="drawer-list">
       <li class="drawer-home"${hidden(current)}><a class="drawer-row" href="/" data-artist=""><span class="stack stack-mark"><span class="wordmark">${WORDMARK}</span></span><span class="drawer-text"><b>Alla artister</b><span class="drawer-sub">${escape(totals)}</span></span><span class="drawer-go" aria-hidden="true"></span></a></li>
       ${drawerRows}
     </ul>
+    <div class="drawer-foot" aria-hidden="true"><span class="wordmark">${WORDMARK}</span><span class="bar-count"${hidden(!current)}>${escape(totals)}</span><span class="bar-artist"${hidden(current)}>${escape(current?.name || "")}</span></div>
     <button class="drawer-grip" type="button" aria-label="Stäng artister"></button>
   </nav>
   <main>
