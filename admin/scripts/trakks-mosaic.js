@@ -1142,6 +1142,10 @@ function boot() {
   // A first click on a cover plays it and unfolds it; a second click on the
   // unfolded cover turns it over to its story. While a story is showing, a
   // click on another cover plays that one and shows its story instead.
+  // The cover the page opens on is unfolded before it has played; it too
+  // plays on the first click.
+  let begun = null;
+  audio.addEventListener("play", () => { begun = current?.id ?? null; });
   root.addEventListener("click", (event) => {
     if (event.target.closest(".discover")) {
       openStory();
@@ -1158,7 +1162,8 @@ function boot() {
     }
     if (event.target.closest(".back, a, button, input") || String(getSelection?.() || "")) return;
     if (current && track.id === current.id) {
-      if (!storyOpen && (track.story || track.lyrics)) openStory();
+      if (begun !== track.id) toggle(track);
+      else if (!storyOpen && (track.story || track.lyrics)) openStory();
       return;
     }
     start(track, true, true);
