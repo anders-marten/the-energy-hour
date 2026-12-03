@@ -670,6 +670,9 @@ export async function renderDirectoryPage(artists, slug = null) {
     .player-seek::-webkit-slider-thumb, .seek::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: #fff; }
     .player-seek::-moz-range-thumb, .seek::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; }
     .player-seek:disabled, .seek:disabled { cursor: default; opacity: .45; }
+    /* On a touch screen the panel's bar leaves touches to the script, which
+       tells a seek from a swipe up to the story. */
+    @media (pointer: coarse) { .player-seek { pointer-events: none; } }
     .player-seek:disabled::-webkit-slider-thumb, .seek:disabled::-webkit-slider-thumb { visibility: hidden; }
     .player-seek:disabled::-moz-range-thumb, .seek:disabled::-moz-range-thumb { visibility: hidden; }
     .has-wave .player-seek::-webkit-slider-runnable-track, .has-wave .seek::-webkit-slider-runnable-track { background: transparent; }

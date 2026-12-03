@@ -680,14 +680,13 @@ function boot() {
     if (!drawer.hidden) closeDrawer();
     else closeStory();
   });
-  // Phone: a swipe up on the panel, or on the sheet's top peeking out from
-  // behind it, opens the story; so does a tap on that top. The seek bar
-  // keeps its own drags.
+  // Phone: a swipe up on the panel (its seek bar included), or on the
+  // sheet's top peeking out from behind it, opens the story; so does a tap
+  // on that top.
   let lift = null;
   peek.addEventListener("click", openStory);
   const startLift = (event) => {
-    if (wide.matches || storyOpen || event.touches.length !== 1 || !player.classList.contains("has-story")
-      || event.target.closest(".player-seek")) return;
+    if (wide.matches || storyOpen || event.touches.length !== 1 || !player.classList.contains("has-story")) return;
     lift = { y: event.touches[0].clientY, x: event.touches[0].clientX };
   };
   const moveLift = (event) => {
@@ -711,6 +710,49 @@ function boot() {
     node.addEventListener("touchend", endLift);
     node.addEventListener("touchcancel", endLift);
   }
+
+  // Touch on the panel's seek bar is read here, not by the bar itself (it
+  // ignores touches, see the CSS), so that a swipe up from it can open the
+  // story: a sideways drag seeks, a tap jumps to where it lands, and an
+  // upward swipe is left to the panel.
+  const panelSeek = $(".player-seek");
+  let scrub = null;
+  const scrubTo = (x, type) => {
+    const box = panelSeek.getBoundingClientRect();
+    const share = Math.min(1, Math.max(0, (x - box.left) / box.width));
+    panelSeek.value = String(share * Number(panelSeek.max));
+    panelSeek.dispatchEvent(new Event(type, { bubbles: true }));
+  };
+  panelSeek.parentElement.addEventListener("touchstart", (event) => {
+    scrub = event.touches.length === 1 && !panelSeek.disabled
+      ? { x: event.touches[0].clientX, y: event.touches[0].clientY, seeking: false } : null;
+  }, { passive: true });
+  panelSeek.parentElement.addEventListener("touchmove", (event) => {
+    if (!scrub) return;
+    const x = event.touches[0].clientX;
+    if (!scrub.seeking) {
+      const dx = Math.abs(x - scrub.x);
+      const dy = Math.abs(event.touches[0].clientY - scrub.y);
+      if (dx < 8 && dy < 8) return;
+      if (dy > dx) {
+        scrub = null;
+        return;
+      }
+      scrub.seeking = true;
+    }
+    if (event.cancelable) event.preventDefault();
+    scrubTo(x, "input");
+  }, { passive: false });
+  panelSeek.parentElement.addEventListener("touchend", (event) => {
+    if (!scrub) return;
+    scrub = null;
+    scrubTo(event.changedTouches[0].clientX, "input");
+    scrubTo(event.changedTouches[0].clientX, "change");
+  });
+  panelSeek.parentElement.addEventListener("touchcancel", () => {
+    if (scrub?.seeking) panelSeek.dispatchEvent(new Event("change", { bubbles: true }));
+    scrub = null;
+  });
 
   $(".player-now").addEventListener("click", (event) => {
     // The panel's title opens and closes the story, like on the artist pages;
