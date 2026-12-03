@@ -292,6 +292,7 @@ export async function renderDirectoryPage(artists, slug = null) {
     about: firstParagraph({ ...artist }).slice(0, 600)
   }));
   const totals = `${count(tracks.length, "spår", "spår")} · ${count(artists.length, "artist", "artister")}`;
+  const everyone = `Alla ${count(artists.length, "artist", "artister")}`;
   const url = current ? absolute(current.href) : SITE;
   const description = current ? artistDescription(current) : homeDescription(artists);
   const title = current ? `${current.name} – Trakks` : HOME_TITLE;
@@ -404,10 +405,8 @@ export async function renderDirectoryPage(artists, slug = null) {
        start, an artist's page to all artists. A pull from it still opens
        the drawer. */
     .bar-home { color: inherit; text-decoration: none; }
-    .bar-count { margin: 0; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-    /* On an artist's page the bar names the artist; the way back to all
-       artists is in the drawer. */
-    .bar-artist { min-width: 0; margin: 0; color: #ffa733; font: 750 1rem/1.2 var(--display); letter-spacing: -.01em;
+    /* The bar names the artist shown, or all of them on the homepage. */
+    .bar-artist, .bar-count { min-width: 0; margin: 0; color: #ffa733; font: 750 1rem/1.2 var(--display); letter-spacing: -.01em;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .bar-artist[hidden], .bar-count[hidden] { display: none; }
     .bar-grip, .drawer-grip { position: absolute; left: 50%; bottom: 0; width: 88px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; transform: translateX(-50%); }
@@ -699,7 +698,7 @@ export async function renderDirectoryPage(artists, slug = null) {
 <body data-artist="${escape(current?.slug || "")}" data-home-title="${escape(HOME_TITLE)}">
   <header class="bar">
     <a class="bar-home" href="/" aria-label="Trakks, alla artister"><${current ? "p" : "h1"} class="wordmark">${WORDMARK}</${current ? "p" : "h1"}></a>
-    <p class="bar-count"${hidden(!current)}>${escape(totals)}</p>
+    <p class="bar-count"${hidden(!current)}>${escape(everyone)}</p>
     <p class="bar-artist"${hidden(current)}>${escape(current?.name || "")}</p>
     <button class="bar-grip" type="button" aria-controls="artist-drawer" aria-expanded="false" aria-label="Visa artister"></button>
   </header>
@@ -709,7 +708,7 @@ export async function renderDirectoryPage(artists, slug = null) {
     <ul class="drawer-list">
       ${drawerRows}
     </ul>
-    <div class="drawer-foot"><span class="wordmark" aria-hidden="true">${WORDMARK}</span><span class="drawer-end"><span class="bar-count" aria-hidden="true"${hidden(!current)}>${escape(totals)}</span><span class="bar-artist" aria-hidden="true"${hidden(current)}>${escape(current?.name || "")}</span><a class="drawer-all" href="/">Alla artister<span class="drawer-go" aria-hidden="true"></span></a></span></div>
+    <div class="drawer-foot"><span class="wordmark" aria-hidden="true">${WORDMARK}</span><span class="drawer-end"><span class="bar-count" aria-hidden="true"${hidden(!current)}>${escape(everyone)}</span><span class="bar-artist" aria-hidden="true"${hidden(current)}>${escape(current?.name || "")}</span><a class="drawer-all" href="/">Alla artister<span class="drawer-go" aria-hidden="true"></span></a></span></div>
     <button class="drawer-grip" type="button" aria-label="Stäng artister"></button>
   </nav>
   <main>
