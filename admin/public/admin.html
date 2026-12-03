@@ -156,6 +156,7 @@
     #artist-dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 18px; color: var(--text); background: var(--field); }
     #artist-dialog::backdrop { background: rgb(0 0 0 / 65%); }
     #artist-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    #artist-delete { margin-right: auto; }
     #artist-error, #publish-error, .field-problem { color: var(--bad); }
     #publish-dialog { width: min(440px, calc(100% - 24px)); padding: 18px; color: var(--text); background: var(--field); }
     #publish-dialog::backdrop { background: rgb(0 0 0 / 65%); }
@@ -422,6 +423,7 @@
       </div>
       <p id="artist-error" role="alert" hidden></p>
       <footer>
+        <button id="artist-delete" class="btn btn-danger" type="button" hidden>Ta bort artisten…</button>
         <button id="artist-cancel" class="btn" type="button">Avbryt</button>
         <button id="artist-save" class="btn btn-primary" type="submit">Spara</button>
       </footer>
@@ -712,7 +714,8 @@
         const data = await api("/api/artists");
         if (request !== artistListRequest) return;
         artists = data.artists;
-        if (selectedArtist) selectedArtist = artists.find((artist) => artist.id === selectedArtist.id) || selectedArtist;
+        selectedArtist = artists.find((artist) => artist.id === selectedArtist?.id)
+          || artists.find((artist) => artist.slug === "the-energy-hour") || artists[0] || null;
         renderArtistOptions();
         renderArtistList();
       } catch (error) {
@@ -899,6 +902,7 @@
         checkArtistNames();
         showAccent();
         artistError.hidden = true;
+        artistDeleteButton.hidden = !artistId;
         artistDialog.showModal();
       } catch (error) {
         setMessage(error.message, true);
@@ -908,6 +912,49 @@
     }
 
     artistCancelButton.addEventListener("click", () => artistDialog.close());
+
+    // The same rule as the server's artistDeletionRefusal() (service.js),
+    // said before the confirmation rather than after it.
+    function artistDeletionRefusal(artist) {
+      if (artist.slug === "the-energy-hour") return `${artist.name} kan inte tas bort.`;
+      if (artist.build_enabled) return `${artist.name} är publicerad på trakks.org, eller på väg dit, och kan inte tas bort här.`;
+      if (artist.track_count) return `Ta bort ${artist.name}s ${artist.track_count === 1 ? "låt" : `${artist.track_count} låtar`} först.`;
+      return null;
+    }
+
+    const artistDeleteButton = $("#artist-delete");
+    artistDeleteButton.addEventListener("click", async () => {
+      const artist = artists.find((entry) => entry.id === editingArtistId);
+      if (!artist || savingArtist) return;
+      const refusal = artistDeletionRefusal(artist);
+      if (refusal) {
+        artistError.textContent = refusal;
+        artistError.hidden = false;
+        return;
+      }
+      if (!confirm(`Ta bort ${artist.name} permanent? Detta kan inte ångras.`)) return;
+      const typedName = prompt(`Skriv exakt "${artist.name}" för att bekräfta borttagningen.`);
+      if (typedName !== artist.name) {
+        artistError.textContent = "Borttagningen avbröts. Namnet matchade inte.";
+        artistError.hidden = false;
+        return;
+      }
+      savingArtist = true;
+      artistDeleteButton.disabled = artistSaveButton.disabled = artistCancelButton.disabled = true;
+      try {
+        await api(`/api/artists/${encodeURIComponent(artist.id)}`, { method: "DELETE" });
+        artistDialog.close();
+        if (selectedArtist?.id === artist.id) selectedArtist = null;
+        setMessage(`${artist.name} togs bort.`);
+        await loadArtists();
+      } catch (error) {
+        artistError.textContent = error.message;
+        artistError.hidden = false;
+      } finally {
+        savingArtist = false;
+        artistDeleteButton.disabled = artistSaveButton.disabled = artistCancelButton.disabled = false;
+      }
+    });
 
     // The same rule as the server's slugify() (admin/src/service.js), cut to
     // the 63 characters a slug or subdomain may have.

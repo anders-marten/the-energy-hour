@@ -337,6 +337,15 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     );
     assert.deepEqual(audit.map(({ action }) => action), ["publish-artist"]);
     await request("PUT", profilePath, { body: { ...edited, build_enabled: false } });
+
+    // Only an unpublished artist without tracks can be deleted, and only by
+    // a superadmin.
+    await request("DELETE", "/api/artists/" + emptyArtistId, { cookie: artistUser.cookie, status: 403 });
+    assert.match((await request("DELETE", profilePath, { status: 409 })).error, /låt först/);
+    assert.match((await request("DELETE", "/api/artists/" + THE_ENERGY_HOUR, { status: 409 })).error, /kan inte tas bort/);
+    await request("DELETE", "/api/artists/" + emptyArtistId);
+    assert.equal(await listedArtist(emptyArtistId), undefined);
+    await request("DELETE", "/api/artists/" + emptyArtistId, { status: 404 });
     assert.deepEqual(pushTargets(), beforeActivation);
     assert.deepEqual(onboardingTargets(), beforeOnboarding);
     assert.deepEqual(policySlugs(), beforePolicy);

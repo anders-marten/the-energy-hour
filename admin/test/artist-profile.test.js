@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { validateArtistProfile, RESERVED_ARTIST_NAMES, RESERVED_ARTIST_PREFIXES } from "../src/artist-profile.js";
-import { artistPublication } from "../src/service.js";
+import { artistPublication, artistDeletionRefusal } from "../src/service.js";
 
 const profile = (fields) => ({ name: "Funkmå", slug: "funkma", ...fields });
 
@@ -44,4 +44,21 @@ test("an artist is published from the artist list with a confirmation, not a che
   assert.doesNotMatch(html, /name="build_enabled"/);
   assert.match(html, /<dialog id="publish-dialog"/);
   assert.match(html, /\/api\/artists\/\$\{encodeURIComponent\(publishingArtist\.id\)\}\/publish/);
+});
+
+test("only an unpublished artist without tracks can be deleted, and the dialog says why first", async () => {
+  const artist = { slug: "funkma", name: "Funkmå", build_enabled: false, track_count: 0 };
+  assert.equal(artistDeletionRefusal(artist), null);
+  assert.match(artistDeletionRefusal({ ...artist, slug: "the-energy-hour" }), /kan inte tas bort/);
+  assert.match(artistDeletionRefusal({ ...artist, build_enabled: true }), /publicerad på trakks.org/);
+  assert.equal(artistDeletionRefusal({ ...artist, track_count: 1 }), "Ta bort Funkmås låt först.");
+  assert.equal(artistDeletionRefusal({ ...artist, track_count: 3 }), "Ta bort Funkmås 3 låtar först.");
+
+  const html = await readFile(new URL("../public/admin.html", import.meta.url), "utf8");
+  const source = html.match(/function artistDeletionRefusal\(artist\) \{[\s\S]*?\n    \}/)[0];
+  const clientRefusal = new Function(`${source}; return artistDeletionRefusal;`)();
+  for (const variant of [artist, { ...artist, slug: "the-energy-hour" }, { ...artist, build_enabled: true },
+    { ...artist, track_count: 1 }, { ...artist, track_count: 3 }]) {
+    assert.equal(clientRefusal(variant), artistDeletionRefusal(variant));
+  }
 });

@@ -6,7 +6,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   MAX_BODY_BYTES, createSession, verifySession, validateTrackUpdate, randomChallengeCode, challengeHash,
   ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer,
-  securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES, artistPublication
+  securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES, artistPublication, artistDeletionRefusal
 } from "./service.js";
 import { verifyPassphrase } from "./passphrase.js";
 import { validateArtistProfile } from "./artist-profile.js";
@@ -284,6 +284,36 @@ async function readPublicationMarker(trakksUrl) {
   } catch (error) {
     return { error: error.message };
   }
+}
+
+// Deletes an artist from the admin. Only one that has never been put on
+// trakks.org and has no tracks left, so nothing published or uploaded is
+// orphaned: tracks are deleted one by one first, with their media.
+async function deleteArtist(artistId, user) {
+  if (user.role !== "superadmin") return json(403, { error: "Bara superadmin kan ta bort artister." });
+  if (!UUID_PATTERN.test(artistId)) return json(404, { error: "Artisten finns inte." });
+  const { rows: [artist] } = await getPool().query(
+    "SELECT a.slug, a.name, a.build_enabled, (SELECT count(*)::int FROM energy_hour.track t WHERE t.artist_id=a.id) AS track_count " +
+    "FROM energy_hour.artist a WHERE a.id=$1", [artistId]
+  );
+  if (!artist) return json(404, { error: "Artisten finns inte." });
+  const refusal = artistDeletionRefusal(artist);
+  if (refusal) return json(409, { error: refusal });
+  try {
+    const { rowCount } = await getPool().query(
+      "DELETE FROM energy_hour.artist a WHERE a.id=$1 AND NOT a.build_enabled " +
+      "AND NOT EXISTS (SELECT 1 FROM energy_hour.track t WHERE t.artist_id=a.id)", [artistId]
+    );
+    if (!rowCount) return json(409, { error: "Artisten ändrades medan den togs bort. Försök igen." });
+  } catch (error) {
+    if (error.code === "23503") return json(409, { error: "Ta bort artistens låtar först." });
+    throw error;
+  }
+  await getPool().query(
+    "INSERT INTO energy_hour.admin_audit(id,action,artist_id) VALUES($1,'delete-artist',$2)",
+    [randomUUID(), artistId]
+  );
+  return json(200, { ok: true });
 }
 
 // Turns on an artist's site build, which puts the artist on trakks.org
@@ -914,6 +944,7 @@ async function route(event) {
   if (method === "POST" && path === "/api/artists") return manageArtist(event, method, null, user);
   const artistMatch = path.match(/^\/api\/artists\/([^/]+)$/);
   if (artistMatch && (method === "GET" || method === "PUT")) return manageArtist(event, method, artistMatch[1], user);
+  if (artistMatch && method === "DELETE") return deleteArtist(artistMatch[1], user);
   const publishMatch = path.match(/^\/api\/artists\/([^/]+)\/publish$/);
   if (publishMatch && method === "POST") return publishArtist(publishMatch[1], user);
   const trackRoute = path.match(/^\/api\/tracks(?:\/([^/]+)(?:\/(submit|upload-url|uploaded|uploads\/([^/]+)\/validate))?)?$/);

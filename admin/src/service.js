@@ -27,6 +27,16 @@ export class ValidationError extends Error {}
 // trakks.org serves the artist's publication marker (the same check as
 // build-trakks-directory.js), "publishing" until then, and "unknown" when
 // the marker could not be read.
+// Why an artist cannot be deleted from the admin, or null when it can:
+// The Energy Hour never, a published artist not until unpublishing exists,
+// and any artist only once its tracks are gone.
+export function artistDeletionRefusal({ slug, name, build_enabled: buildEnabled, track_count: trackCount }) {
+  if (slug === "the-energy-hour") return `${name} kan inte tas bort.`;
+  if (buildEnabled) return `${name} är publicerad på trakks.org, eller på väg dit, och kan inte tas bort här.`;
+  if (trackCount) return `Ta bort ${name}s ${trackCount === 1 ? "låt" : `${trackCount} låtar`} först.`;
+  return null;
+}
+
 export function artistPublication(buildEnabled, marker) {
   if (!buildEnabled) return "saved";
   if (!marker || marker.error) return "unknown";
