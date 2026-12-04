@@ -8,8 +8,11 @@ import {
   ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer,
   securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES, artistPublication, artistDeletionRefusal
 } from "./service.js";
-import { verifyPassphrase } from "./passphrase.js";
+import { verifyPassphrase, hashPassphrase } from "./passphrase.js";
 import { validateArtistProfile } from "./artist-profile.js";
+import {
+  validateInvite, validateSignup, effectiveRole, artistSlotsLeft, inviteResendWait, normalizeEmail, INVITE_RESEND_SECONDS
+} from "./workspace.js";
 
 const { LEGACY_ARTIST, playlistKey, playlistLock, lyricsLocation, writePlaylist } = await import(
   existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
@@ -113,6 +116,39 @@ async function sendEmail(email, code) {
     console.log(`[local dev] sign-in code for ${email}: ${code}`);
     return;
   }
+  await sendMail(email, {
+    subject: "The Energy Hour admin code",
+    text: `Your sign-in code is ${code}. It expires in 10 minutes.`,
+    html: `<p>Your sign-in code is <strong>${code}</strong>. It expires in 10 minutes.</p>`
+  });
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+
+// The invitation names the workspace and the role, and says how to get in:
+// sign up in the admin with this address (or sign in, for an account that
+// already exists). It is bound to the address, so there is no link token.
+async function sendInviteEmail(email, workspaceName, role, inviterEmail) {
+  const adminOrigin = process.env.ADMIN_ORIGIN || "https://admin.the-energy-hour.com";
+  const roleName = role === "owner" ? "ägare" : "redaktör";
+  if (process.env.ADMIN_LOCAL_DEV && !process.env.ADMIN_TEM_SECRET_KEY) {
+    console.log(`[local dev] invitation for ${email} to ${workspaceName} as ${roleName}`);
+    return;
+  }
+  const lines = [
+    `${inviterEmail} har bjudit in dig till ${workspaceName} i Trakks admin som ${roleName}.`,
+    `Öppna ${adminOrigin} och välj Skapa konto med den här e-postadressen. Har du redan ett konto loggar du in som vanligt.`
+  ];
+  await sendMail(email, {
+    subject: `Inbjudan till ${workspaceName} i Trakks admin`,
+    text: lines.join("\n\n"),
+    html: lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("")
+  });
+}
+
+async function sendMail(email, { subject, text, html }) {
   const projectId = required("ADMIN_TEM_PROJECT_ID");
   const secret = required("ADMIN_TEM_SECRET_KEY");
   const from = required("ADMIN_TEM_FROM");
@@ -124,9 +160,7 @@ async function sendEmail(email, code) {
       project_id: projectId,
       from: { name: "The Energy Hour", email: from },
       to: [{ name: email, email }],
-      subject: "The Energy Hour admin code",
-      text: `Your sign-in code is ${code}. It expires in 10 minutes.`,
-      html: `<p>Your sign-in code is <strong>${code}</strong>. It expires in 10 minutes.</p>`
+      subject, text, html
     }),
     signal: AbortSignal.timeout(15000)
   });
@@ -216,13 +250,180 @@ async function loginVerify(event) {
       : json(401, { error: "Sign-in challenge expired." });
   }
   if (!challenge.consumed_at) return json(401, { error: "Sign-in denied." });
-  const session = createSession(secret, challenge.user_id);
+  return json(200, { ok: true }, { "Set-Cookie": sessionCookie(challenge.user_id) });
+}
+
+function sessionCookie(userId) {
+  const session = createSession(required("ADMIN_SESSION_SECRET"), userId);
   // Secure requires HTTPS; serve-local.js runs over plain HTTP, so browsers
   // would otherwise refuse to store the cookie there.
   const secure = process.env.ADMIN_LOCAL_DEV ? "" : " Secure;";
-  return json(200, { ok: true }, {
-    "Set-Cookie": `the_energy_hour_admin=${encodeURIComponent(session)};${secure} HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`
-  });
+  return `the_energy_hour_admin=${encodeURIComponent(session)};${secure} HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`;
+}
+
+// Someone with a pending invitation creates an account with the invited
+// address and a passphrase of their own, and is signed in at once. There is
+// no emailed code: a deliberate shortcut while Trakks admin is a prototype
+// (the address is not proven). Failed attempts count toward the same
+// throttle as sign-in.
+async function signup(event) {
+  const bytes = decodeBody(event);
+  if (bytes.length > MAX_BODY_BYTES) return json(413, { error: "Request too large." });
+  let input;
+  try { input = JSON.parse(bytes.toString("utf8")); } catch { return json(400, { error: "Invalid JSON." }); }
+  let email, passphrase;
+  try { ({ email, passphrase } = validateSignup(input)); } catch (error) { return json(400, { error: error.message }); }
+
+  const emailHash = createHash("sha256").update(email).digest("hex");
+  const hash = await hashPassphrase(passphrase);
+  const userId = randomUUID();
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(132, hashtext($1))", [emailHash]);
+    const { rows: [{ failures }] } = await client.query(
+      "SELECT count(*)::int AS failures FROM energy_hour.admin_audit " +
+      "WHERE action='login-denied' AND login_email_hash=$1 AND created_at > now() - make_interval(mins => $2)",
+      [emailHash, LOGIN_FAILURE_WINDOW_MINUTES]
+    );
+    if (loginThrottled(failures)) {
+      await client.query("ROLLBACK");
+      return json(429, { error: "För många försök. Försök igen senare." }, { "Retry-After": String(LOGIN_FAILURE_WINDOW_MINUTES * 60) });
+    }
+    const { rows: [existing] } = await client.query("SELECT 1 FROM energy_hour.admin_user WHERE email=$1", [email]);
+    const { rows: [invite] } = await client.query("SELECT 1 FROM energy_hour.workspace_invite WHERE email=$1 LIMIT 1", [email]);
+    if (existing || !invite) {
+      await client.query(
+        "INSERT INTO energy_hour.admin_audit(id,action,login_email_hash) VALUES($1,'login-denied',$2)",
+        [randomUUID(), emailHash]
+      );
+      await client.query("COMMIT");
+      return json(409, { error: existing
+        ? "Det finns redan ett konto med den adressen. Logga in i stället."
+        : "Det finns ingen väntande inbjudan till den adressen." });
+    }
+    await client.query(
+      "INSERT INTO energy_hour.admin_user(id,email,passphrase_hash,role) VALUES($1,$2,$3,'artist')",
+      [userId, email, hash]
+    );
+    await acceptInvites(client, { id: userId, email });
+    await client.query(
+      "INSERT INTO energy_hour.admin_audit(id,action,login_email_hash) VALUES($1,'signup',$2)",
+      [randomUUID(), emailHash]
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+  return json(201, { ok: true }, { "Set-Cookie": sessionCookie(userId) });
+}
+
+// Turns the pending invitations to the user's address into memberships.
+// An existing membership keeps its role.
+async function acceptInvites(db, user) {
+  await db.query(
+    "INSERT INTO energy_hour.workspace_member(workspace_id,user_id,role) " +
+    "SELECT workspace_id, $1, role FROM energy_hour.workspace_invite WHERE email=$2 ON CONFLICT DO NOTHING",
+    [user.id, normalizeEmail(user.email)]
+  );
+  await db.query("DELETE FROM energy_hour.workspace_invite WHERE email=$1", [normalizeEmail(user.email)]);
+}
+
+// The workspaces the user can open, with their role and how many artist
+// places are used. A superadmin sees every workspace.
+async function userWorkspaces(user, workspaceId = null) {
+  const { rows } = await getPool().query(`
+    SELECT w.id, w.name, w.artist_limit, m.role AS member_role,
+      (SELECT count(*)::int FROM energy_hour.artist a WHERE a.workspace_id=w.id) AS artist_count
+    FROM energy_hour.workspace w
+    LEFT JOIN energy_hour.workspace_member m ON m.workspace_id=w.id AND m.user_id=$1
+    WHERE ($2::boolean OR m.user_id IS NOT NULL) AND ($3::uuid IS NULL OR w.id=$3)
+    ORDER BY lower(w.name), w.id`, [user.id, user.role === "superadmin", workspaceId]);
+  return rows.map(({ member_role: memberRole, ...workspace }) => ({
+    ...workspace,
+    role: effectiveRole(user, memberRole),
+    superadmin: !memberRole && user.role === "superadmin",
+    slots_left: artistSlotsLeft(workspace.artist_limit, workspace.artist_count)
+  }));
+}
+
+async function findWorkspace(user, workspaceId) {
+  if (!UUID_PATTERN.test(workspaceId)) return null;
+  const [workspace] = await userWorkspaces(user, workspaceId);
+  return workspace || null;
+}
+
+async function listWorkspaces(user) {
+  // An invitation to an account that already exists is accepted the next
+  // time it opens the admin.
+  await acceptInvites(getPool(), user);
+  return json(200, { workspaces: await userWorkspaces(user) });
+}
+
+async function listMembers(workspace) {
+  if (workspace.role !== "owner") return json(403, { error: "Bara ägare kan se medlemmarna." });
+  const pool = getPool();
+  const [{ rows: members }, { rows: invites }] = await Promise.all([
+    pool.query(
+      "SELECT u.id, u.email, m.role FROM energy_hour.workspace_member m JOIN energy_hour.admin_user u ON u.id=m.user_id " +
+      "WHERE m.workspace_id=$1 ORDER BY (m.role='owner') DESC, lower(u.email)", [workspace.id]),
+    pool.query(
+      "SELECT i.id, i.email, i.role, i.sent_at, u.email AS invited_by FROM energy_hour.workspace_invite i " +
+      "LEFT JOIN energy_hour.admin_user u ON u.id=i.invited_by WHERE i.workspace_id=$1 ORDER BY i.created_at DESC", [workspace.id])
+  ]);
+  return json(200, { members, invites });
+}
+
+async function createInvite(event, workspace, user) {
+  if (workspace.role !== "owner") return json(403, { error: "Bara ägare kan bjuda in medlemmar." });
+  const bytes = decodeBody(event);
+  if (bytes.length > MAX_BODY_BYTES) return json(413, { error: "Request too large." });
+  let input;
+  try { input = JSON.parse(bytes.toString("utf8")); } catch { return json(400, { error: "Invalid JSON." }); }
+  let invite;
+  try { invite = validateInvite(input); } catch (error) { return json(400, { error: error.message }); }
+
+  const { rowCount: member } = await getPool().query(
+    "SELECT 1 FROM energy_hour.workspace_member m JOIN energy_hour.admin_user u ON u.id=m.user_id " +
+    "WHERE m.workspace_id=$1 AND u.email=$2", [workspace.id, invite.email]
+  );
+  if (member) return json(409, { error: `${invite.email} är redan medlem i ${workspace.name}.` });
+  const id = randomUUID();
+  const { rowCount } = await getPool().query(
+    "INSERT INTO energy_hour.workspace_invite(id,workspace_id,email,role,invited_by) VALUES($1,$2,$3,$4,$5) " +
+    "ON CONFLICT (workspace_id, email) DO NOTHING",
+    [id, workspace.id, invite.email, invite.role, user.id]
+  );
+  if (!rowCount) return json(409, { error: `${invite.email} har redan en väntande inbjudan. Använd Skicka igen.` });
+  await getPool().query(
+    "INSERT INTO energy_hour.admin_audit(id,action,login_email_hash) VALUES($1,'invite-member',$2)",
+    [randomUUID(), createHash("sha256").update(invite.email).digest("hex")]
+  );
+  await sendInviteEmail(invite.email, workspace.name, invite.role, user.email);
+  return json(201, { invite: { id, ...invite } });
+}
+
+async function resendInvite(workspace, inviteId, user) {
+  if (workspace.role !== "owner") return json(403, { error: "Bara ägare kan skicka inbjudningar." });
+  if (!UUID_PATTERN.test(inviteId)) return json(404, { error: "Inbjudan finns inte." });
+  const { rows: [invite] } = await getPool().query(
+    "SELECT email, role, sent_at FROM energy_hour.workspace_invite WHERE id=$1 AND workspace_id=$2", [inviteId, workspace.id]
+  );
+  if (!invite) return json(404, { error: "Inbjudan finns inte längre." });
+  const wait = inviteResendWait(invite.sent_at);
+  if (wait) return json(429, { error: `Inbjudan skickades nyss. Försök igen om ${wait} sekunder.` }, { "Retry-After": String(wait) });
+  // The same wait in the update itself, so two clicks send one email.
+  const { rows: [updated] } = await getPool().query(
+    "UPDATE energy_hour.workspace_invite SET sent_at=now() " +
+    "WHERE id=$1 AND sent_at <= now() - make_interval(secs => $2) RETURNING sent_at",
+    [inviteId, INVITE_RESEND_SECONDS]
+  );
+  if (!updated) return json(429, { error: "Inbjudan skickades nyss." });
+  await sendInviteEmail(invite.email, workspace.name, invite.role, user.email);
+  return json(200, { ok: true, sent_at: updated.sent_at });
 }
 
 function artistSiteUrl(artist) {
@@ -234,21 +435,32 @@ function artistSiteUrl(artist) {
   return ["http:", "https:"].includes(url.protocol) ? url.origin + url.pathname.replace(/\/+$/, "") : null;
 }
 
-async function accessibleArtists(user, artistId = null) {
+// The artists the user can work on: those in workspaces where they are a
+// member (any role), or every artist for a superadmin. Optionally one
+// artist, or one workspace's artists.
+async function accessibleArtists(user, { artistId = null, workspaceId = null } = {}) {
   const { rows } = await getPool().query(
-    "SELECT a.id, a.slug, a.name, a.subdomain, a.site_url FROM energy_hour.artist a " +
-    "WHERE ($1::uuid IS NULL OR a.id=$1) AND ($2::boolean OR EXISTS (" +
-    "SELECT 1 FROM energy_hour.admin_membership m WHERE m.user_id=$3 AND m.artist_id=a.id)) " +
+    "SELECT a.id, a.slug, a.name, a.subdomain, a.site_url, a.workspace_id FROM energy_hour.artist a " +
+    "WHERE ($1::uuid IS NULL OR a.id=$1) AND ($4::uuid IS NULL OR a.workspace_id=$4) AND ($2::boolean OR EXISTS (" +
+    "SELECT 1 FROM energy_hour.workspace_member m WHERE m.user_id=$3 AND m.workspace_id=a.workspace_id)) " +
     "ORDER BY a.name, a.id",
-    [artistId, user.role === "superadmin", user.id]
+    [artistId, user.role === "superadmin", user.id, workspaceId]
   );
   return rows;
 }
 
+// The workspace an artist belongs to, as the user sees it (with their
+// role), or null when the user cannot open the artist.
+async function artistWorkspace(user, artistId) {
+  if (!UUID_PATTERN.test(artistId)) return null;
+  const [artist] = await accessibleArtists(user, { artistId });
+  return artist ? findWorkspace(user, artist.workspace_id) : null;
+}
+
 // Each artist with what the admin's artist list shows: its tracks, the
 // newest published covers, and whether it is on trakks.org yet.
-async function listArtists(user) {
-  const artists = await accessibleArtists(user);
+async function listArtists(user, workspace) {
+  const artists = await accessibleArtists(user, { workspaceId: workspace.id });
   const { rows: stats } = await getPool().query(`
     SELECT a.id, a.build_enabled,
       (SELECT count(*)::int FROM energy_hour.track t WHERE t.artist_id=a.id) AS track_count,
@@ -272,7 +484,7 @@ async function listArtists(user) {
       publication: artistPublication(stat.build_enabled, marker)
     };
   }));
-  return json(200, { artists: listed });
+  return json(200, { workspace, artists: listed });
 }
 
 // The audit actions that the jobs view shows as the pipeline's history.
@@ -285,8 +497,8 @@ const JOB_ACTIONS = [
 // see: published tracks waiting for media-job or the playlist, what failed
 // and why, and the last week's job events. An artist on its way to
 // trakks.org comes from /api/artists, which already reads the marker.
-async function listJobs(user) {
-  const artistIds = (await accessibleArtists(user)).map((artist) => artist.id);
+async function listJobs(user, workspace) {
+  const artistIds = (await accessibleArtists(user, { workspaceId: workspace.id })).map((artist) => artist.id);
   const pool = getPool();
   const [{ rows: active }, { rows: failures }, { rows: events }] = await Promise.all([
     pool.query(`
@@ -369,8 +581,9 @@ async function deleteArtist(artistId, user) {
 // within a deploy run (see list-build-targets.js). Only once the artist
 // has a published track, so the page is never built empty.
 async function publishArtist(artistId, user) {
-  if (user.role !== "superadmin") return json(403, { error: "Bara superadmin kan publicera artister." });
-  if (!UUID_PATTERN.test(artistId)) return json(404, { error: "Artisten finns inte." });
+  const workspace = await artistWorkspace(user, artistId);
+  if (!workspace) return json(404, { error: "Artisten finns inte." });
+  if (workspace.role !== "owner") return json(403, { error: "Bara ägare kan publicera artister." });
   const { rows: [artist] } = await getPool().query(
     "SELECT a.id, a.build_enabled, (SELECT count(*)::int FROM energy_hour.track t " +
     "WHERE t.artist_id=a.id AND t.submitted_at IS NOT NULL) AS published_count FROM energy_hour.artist a WHERE a.id=$1",
@@ -390,9 +603,12 @@ async function publishArtist(artistId, user) {
 
 const ARTIST_PROFILE_COLUMNS = "id, name, slug, subdomain, tagline, bio, links, accent_color, build_enabled";
 
-async function manageArtist(event, method, artistId, user) {
-  if (user.role !== "superadmin") return json(403, { error: "Bara superadmin kan hantera artister." });
-  if (artistId && !UUID_PATTERN.test(artistId)) return json(404, { error: "Artisten finns inte." });
+// An owner of the artist's workspace (or a superadmin) registers artists
+// within the workspace's limit and edits their profiles.
+async function manageArtist(event, method, artistId, user, createIn = null) {
+  const workspace = createIn || await artistWorkspace(user, artistId);
+  if (!workspace) return json(404, { error: "Artisten finns inte." });
+  if (workspace.role !== "owner") return json(403, { error: "Bara ägare kan hantera artister." });
 
   if (method === "GET") {
     const { rows: [artist] } = await getPool().query(
@@ -410,14 +626,7 @@ async function manageArtist(event, method, artistId, user) {
 
   const fields = [profile.name, profile.subdomain, profile.tagline, profile.bio, profile.links, profile.accent_color];
   try {
-    if (method === "POST") {
-      const { rows: [artist] } = await getPool().query(
-        "INSERT INTO energy_hour.artist(id,slug,name,subdomain,tagline,bio,links,accent_color,build_enabled) " +
-        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING " + ARTIST_PROFILE_COLUMNS,
-        [randomUUID(), profile.slug, ...fields, profile.build_enabled ?? false]
-      );
-      return json(201, { artist });
-    }
+    if (method === "POST") return await createArtist(workspace, profile, fields);
     const { rows: [artist] } = await getPool().query(
       "UPDATE energy_hour.artist SET name=$3, subdomain=$4, tagline=$5, bio=$6, links=$7, accent_color=$8, build_enabled=COALESCE($9, build_enabled) " +
       "WHERE id=$1 AND slug=$2 RETURNING " + ARTIST_PROFILE_COLUMNS, [artistId, profile.slug, ...fields, profile.build_enabled ?? null]
@@ -435,6 +644,36 @@ async function manageArtist(event, method, artistId, user) {
       return json(409, { error: "Sluggen eller subdomänen används redan." });
     }
     throw error;
+  }
+}
+
+// Counts and inserts under one lock per workspace, so two owners cannot
+// both take the last place. Every saved artist counts, published or not.
+async function createArtist(workspace, profile, fields) {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(133, hashtext($1))", [workspace.id]);
+    const { rows: [{ count, artist_limit: limit }] } = await client.query(
+      "SELECT w.artist_limit, (SELECT count(*)::int FROM energy_hour.artist a WHERE a.workspace_id=w.id) AS count " +
+      "FROM energy_hour.workspace w WHERE w.id=$1", [workspace.id]
+    );
+    if (!artistSlotsLeft(limit, count)) {
+      await client.query("ROLLBACK");
+      return json(409, { error: `Alla ${limit} artistplatser i ${workspace.name} används.` });
+    }
+    const { rows: [artist] } = await client.query(
+      "INSERT INTO energy_hour.artist(id,slug,name,subdomain,tagline,bio,links,accent_color,build_enabled,workspace_id) " +
+      "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING " + ARTIST_PROFILE_COLUMNS,
+      [randomUUID(), profile.slug, ...fields, profile.build_enabled ?? false, workspace.id]
+    );
+    await client.query("COMMIT");
+    return json(201, { artist });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
   }
 }
 
@@ -1002,13 +1241,25 @@ async function route(event) {
   }
   if (method === "POST" && path === "/api/login/start") return loginStart(event);
   if (method === "POST" && path === "/api/login/verify") return loginVerify(event);
+  if (method === "POST" && path === "/api/signup") return signup(event);
 
   const user = await auth(event);
   if (!user) return json(401, { error: "Sign in required." });
   if (method === "GET" && path === "/api/session") return json(200, { ok: true, email: user.email, role: user.role });
-  if (method === "GET" && path === "/api/artists") return listArtists(user);
-  if (method === "GET" && path === "/api/jobs") return listJobs(user);
-  if (method === "POST" && path === "/api/artists") return manageArtist(event, method, null, user);
+  if (method === "GET" && path === "/api/workspaces") return listWorkspaces(user);
+  const workspaceRoute = path.match(/^\/api\/workspaces\/([^/]+)\/(artists|jobs|members|invites)(?:\/([^/]+)\/(resend))?$/);
+  if (workspaceRoute) {
+    const [, workspaceId, part, inviteId, inviteAction] = workspaceRoute;
+    const workspace = await findWorkspace(user, workspaceId);
+    if (!workspace) return json(404, { error: "Arbetsutrymmet finns inte." });
+    if (part === "artists" && !inviteId && method === "GET") return listArtists(user, workspace);
+    if (part === "artists" && !inviteId && method === "POST") return manageArtist(event, method, null, user, workspace);
+    if (part === "jobs" && !inviteId && method === "GET") return listJobs(user, workspace);
+    if (part === "members" && !inviteId && method === "GET") return listMembers(workspace);
+    if (part === "invites" && !inviteId && method === "POST") return createInvite(event, workspace, user);
+    if (part === "invites" && inviteAction === "resend" && method === "POST") return resendInvite(workspace, inviteId, user);
+    return json(404, { error: "Not found." });
+  }
   const artistMatch = path.match(/^\/api\/artists\/([^/]+)$/);
   if (artistMatch && (method === "GET" || method === "PUT")) return manageArtist(event, method, artistMatch[1], user);
   if (artistMatch && method === "DELETE") return deleteArtist(artistMatch[1], user);
@@ -1026,7 +1277,7 @@ async function routeTracks(event, method, [, trackId, action, uploadId], user) {
   if (typeof artistId !== "string" || !UUID_PATTERN.test(artistId)) {
     return json(400, { error: "Välj en artist." });
   }
-  const [artist] = await accessibleArtists(user, artistId);
+  const [artist] = await accessibleArtists(user, { artistId });
   if (!artist) return json(404, { error: "Artisten finns inte." });
 
   if (!trackId) {

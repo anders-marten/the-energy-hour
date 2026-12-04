@@ -16,6 +16,7 @@ import { LOGIN_FAILURE_LIMIT } from "../src/service.js";
 import { hashPassphrase } from "../src/passphrase.js";
 
 const THE_ENERGY_HOUR = "6f1c3a52-0d1e-4d8a-9c55-2b7e4c1f9a01";
+const THE_ENERGY_HOUR_WORKSPACE = "b1d0c6e2-4f3a-4c8e-9a71-5e2f0d3c7a10";
 
 function oneSecondOfWav() {
   const wav = Buffer.alloc(44 + 16000);
@@ -34,8 +35,10 @@ function oneSecondOfWav() {
   return wav;
 }
 
-test("database sign-in and artist memberships scope the entire track workflow", async (t) => {
+test("database sign-in and workspace memberships scope the entire track workflow", async (t) => {
   const artistId = randomUUID();
+  const workspaceId = randomUUID();
+  const workspacePath = "/api/workspaces/" + workspaceId;
   const superadmin = { id: randomUUID(), role: "superadmin", email: "super-" + artistId + "@example.com" };
   const artistUser = { id: randomUUID(), role: "artist", email: "artist-" + artistId + "@example.com" };
   const users = [superadmin, artistUser];
@@ -108,14 +111,17 @@ test("database sign-in and artist memberships scope the entire track workflow", 
 
   await s3.send(new CreateBucketCommand({ Bucket: bucket }));
   try {
-    await owner.query("INSERT INTO energy_hour.artist(id,slug,name) VALUES($1,$2,'AND-132 testartist')", [artistId, slug]);
+    await owner.query("INSERT INTO energy_hour.workspace(id,name,artist_limit) VALUES($1,'AND-132 testutrymme',3)", [workspaceId]);
+    await owner.query("INSERT INTO energy_hour.artist(id,slug,name,workspace_id) VALUES($1,$2,'AND-132 testartist',$3)",
+      [artistId, slug, workspaceId]);
     for (const user of users) {
       const hash = await hashPassphrase(passphrase);
       await owner.query("INSERT INTO energy_hour.admin_user(id,email,passphrase_hash,role) VALUES($1,$2,$3,$4)",
         [user.id, user.email, hash, user.role]);
     }
-    await owner.query("INSERT INTO energy_hour.admin_membership(user_id,artist_id) VALUES($1,$2)", [artistUser.id, artistId]);
-    await request("GET", "/api/artists", { status: 401, cookie: null });
+    await owner.query("INSERT INTO energy_hour.workspace_member(workspace_id,user_id,role) VALUES($1,$2,'editor')",
+      [workspaceId, artistUser.id]);
+    await request("GET", "/api/workspaces", { status: 401, cookie: null });
     await signIn(superadmin);
     for (let attempt = 0; attempt < LOGIN_FAILURE_LIMIT; attempt++) {
       await request("POST", "/api/login/start", { body: { email: superadmin.email, passphrase: "incorrect" }, status: 401 });
@@ -124,21 +130,36 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     // The failure limit for the superadmin does not throttle this account.
     await signIn(artistUser);
 
-    const { artists } = await request("GET", "/api/artists");
-    const allowed = await request("GET", "/api/artists", { cookie: artistUser.cookie });
+    // A superadmin sees every workspace and acts as its owner; the editor
+    // sees only their own workspace and its artists.
+    const everyWorkspace = (await request("GET", "/api/workspaces")).workspaces;
+    const listedTest = everyWorkspace.find(({ id }) => id === workspaceId);
+    assert.deepEqual([listedTest.role, listedTest.superadmin, listedTest.artist_count, listedTest.slots_left], ["owner", true, 1, 2]);
+    assert.ok(everyWorkspace.some(({ id }) => id === THE_ENERGY_HOUR_WORKSPACE));
+    const artists = [
+      ...(await request("GET", "/api/workspaces/" + THE_ENERGY_HOUR_WORKSPACE + "/artists")).artists,
+      ...(await request("GET", workspacePath + "/artists")).artists
+    ];
+    const editorView = await request("GET", "/api/workspaces", { cookie: artistUser.cookie });
+    assert.deepEqual(editorView.workspaces.map(({ id, role, superadmin }) => [id, role, superadmin]), [[workspaceId, "editor", false]]);
+    const allowed = await request("GET", workspacePath + "/artists", { cookie: artistUser.cookie });
     assert.deepEqual(allowed.artists.map(({ id }) => id), [artistId]);
+    assert.equal(allowed.workspace.role, "editor");
+    await request("GET", "/api/workspaces/" + THE_ENERGY_HOUR_WORKSPACE + "/artists", { cookie: artistUser.cookie, status: 404 });
+    await request("GET", workspacePath + "/members", { cookie: artistUser.cookie, status: 403 });
     const profile = {
       name: "En ny testartist", slug: "ny-" + artistId, subdomain: "pilot-" + artistId,
       tagline: "Testtagline", bio: "Första stycket.\n\nAndra stycket.",
       links: ["https://example.com/music"], accent_color: "#a1b2c3"
     };
-    await request("POST", "/api/artists", { body: profile, cookie: artistUser.cookie, status: 403 });
+    const artistsPath = workspacePath + "/artists";
+    await request("POST", artistsPath, { body: profile, cookie: artistUser.cookie, status: 403 });
     await request("PUT", "/api/artists/" + artistId, { body: { ...profile, slug, build_enabled: true }, cookie: artistUser.cookie, status: 403 });
-    await request("PUT", "/api/artists/" + THE_ENERGY_HOUR, { body: { ...profile, slug: "the-energy-hour" }, cookie: artistUser.cookie, status: 403 });
+    await request("PUT", "/api/artists/" + THE_ENERGY_HOUR, { body: { ...profile, slug: "the-energy-hour" }, cookie: artistUser.cookie, status: 404 });
     await request("GET", "/api/artists/" + artistId, { cookie: artistUser.cookie, status: 403 });
-    await request("POST", "/api/artists", { body: profile, cookie: null, status: 401 });
-    await request("POST", "/api/artists", { body: { ...profile, links: ["javascript:alert(1)"] }, status: 400 });
-    const { artist: created } = await request("POST", "/api/artists", { body: profile, status: 201 });
+    await request("POST", artistsPath, { body: profile, cookie: null, status: 401 });
+    await request("POST", artistsPath, { body: { ...profile, links: ["javascript:alert(1)"] }, status: 400 });
+    const { artist: created } = await request("POST", artistsPath, { body: profile, status: 201 });
     createdArtistId = created.id;
     assert.deepEqual(created, { id: createdArtistId, ...profile, build_enabled: false });
     const readTargets = (args) => {
@@ -159,7 +180,7 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     const beforeActivation = pushTargets();
     assert.ok(beforeActivation.includes("the-energy-hour"));
     assert.ok(!beforeActivation.includes(profile.slug));
-    await request("POST", "/api/artists", { body: { ...profile, slug: "another-" + artistId }, status: 409 });
+    await request("POST", artistsPath, { body: { ...profile, slug: "another-" + artistId }, status: 409 });
 
     const profilePath = "/api/artists/" + createdArtistId;
     await request("PUT", profilePath, { body: { ...profile, slug: "different-" + artistId }, status: 409 });
@@ -306,7 +327,7 @@ test("database sign-in and artist memberships scope the entire track workflow", 
 
     // The jobs view shows the queued replacement, the refused file with its
     // reason and both validations, for the user's own artists only.
-    const jobs = await request("GET", "/api/jobs", { cookie: artistUser.cookie });
+    const jobs = await request("GET", workspacePath + "/jobs", { cookie: artistUser.cookie });
     for (const list of [jobs.active, jobs.failures, jobs.events]) {
       assert.ok(list.every((job) => job.artist_id === artistId));
     }
@@ -317,7 +338,7 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     assert.ok(refusedJob.reason);
     const actions = jobs.events.filter((job) => job.track_id === trackId).map((job) => job.action);
     assert.ok(actions.includes("validate-upload") && actions.includes("validate-upload-failed"));
-    await request("GET", "/api/jobs", { cookie: null, status: 401 });
+    await request("GET", workspacePath + "/jobs", { cookie: null, status: 401 });
     async function readObject(key) {
       const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
       return object.Body.transformToString();
@@ -360,17 +381,20 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     await request("PUT", profilePath, { body: { ...edited, build_enabled: false } });
 
     // Publishing an artist from the artist list turns its build on, once
-    // it has a published track, and only for a superadmin.
-    const listedArtist = async (id) => (await request("GET", "/api/artists")).artists.find((artist) => artist.id === id);
+    // it has a published track, and only for an owner (here a superadmin).
+    const listedArtist = async (id) => (await request("GET", artistsPath)).artists.find((artist) => artist.id === id);
     const saved = await listedArtist(createdArtistId);
     assert.equal(saved.publication, "saved");
     assert.equal(saved.published_count, 1);
     assert.equal(saved.trakks_url, "http://127.0.0.1:9/" + edited.slug + "/");
     await request("POST", profilePath + "/publish", { cookie: artistUser.cookie, status: 403 });
-    const { artist: empty } = await request("POST", "/api/artists", {
+    const { artist: empty } = await request("POST", artistsPath, {
       body: { name: "Tom artist", slug: "tom-" + artistId }, status: 201
     });
     emptyArtistId = empty.id;
+    // The workspace's three places are taken, by saved artists too.
+    const full = await request("POST", artistsPath, { body: { name: "En för mycket", slug: "extra-" + artistId }, status: 409 });
+    assert.match(full.error, /Alla 3 artistplatser/);
     const refused = await request("POST", "/api/artists/" + emptyArtistId + "/publish", { status: 409 });
     assert.match(refused.error, /minst en låt/);
     await request("POST", profilePath + "/publish");
@@ -396,9 +420,10 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     assert.deepEqual(await playlist(), []);
     const legacy = await request("GET", "/api/tracks", { artist: THE_ENERGY_HOUR });
     assert.equal(legacy.tracks.find((track) => track.id === legacyId).title, slug);
-    await owner.query("DELETE FROM energy_hour.admin_membership WHERE user_id=$1 AND artist_id=$2", [artistUser.id, artistId]);
+    await owner.query("DELETE FROM energy_hour.workspace_member WHERE user_id=$1 AND workspace_id=$2", [artistUser.id, workspaceId]);
     await request("GET", "/api/tracks", { ...own, status: 404 });
-    assert.deepEqual((await request("GET", "/api/artists", { cookie: artistUser.cookie })).artists, []);
+    assert.deepEqual((await request("GET", "/api/workspaces", { cookie: artistUser.cookie })).workspaces, []);
+    await request("GET", artistsPath, { cookie: artistUser.cookie, status: 404 });
   } finally {
     const emailHashes = users.map(({ email }) => createHash("sha256").update(email).digest("hex"));
     await owner.query("DELETE FROM energy_hour.admin_audit WHERE track_id=ANY($1) OR login_email_hash=ANY($2)",
@@ -407,6 +432,7 @@ test("database sign-in and artist memberships scope the entire track workflow", 
     await owner.query("DELETE FROM energy_hour.track WHERE id = ANY($1)", [trackIds]);
     await owner.query("DELETE FROM energy_hour.admin_audit WHERE artist_id=ANY($1)", [[createdArtistId, emptyArtistId].filter(Boolean)]);
     await owner.query("DELETE FROM energy_hour.artist WHERE id=ANY($1)", [[artistId, createdArtistId, emptyArtistId].filter(Boolean)]);
+    await owner.query("DELETE FROM energy_hour.workspace WHERE id=$1", [workspaceId]);
     await owner.end();
     const { Contents = [] } = await s3.send(new ListObjectsV2Command({ Bucket: bucket }));
     if (Contents.length) {
