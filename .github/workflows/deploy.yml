@@ -592,13 +592,31 @@ jobs:
           : "${BUNNY_API_KEY:?Missing Bunny API key}"
           dir="$RUNNER_TEMP/trakks-directory"
           live="$RUNNER_TEMP/trakks-directory-live"
+          fetch_live() {
+            local phase="$1" url="$2" attempt rc response
+            shift 2
+            for attempt in 1 2 3; do
+              printf 'GET %s [%s, attempt %s/3]\n' "$url" "$phase" "$attempt" >&2
+              if response=$(curl --max-time 15 "$@" -o "$live" "$url"); then
+                printf '%s' "$response"
+                return 0
+              else
+                rc=$?
+              fi
+              # curl exit 28 is a timeout. Other failures remain immediate.
+              if [ "$rc" -ne 28 ] || [ "$attempt" -eq 3 ]; then
+                return "$rc"
+              fi
+              sleep "$attempt"
+            done
+          }
           # The homepage and the files next to it at the root of trakks.org
           # (manifest, robots, sitemap, llms.txt, icons, share image). Only
           # changed files are uploaded and purged; index.html goes last.
           publish() {
             local name="$1" type="$2" cache="$3" url status
             url="https://trakks.org/$name"
-            status=$(curl -sS --max-time 15 -o "$live" -w '%{http_code}' "$url")
+            status=$(fetch_live 'compare existing file' "$url" -sS -w '%{http_code}')
             case "$status" in
               200) if cmp -s "$dir/$name" "$live"; then echo "$name is current."; return; fi ;;
               403|404) ;;
@@ -635,7 +653,7 @@ jobs:
             slug=$(basename "$(dirname "$page")")
             [[ "$slug" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || { echo "Invalid artist page $slug" >&2; exit 1; }
             url="https://trakks.org/$slug/"
-            status=$(curl -sS --max-time 15 -o "$live" -w '%{http_code}' "$url")
+            status=$(fetch_live 'compare existing artist page' "$url" -sS -w '%{http_code}')
             if [ "$status" = 200 ] && cmp -s "$page" "$live"; then echo "$slug/ is current."; continue; fi
             aws --endpoint-url https://s3.fr-par.scw.cloud s3api put-object \
               --bucket trakks-and134-hjalmar-pilot --key "published/$slug/index.html" --body "$page" \
@@ -645,10 +663,10 @@ jobs:
                 curl -fsS --max-time 30 --header @- --request POST --get \
                   --data-urlencode "url=$purge" --data-urlencode 'async=false' https://api.bunny.net/purge
             done
-            curl -fsS --max-time 15 "$url" -o "$live"
+            fetch_live 'verify artist page after purge' "$url" -fsS
             cmp "$page" "$live"
             echo "Published $slug/."
           done
           publish index.html 'text/html; charset=utf-8' 'public,max-age=60'
-          curl -fsS --max-time 15 https://trakks.org/ -o "$live"
+          fetch_live 'verify homepage' https://trakks.org/ -fsS
           cmp "$dir/index.html" "$live"
