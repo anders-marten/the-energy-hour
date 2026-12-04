@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>The Energy Hour — Admin</title>
+  <title>Trakks Admin</title>
   <!-- Installable like the app: iPhone home screen and Chrome's "Install". -->
   <meta name="theme-color" content="#111014">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="TEH Admin">
+  <meta name="apple-mobile-web-app-title" content="Trakks Admin">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <link rel="icon" href="/icons/icon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="/icons/icon-180.png" sizes="180x180">
@@ -37,9 +37,39 @@
        the library and editor heads stick right under it. */
     :root { --topbar-h: 52px; }
     .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; height: var(--topbar-h); margin: -16px -16px 10px; padding: 0 16px; background: rgb(17 16 20 / 55%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-    .topbar h1 { flex: 1; }
-    #artist-picker { flex: 0 1 190px; min-width: 0; }
-    #artist-choice { margin: 0; padding: 6px 8px; }
+    .topbar h1 { flex: none; white-space: nowrap; }
+    /* Workspace, then artist: the header's two levels, left to right. */
+    .crumbs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+    .crumbs::before { content: ""; flex: none; width: 1px; height: 24px; background: var(--line-strong); }
+    .ws { position: relative; min-width: 0; }
+    .ws-button, .ws-static { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; padding: 4px 10px 4px 8px; border-radius: 10px; color: var(--text); font: inherit; text-align: left; }
+    .ws-button { border: 1px solid var(--line-strong); background: var(--field); }
+    .ws-button:hover { border-color: #4c4652; }
+    .ws-button[aria-expanded="true"] { border-color: var(--accent); background: #241e18; }
+    .ws-static { padding-inline: 2px; }
+    .ws-icon { flex: none; color: var(--accent); }
+    .ws-chevron { flex: none; color: var(--muted); transition: transform 0.15s; }
+    .ws-button[aria-expanded="true"] .ws-chevron { transform: rotate(180deg); }
+    .ws-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+    .micro { font-size: 0.66rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+    .ws-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
+    .ws-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ws-name .badge { flex: none; font-size: 0.72rem; font-weight: 500; }
+    .ws-menu { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; width: 340px; padding: 8px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--field); box-shadow: 0 18px 40px rgb(0 0 0 / 55%); }
+    .ws-menu-head { display: flex; justify-content: space-between; align-items: center; margin: 4px 10px 8px; font-size: 0.8rem; color: var(--muted); }
+    .ws-menu-head h2 { font-size: 0.8rem; font-weight: 400; color: var(--muted); }
+    .ws-menu .ws-close { display: none; }
+    .ws-option { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: center; width: 100%; min-height: 52px; margin-top: 4px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; }
+    .ws-option:hover { background: #241f29; }
+    .ws-option[aria-checked="true"] { background: #2b2430; }
+    .ws-option:focus-visible { outline-offset: -2px; }
+    .ws-option strong { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ws-option .sub { display: block; color: var(--muted); font-size: 0.85rem; }
+    .ws-menu-foot { margin: 8px 10px 4px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 0.8rem; color: var(--muted); line-height: 1.4; }
+    .ws-backdrop { display: none; }
+    .crumb-sep { color: #6f6977; font-size: 1.3rem; font-weight: 300; }
+    #artist-picker { flex: 0 1 190px; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+    #artist-choice { margin: 2px 0 0; padding: 5px 8px; }
     #message { min-height: 1.4em; margin: 0 0 10px; color: var(--muted); }
     #message.error { color: var(--bad); }
     /* Slightly see-through, so the background glow tints the cards. */
@@ -99,6 +129,62 @@
     .badge.draft { background: #2a2730; color: #c1bbc4; }
     .empty { color: var(--muted); padding: 16px 6px; }
 
+    /* Artister and Medlemmar: an owner's two views of the workspace. */
+    .view-tabs { display: flex; gap: 4px; flex: 1; }
+    .view-tabs [role="tab"] { padding: 10px 12px 8px; font-size: 1.2rem; font-weight: 600; min-height: 44px; }
+    .view-tabs [role="tab"] .count { font-size: 0.85rem; }
+    .slot-row { display: flex; align-items: flex-start; gap: 14px; margin-top: 12px; }
+    .slot-info { flex: 1; min-width: 0; }
+    .slot-line { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; color: #c1bbc4; }
+    .slot-line strong { color: var(--text); font-weight: 600; }
+    .slot-meter { display: flex; gap: 3px; flex: none; }
+    .slot-meter span { width: 18px; height: 6px; border-radius: 3px; background: var(--line-strong); }
+    .slot-meter span.used { background: var(--text); }
+    .slot-full .slot-meter span.used, .slot-full .slot-left { background: none; color: var(--wip); }
+    .slot-full .slot-meter span.used { background: var(--wip); }
+    .slot-reason { margin: 6px 0 0; max-width: 480px; font-size: 0.85rem; color: var(--muted); }
+    .slot-reason.is-flagged { animation: slot-flag 1.8s ease-out; }
+    @keyframes slot-flag { 0%, 40% { color: var(--wip); } 100% { color: var(--muted); } }
+    @media (prefers-reduced-motion: reduce) { .slot-reason.is-flagged { animation: none; color: var(--wip); } }
+    .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+    #member-list { display: grid; padding: 4px 12px 12px; }
+    .member-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 6px; border-top: 1px solid var(--line); }
+    .member-row:first-child, .member-section + .member-row { border-top: 0; }
+    .member-row strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .member-row .sub { display: block; color: var(--muted); font-size: 0.85rem; }
+    .avatar { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: #2a2730; color: #c1bbc4; font-size: 0.85rem; font-weight: 600; }
+    .avatar.pending { background: transparent; border: 1.5px dashed #6f6977; color: var(--muted); }
+    .member-section { margin: 8px 6px 0; padding-top: 14px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; color: var(--accent); font-size: 0.78rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+    .member-section .count { letter-spacing: 0; font-weight: 400; }
+    @media (max-width: 560px) {
+      .member-row { grid-template-columns: 40px minmax(0, 1fr); row-gap: 6px; }
+      .member-row .row-actions { grid-column: 2; flex-wrap: wrap; }
+      .slot-row { flex-direction: column; align-items: stretch; }
+      .slot-row > .btn { width: 100%; min-height: 44px; }
+    }
+
+    /* Bjud in medlem */
+    #invite-dialog { width: min(460px, calc(100% - 24px)); padding: 18px; color: var(--text); background: var(--field); }
+    #invite-dialog::backdrop { background: rgb(0 0 0 / 65%); }
+    #invite-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+    .invite-where { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; color: #c1bbc4; }
+    .invite-where strong { color: var(--text); }
+    .role-options { margin: 18px 0 0; padding: 0; border: 0; }
+    .role-options legend { padding: 0; color: #c1bbc4; font-size: 0.85rem; }
+    .role-option { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: start; margin-top: 8px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--muted); font-size: 0.85rem; cursor: pointer; }
+    .role-option input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
+    .role-option strong { display: block; color: var(--text); font-size: 0.95rem; }
+    .role-option:has(input:checked) { border-color: var(--accent); background: #241e18; }
+    .role-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .owner-note { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; margin: 10px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--wip-bg); color: #ffd99a; font-size: 0.85rem; }
+    #invite-error { margin: 10px 0 0; color: var(--bad); }
+    @media (max-width: 480px) {
+      #invite-dialog { width: 100%; max-width: none; max-height: calc(100% - 40px); margin: auto 0 0; border-radius: 18px 18px 0 0; }
+      #invite-dialog footer { display: grid; grid-template-columns: 1fr 1.4fr; }
+      #invite-dialog footer .btn { min-height: 48px; }
+      #invite-email { min-height: 48px; font-size: 16px; }
+    }
+
     /* Editor */
     .editor-head { padding: 10px 14px 0; }
     .editor-row { display: flex; align-items: center; gap: 10px; min-height: 40px; }
@@ -112,7 +198,7 @@
     [role="tab"] { flex: none; padding: 9px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: 0.9rem; }
     [role="tab"][aria-selected="true"] { color: var(--accent); border-color: var(--accent); }
     [role="tab"] .dot { display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--wip); vertical-align: 2px; }
-    [role="tabpanel"] { padding: 18px 18px 22px; }
+    #track-editor [role="tabpanel"] { padding: 18px 18px 22px; }
     .start p { margin: 0 0 4px; }
     .start .lead { font-size: 1.05rem; color: var(--text); }
     .dropzone { border: 2px dashed #4a4453; border-radius: 12px; padding: 22px; text-align: center; cursor: pointer; margin-top: 10px; color: #c1bbc4; }
@@ -169,15 +255,29 @@
       .job-row .row-actions { justify-content: flex-start; }
       .job-events li { grid-template-columns: minmax(0, 1fr); gap: 0; }
     }
-    /* A phone has room for the back button, the artist, Jobb and Logga ut,
-       not the wordmark as well. */
+    /* A phone: the wordmark, Jobb and Logga ut on the first row; the
+       workspace and the artist on a row of their own below. The menu of
+       workspaces opens as a sheet from the bottom. */
     @media (max-width: 480px) {
-      .topbar { gap: 6px; }
-      .topbar h1 { display: none; }
-      #artist-picker { flex: 1; min-width: 0; }
-      #artist-picker select { width: 100%; }
-      #jobs-button { margin-left: auto; }
-      #jobs-button, #logout { padding-inline: 10px; }
+      :root { --topbar-h: 112px; }
+      .topbar { flex-wrap: wrap; gap: 4px 6px; height: auto; min-height: var(--topbar-h); padding-block: 4px 8px; }
+      .topbar h1 { flex: 1; }
+      .crumbs { order: 10; flex: 1 0 100%; gap: 6px; }
+      .crumbs::before { display: none; }
+      .ws { flex: 1 1 60%; }
+      .ws-button { width: 100%; }
+      .ws-text .micro, #artist-picker .micro { display: none; }
+      #artist-picker { flex: 1 1 40%; }
+      #artist-picker select { width: 100%; min-height: 44px; }
+      #jobs-button, #logout { padding-inline: 10px; min-height: 44px; }
+      /* A blurred header would hold the sheet inside itself. */
+      .topbar:has(.ws-menu:not([hidden])) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+      .ws-backdrop { display: block; position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / 65%); }
+      .ws-menu { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto; padding: 8px 12px max(20px, env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; border-width: 1px 0 0; }
+      .ws-menu-head { margin: 6px 4px 6px 12px; }
+      .ws-menu-head h2 { font-size: 1.05rem; font-weight: 600; color: var(--text); }
+      .ws-menu .ws-close { display: inline-flex; min-height: 44px; color: var(--text); }
+      .ws-option { min-height: 60px; }
     }
 
     /* Narrow screens: room for the title and the save state. */
@@ -188,7 +288,7 @@
       .editor-row .cover, .back-label { display: none; }
       #back-to-library { padding-inline: 12px; }
       .editor-title span { flex-wrap: wrap; row-gap: 2px; }
-      [role="tabpanel"], .start { padding-inline: 14px !important; }
+      #track-editor [role="tabpanel"], .start { padding-inline: 14px !important; }
     }
 
     #artist-dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 18px; color: var(--text); background: var(--field); }
@@ -238,16 +338,37 @@
     #login { max-width: 420px; margin: 40px auto 0; padding: 18px; }
     #login h2 { margin-bottom: 4px; }
     #login form .btn { width: 100%; margin-top: 14px; }
+    .login-switch { margin: 14px 0 0; color: var(--muted); font-size: 0.9rem; text-align: center; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   </style>
 </head>
 <body>
   <div class="topbar">
     <button id="back-to-library" class="btn" type="button" hidden>← Låtar</button>
-    <h1>The Energy Hour <span>Admin</span></h1>
-    <div id="artist-picker" hidden>
-      <label class="sr-only" for="artist-choice">Artist</label>
-      <select id="artist-choice"></select>
+    <h1>Trakks <span>Admin</span></h1>
+    <div class="crumbs" id="crumbs" hidden>
+      <div class="ws" id="workspace-switcher">
+        <button id="workspace-button" class="ws-button" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="workspace-menu" hidden>
+          <svg class="ws-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 7.5 12 12l9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>
+          <span class="ws-text"><span class="micro">Arbetsutrymme</span><span class="ws-name" data-workspace-label></span></span>
+          <svg class="ws-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="workspace-static" class="ws-static" hidden>
+          <svg class="ws-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 7.5 12 12l9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>
+          <span class="ws-text"><span class="micro">Arbetsutrymme</span><span class="ws-name" data-workspace-label></span></span>
+        </div>
+        <div id="workspace-backdrop" class="ws-backdrop" hidden></div>
+        <div id="workspace-menu" class="ws-menu" role="menu" aria-labelledby="workspace-menu-title" hidden>
+          <div class="ws-menu-head"><h2 id="workspace-menu-title">Byt arbetsutrymme</h2><button id="workspace-close" class="btn btn-quiet ws-close" type="button" tabindex="-1">Stäng</button></div>
+          <div id="workspace-options"></div>
+          <p class="ws-menu-foot">Byte öppnar artistlistan i det valda arbetsutrymmet. Jobb visar då det utrymmets jobb.</p>
+        </div>
+      </div>
+      <span class="crumb-sep" id="crumb-sep" aria-hidden="true" hidden>/</span>
+      <div id="artist-picker" hidden>
+        <label class="micro" for="artist-choice">Artist</label>
+        <select id="artist-choice"></select>
+      </div>
     </div>
     <button id="jobs-button" class="btn btn-quiet" type="button" hidden aria-label="Jobb">Jobb<span class="job-count" hidden></span></button>
     <button id="logout" class="btn btn-quiet" type="button" hidden>Logga ut</button>
@@ -269,6 +390,17 @@
       <input id="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required>
       <button id="finish" class="btn btn-primary" type="submit">Verifiera</button>
     </form>
+    <form id="signup" hidden>
+      <p class="hint" style="margin-top:6px">Skapa ett konto med adressen som inbjudan skickades till.</p>
+      <label for="signup-email" style="margin-top:14px">E-post</label>
+      <input id="signup-email" type="email" autocomplete="username" autocapitalize="off" required>
+      <label for="signup-passphrase">Välj en passphrase</label>
+      <input id="signup-passphrase" type="password" autocomplete="new-password" minlength="12" required aria-describedby="signup-hint">
+      <p class="hint" id="signup-hint">Minst 12 tecken. Gärna några ord i rad.</p>
+      <button id="signup-submit" class="btn btn-primary" type="submit">Skapa konto</button>
+    </form>
+    <p class="login-switch" id="to-signup">Har du fått en inbjudan? <button class="link-btn" type="button" id="show-signup">Skapa konto</button></p>
+    <p class="login-switch" id="to-login" hidden>Har du redan ett konto? <button class="link-btn" type="button" id="show-login">Logga in</button></p>
   </section>
 
   <section id="app" hidden>
@@ -276,11 +408,26 @@
     <div id="artist-library" class="card" hidden>
       <div class="sticky library-head">
         <div class="library-row" style="margin-bottom:0">
-          <h2>Artister <span class="count" id="artist-count"></span></h2>
-          <button id="new-artist" class="btn" type="button" hidden>+ Ny artist</button>
+          <h2 id="artists-heading" tabindex="-1">Artister <span class="count" id="artist-count"></span></h2>
+          <div class="view-tabs" id="view-tabs" role="tablist" aria-label="Arbetsutrymmets innehåll" hidden>
+            <button role="tab" type="button" id="view-artists" aria-controls="artist-list" aria-selected="true">Artister <span class="count" id="artist-tab-count"></span></button>
+            <button role="tab" type="button" id="view-members" aria-controls="member-panel" aria-selected="false" tabindex="-1">Medlemmar <span class="count" id="member-tab-count"></span></button>
+          </div>
+        </div>
+        <div class="slot-row" id="artist-tools">
+          <div class="slot-info" id="slot-info">
+            <div class="slot-line"><span class="slot-meter" id="slot-meter" aria-hidden="true"></span><span id="slot-text"></span></div>
+            <p class="slot-reason" id="slot-reason" hidden>Ny artist går inte att lägga till nu. Alla platser är tagna, även av sparade artister som inte är publicerade.</p>
+          </div>
+          <button id="new-artist" class="btn" type="button" aria-describedby="slot-text" hidden>+ Ny artist</button>
+        </div>
+        <div class="slot-row" id="member-tools" hidden>
+          <p class="slot-info hint" style="margin:0" id="member-intro"></p>
+          <button id="invite-button" class="btn btn-primary" type="button">+ Bjud in medlem</button>
         </div>
       </div>
-      <div id="artist-list"></div>
+      <div id="artist-list" role="tabpanel" aria-labelledby="view-artists"></div>
+      <div id="member-panel" role="tabpanel" aria-labelledby="view-members" hidden><div id="member-list"></div></div>
     </div>
 
     <!-- Jobs -->
@@ -466,6 +613,27 @@
     </form>
   </dialog>
 
+  <dialog id="invite-dialog" class="card" aria-labelledby="invite-dialog-title">
+    <form id="invite-form" novalidate>
+      <h2 id="invite-dialog-title">Bjud in medlem</h2>
+      <p class="invite-where"><svg class="ws-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 7.5 12 12l9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg><span>till <strong id="invite-workspace"></strong></span></p>
+      <label for="invite-email" style="margin-top:18px">E-postadress</label>
+      <input id="invite-email" name="email" type="email" autocomplete="off" autocapitalize="off" placeholder="namn@exempel.se" required>
+      <fieldset class="role-options">
+        <legend>Roll</legend>
+        <label class="role-option"><input type="radio" name="role" value="editor" checked><span><strong>Redaktör</strong>Kan redigera och publicera låtar, även låtar som redan är publicerade.</span></label>
+        <label class="role-option"><input type="radio" name="role" value="owner" aria-describedby="owner-note"><span><strong>Ägare</strong>Kan också hantera medlemmar och lägga till artister.</span></label>
+      </fieldset>
+      <p class="owner-note" id="owner-note" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="color:var(--wip);margin-top:1px"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5v.01"/></svg><span>Som ägare får mottagaren samma rättigheter som du: bjuda in medlemmar och lägga till och publicera artister så länge det finns platser.</span></p>
+      <p class="hint" id="invite-hint"></p>
+      <p id="invite-error" role="alert" hidden></p>
+      <footer>
+        <button id="invite-cancel" class="btn" type="button">Avbryt</button>
+        <button id="invite-send" class="btn btn-primary" type="submit">Skicka inbjudan</button>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog id="artist-dialog" class="card" aria-labelledby="artist-dialog-title">
     <h2 id="artist-dialog-title">Artistprofil</h2>
     <form id="artist-form">
@@ -559,7 +727,7 @@
     const headPageLink = $("#head-page-link");
     const seeLinks = $("#see-links");
     const tabsEl = $("#tabs");
-    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    const tabs = [...tabsEl.querySelectorAll('[role="tab"]')];
     const startPanel = $("#start-audio");
 
     const audioDrop = $("#audio-drop");
@@ -641,6 +809,11 @@
     let artists = [];
     let selectedArtist = null;
     let canManageArtists = false;
+    let isSuperadmin = false;
+    let currentEmail = null;
+    // The workspaces the account belongs to, and the one the admin shows.
+    let workspaces = [];
+    let activeWorkspace = null;
     let pendingTrackWork = 0;
     let trackListRequest = 0;
     let editingArtistId = null;
@@ -697,6 +870,7 @@
     function selectArtist(artist) {
       selectedArtist = artist;
       artistPicker.hidden = false;
+      $("#crumb-sep").hidden = false;
       renderArtistOptions();
       allTracks = [];
       trackSearch.value = "";
@@ -707,25 +881,168 @@
     }
 
     async function showApp(user) {
-      ({ artists } = await api("/api/artists"));
-      selectedArtist = artists.find((artist) => artist.slug === "the-energy-hour") || artists[0];
-      canManageArtists = user.role === "superadmin";
-      useArtistList = canManageArtists || artists.length > 1;
-      newArtistButton.hidden = !canManageArtists;
+      isSuperadmin = user.role === "superadmin";
+      currentEmail = user.email;
+      ({ workspaces } = await api("/api/workspaces"));
       login.hidden = true;
       logoutButton.hidden = false;
-      jobsButton.hidden = false;
-      loadJobs();
-      app.hidden = !selectedArtist && !canManageArtists;
-      artistPicker.hidden = !selectedArtist && !canManageArtists;
-      renderArtistOptions();
-      if (!selectedArtist) {
-        newTrackButton.disabled = true;
-        if (!canManageArtists) setMessage("Kontot har ingen tilldelad artist.");
-      } else {
-        resetForm();
+      if (!workspaces.length) {
+        setMessage("Kontot hör inte till något arbetsutrymme än.");
+        return;
       }
-      if (useArtistList) showArtistLibrary(false);
+      let stored = null;
+      try { stored = localStorage.getItem(WORKSPACE_STORE); } catch {}
+      const start = workspaces.find((workspace) => workspace.id === stored)
+        || workspaces.find((workspace) => workspace.name === "The Energy Hour") || workspaces[0];
+      $("#crumbs").hidden = false;
+      jobsButton.hidden = false;
+      app.hidden = false;
+      await openWorkspace(start);
+    }
+
+    // ---- Workspaces: the header's switcher ----
+
+    const WORKSPACE_STORE = "trakks-admin-workspace";
+    const ROLE_NAME = { owner: "Ägare", editor: "Redaktör" };
+    const workspaceButton = $("#workspace-button");
+    const workspaceStatic = $("#workspace-static");
+    const workspaceMenu = $("#workspace-menu");
+    const workspaceBackdrop = $("#workspace-backdrop");
+    const workspaceOptions = $("#workspace-options");
+
+    function roleName(workspace) {
+      return workspace.superadmin ? "Superadmin" : ROLE_NAME[workspace.role];
+    }
+
+    function artistCountText(count) {
+      return count === 1 ? "1 artist" : `${count} artister`;
+    }
+
+    function renderWorkspaceSwitcher() {
+      const several = workspaces.length > 1;
+      workspaceButton.hidden = !several;
+      workspaceStatic.hidden = several;
+      for (const label of document.querySelectorAll("[data-workspace-label]")) {
+        const name = document.createElement("span");
+        name.textContent = activeWorkspace.name;
+        const role = document.createElement("span");
+        role.className = "badge draft";
+        role.textContent = roleName(activeWorkspace);
+        label.replaceChildren(name, role);
+      }
+      workspaceButton.setAttribute("aria-label", `Arbetsutrymme: ${activeWorkspace.name}, ${roleName(activeWorkspace)}. Byt arbetsutrymme`);
+      renderWorkspaceOptions();
+    }
+
+    function renderWorkspaceOptions() {
+      workspaceOptions.replaceChildren(...workspaces.map((workspace) => {
+        const option = document.createElement("button");
+        option.type = "button";
+        option.className = "ws-option";
+        option.setAttribute("role", "menuitemradio");
+        const active = workspace.id === activeWorkspace.id;
+        option.setAttribute("aria-checked", String(active));
+        option.tabIndex = -1;
+        option.dataset.id = workspace.id;
+        const mark = document.createElement("span");
+        if (active) mark.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+        const text = document.createElement("span");
+        text.style.minWidth = "0";
+        const name = document.createElement("strong");
+        name.textContent = workspace.name;
+        const sub = document.createElement("span");
+        sub.className = "sub";
+        sub.textContent = [roleName(workspace), artistCountText(workspace.artist_count), active && "aktivt nu"].filter(Boolean).join(" · ");
+        text.append(name, sub);
+        option.append(mark, text);
+        option.addEventListener("click", () => chooseWorkspace(workspace));
+        return option;
+      }));
+    }
+
+    function workspaceMenuItems() {
+      return [...workspaceOptions.querySelectorAll(".ws-option")];
+    }
+
+    function openWorkspaceMenu() {
+      if (pendingTrackWork) {
+        setMessage("Vänta tills låten har sparats innan du byter arbetsutrymme.", true);
+        return;
+      }
+      renderWorkspaceOptions();
+      workspaceMenu.hidden = false;
+      workspaceBackdrop.hidden = false;
+      workspaceButton.setAttribute("aria-expanded", "true");
+      (workspaceMenuItems().find((item) => item.getAttribute("aria-checked") === "true") || workspaceMenuItems()[0])?.focus();
+    }
+
+    function closeWorkspaceMenu(returnFocus = true) {
+      if (workspaceMenu.hidden) return;
+      workspaceMenu.hidden = true;
+      workspaceBackdrop.hidden = true;
+      workspaceButton.setAttribute("aria-expanded", "false");
+      if (returnFocus) workspaceButton.focus();
+    }
+
+    workspaceButton.addEventListener("click", () => {
+      if (workspaceMenu.hidden) openWorkspaceMenu();
+      else closeWorkspaceMenu();
+    });
+    workspaceButton.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown" && workspaceMenu.hidden) {
+        event.preventDefault();
+        openWorkspaceMenu();
+      }
+    });
+    workspaceMenu.addEventListener("keydown", (event) => {
+      const items = workspaceMenuItems();
+      const index = items.indexOf(document.activeElement);
+      const move = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 }[event.key];
+      if (move !== undefined) {
+        event.preventDefault();
+        items[(move + items.length) % items.length]?.focus();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        closeWorkspaceMenu();
+      } else if (event.key === "Tab") {
+        closeWorkspaceMenu(false);
+      }
+    });
+    workspaceBackdrop.addEventListener("click", () => closeWorkspaceMenu());
+    $("#workspace-close").addEventListener("click", () => closeWorkspaceMenu());
+    document.addEventListener("click", (event) => {
+      if (!workspaceMenu.hidden && !event.composedPath().includes($("#workspace-switcher"))) closeWorkspaceMenu(false);
+    });
+
+    async function chooseWorkspace(workspace) {
+      closeWorkspaceMenu(false);
+      if (workspace.id === activeWorkspace?.id) {
+        workspaceButton.focus();
+        return;
+      }
+      await openWorkspace(workspace);
+      setMessage(`Nu i ${workspace.name}.`);
+      (viewTabs.hidden ? $("#artists-heading") : $("#view-artists")).focus();
+    }
+
+    // Opens a workspace on its artist list; Jobb follows it.
+    async function openWorkspace(workspace) {
+      activeWorkspace = workspace;
+      try { localStorage.setItem(WORKSPACE_STORE, workspace.id); } catch {}
+      canManageArtists = workspace.role === "owner";
+      artists = [];
+      selectedArtist = null;
+      members = null;
+      artistPicker.hidden = true;
+      $("#crumb-sep").hidden = true;
+      jobsData = null;
+      jobArtists = [];
+      renderWorkspaceSwitcher();
+      renderArtistOptions();
+      showArtistLibrary(false);
+      showView("artists", false);
+      await loadArtists();
+      loadJobs();
     }
 
     // ---- The artist list ----
@@ -739,7 +1056,8 @@
     const publishError = $("#publish-error");
     const publishConfirmButton = $("#publish-confirm");
     const publishCancelButton = $("#publish-cancel");
-    let useArtistList = false;
+    // The artist list is the start view in every workspace.
+    const useArtistList = true;
     let publishingArtist = null;
     let artistListRequest = 0;
 
@@ -794,10 +1112,12 @@
 
     async function loadArtists() {
       const request = ++artistListRequest;
+      if (!activeWorkspace) return;
       try {
-        const data = await api("/api/artists");
-        if (request !== artistListRequest) return;
+        const data = await api(`/api/workspaces/${encodeURIComponent(activeWorkspace.id)}/artists`);
+        if (request !== artistListRequest || data.workspace.id !== activeWorkspace.id) return;
         artists = data.artists;
+        updateWorkspace(data.workspace);
         selectedArtist = artists.find((artist) => artist.id === selectedArtist?.id)
           || artists.find((artist) => artist.slug === "the-energy-hour") || artists[0] || null;
         renderArtistOptions();
@@ -807,13 +1127,49 @@
       }
     }
 
+    // The workspace as the server last counted it: places used and left.
+    function updateWorkspace(workspace) {
+      activeWorkspace = { ...activeWorkspace, ...workspace };
+      workspaces = workspaces.map((entry) => entry.id === workspace.id ? { ...entry, ...workspace } : entry);
+      renderWorkspaceSwitcher();
+    }
+
+    function renderSlots() {
+      const limit = activeWorkspace?.artist_limit ?? 0;
+      const used = activeWorkspace?.artist_count ?? artists.length;
+      const left = Math.max(0, limit - used);
+      const full = left === 0;
+      $("#slot-info").classList.toggle("slot-full", full);
+      $("#slot-meter").replaceChildren(...Array.from({ length: Math.min(limit, 12) }, (_, index) => {
+        const segment = document.createElement("span");
+        if (index < used) segment.className = "used";
+        return segment;
+      }));
+      const count = document.createElement("strong");
+      count.textContent = `${used} av ${limit}`;
+      const rest = document.createElement("span");
+      rest.className = "slot-left";
+      rest.textContent = full ? "Inga platser kvar" : left === 1 ? "1 plats kvar" : `${left} platser kvar`;
+      $("#slot-text").replaceChildren(count, ` ${limit === 1 ? "artistplats används" : "artistplatser används"} · `, rest);
+      newArtistButton.hidden = !canManageArtists;
+      if (full) newArtistButton.setAttribute("aria-disabled", "true");
+      else newArtistButton.removeAttribute("aria-disabled");
+      newArtistButton.setAttribute("aria-describedby", full ? "slot-text slot-reason" : "slot-text");
+      $("#slot-reason").hidden = !(full && canManageArtists);
+      $("#slot-reason").classList.remove("is-flagged");
+    }
+
     function renderArtistList() {
       artistCount.textContent = artists.length ? String(artists.length) : "";
+      $("#artist-tab-count").textContent = artists.length ? String(artists.length) : "";
+      renderSlots();
       artistList.replaceChildren();
       if (!artists.length) {
         const empty = document.createElement("p");
         empty.className = "empty";
-        empty.textContent = "Inga artister ännu. Börja med Ny artist.";
+        empty.textContent = canManageArtists
+          ? "Inga artister ännu. Börja med Ny artist."
+          : "Inga artister ännu. En ägare av arbetsutrymmet lägger till dem.";
         artistList.append(empty);
         return;
       }
@@ -906,6 +1262,216 @@
       }
     }
 
+    // ---- Artister and Medlemmar: an owner's two views ----
+
+    const viewTabs = $("#view-tabs");
+    const viewTabButtons = [$("#view-artists"), $("#view-members")];
+    const memberPanel = $("#member-panel");
+    const memberList = $("#member-list");
+    const inviteButton = $("#invite-button");
+    let members = null;
+    let membersRequest = 0;
+
+    function showView(view, focus = false) {
+      const owner = canManageArtists;
+      if (!owner) view = "artists";
+      viewTabs.hidden = !owner;
+      $("#artists-heading").hidden = owner;
+      for (const tab of viewTabButtons) {
+        const selected = tab.id === "view-" + view;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        if (selected && focus) tab.focus();
+      }
+      artistList.hidden = view !== "artists";
+      $("#artist-tools").hidden = view !== "artists";
+      memberPanel.hidden = view !== "members";
+      $("#member-tools").hidden = view !== "members";
+      $("#member-intro").textContent = `Medlemmar arbetar med alla artister i ${activeWorkspace?.name ?? "arbetsutrymmet"}.`;
+      if (view === "members") {
+        renderMembers();
+        loadMembers();
+      }
+    }
+
+    for (const tab of viewTabButtons) {
+      tab.addEventListener("click", () => showView(tab.id.replace("view-", "")));
+    }
+    viewTabs.addEventListener("keydown", (event) => {
+      const index = viewTabButtons.indexOf(document.activeElement);
+      if (index < 0 || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: viewTabButtons.length - 1 }[event.key];
+      const tab = viewTabButtons[(next + viewTabButtons.length) % viewTabButtons.length];
+      showView(tab.id.replace("view-", ""), true);
+    });
+
+    async function loadMembers() {
+      const request = ++membersRequest;
+      const workspaceId = activeWorkspace.id;
+      try {
+        const data = await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/members`);
+        if (request !== membersRequest || workspaceId !== activeWorkspace?.id) return;
+        members = data;
+        renderMembers();
+      } catch (error) {
+        if (request === membersRequest) setMessage(error.message, true);
+      }
+    }
+
+    function initials(email) {
+      const name = String(email).split("@")[0].split(/[._-]+/).filter(Boolean);
+      return (name.length > 1 ? name[0][0] + name[1][0] : String(email).slice(0, 2)).toUpperCase();
+    }
+
+    function renderMembers() {
+      const count = members ? members.members.length : null;
+      $("#member-tab-count").textContent = count ? String(count) : "";
+      if (memberPanel.hidden) return;
+      memberList.replaceChildren();
+      if (!members) {
+        memberList.innerHTML = '<p class="empty">Hämtar medlemmar…</p>';
+        return;
+      }
+      for (const member of members.members) {
+        const row = document.createElement("div");
+        row.className = "member-row";
+        const avatar = document.createElement("span");
+        avatar.className = "avatar";
+        avatar.setAttribute("aria-hidden", "true");
+        avatar.textContent = initials(member.email);
+        const main = document.createElement("span");
+        main.style.minWidth = "0";
+        const email = document.createElement("strong");
+        email.textContent = member.email;
+        if (member.email === currentEmail) {
+          const you = document.createElement("span");
+          you.style.cssText = "color:var(--muted);font-weight:400";
+          you.textContent = " (du)";
+          email.append(you);
+        }
+        const sub = document.createElement("span");
+        sub.className = "sub";
+        sub.textContent = ROLE_NAME[member.role];
+        main.append(email, sub);
+        row.append(avatar, main);
+        memberList.append(row);
+      }
+      if (!members.members.length) memberList.innerHTML = '<p class="empty">Inga medlemmar ännu.</p>';
+      if (!members.invites.length) return;
+      const heading = document.createElement("h3");
+      heading.className = "member-section";
+      heading.textContent = "Väntande inbjudningar ";
+      const headingCount = document.createElement("span");
+      headingCount.className = "count";
+      headingCount.textContent = String(members.invites.length);
+      heading.append(headingCount);
+      memberList.append(heading);
+      for (const invite of members.invites) {
+        const row = document.createElement("div");
+        row.className = "member-row";
+        const avatar = document.createElement("span");
+        avatar.className = "avatar pending";
+        avatar.setAttribute("aria-hidden", "true");
+        avatar.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>';
+        const main = document.createElement("span");
+        main.style.minWidth = "0";
+        const email = document.createElement("strong");
+        email.textContent = invite.email;
+        const sub = document.createElement("span");
+        sub.className = "sub";
+        const by = invite.invited_by === currentEmail ? "av dig" : invite.invited_by ? `av ${invite.invited_by}` : "";
+        sub.textContent = [`Inbjuden som ${ROLE_NAME[invite.role]}`, `skickad ${formatDate(invite.sent_at)} ${by}`.trim()].join(" · ");
+        main.append(email, sub);
+        const actions = document.createElement("span");
+        actions.className = "row-actions";
+        const badge = document.createElement("span");
+        badge.className = "badge wip";
+        badge.textContent = "Väntar på svar";
+        const resend = document.createElement("button");
+        resend.type = "button";
+        resend.className = "btn btn-quiet";
+        resend.textContent = "Skicka igen";
+        resend.setAttribute("aria-label", `Skicka inbjudan till ${invite.email} igen`);
+        resend.addEventListener("click", () => resendInvite(invite, resend));
+        actions.append(badge, resend);
+        row.append(avatar, main, actions);
+        memberList.append(row);
+      }
+    }
+
+    async function resendInvite(invite, button) {
+      button.disabled = true;
+      try {
+        await api(`/api/workspaces/${encodeURIComponent(activeWorkspace.id)}/invites/${encodeURIComponent(invite.id)}/resend`, { method: "POST" });
+        setMessage(`Inbjudan skickades igen till ${invite.email}.`);
+        await loadMembers();
+      } catch (error) {
+        setMessage(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    // ---- Bjud in medlem ----
+
+    const inviteDialog = $("#invite-dialog");
+    const inviteForm = $("#invite-form");
+    const inviteEmail = $("#invite-email");
+    const inviteError = $("#invite-error");
+    const inviteSend = $("#invite-send");
+    const inviteCancel = $("#invite-cancel");
+    const ownerNote = $("#owner-note");
+
+    function showOwnerNote() {
+      ownerNote.hidden = inviteForm.elements.namedItem("role").value !== "owner";
+    }
+
+    inviteButton.addEventListener("click", () => {
+      if (inviteDialog.open) return;
+      inviteForm.reset();
+      showOwnerNote();
+      inviteError.hidden = true;
+      $("#invite-workspace").textContent = activeWorkspace.name;
+      $("#invite-hint").textContent = `När mottagaren skapar ett konto eller loggar in med adressen syns ${activeWorkspace.name} i mottagarens väljare.`;
+      inviteDialog.showModal();
+      inviteEmail.focus();
+    });
+    for (const radio of inviteForm.elements.namedItem("role")) radio.addEventListener("change", showOwnerNote);
+    inviteCancel.addEventListener("click", () => inviteDialog.close());
+    inviteDialog.addEventListener("cancel", (event) => {
+      if (inviteSend.disabled) event.preventDefault();
+    });
+    inviteDialog.addEventListener("close", () => inviteButton.focus());
+    inviteForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (inviteSend.disabled) return;
+      if (!inviteEmail.checkValidity()) {
+        inviteError.textContent = "Skriv en giltig e-postadress.";
+        inviteError.hidden = false;
+        inviteEmail.focus();
+        return;
+      }
+      inviteSend.disabled = inviteCancel.disabled = true;
+      inviteError.hidden = true;
+      const role = inviteForm.elements.namedItem("role").value;
+      try {
+        const { invite } = await api(`/api/workspaces/${encodeURIComponent(activeWorkspace.id)}/invites`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: inviteEmail.value, role })
+        });
+        inviteDialog.close();
+        setMessage(`Inbjudan skickad till ${invite.email} som ${ROLE_NAME[invite.role]}.`);
+        await loadMembers();
+      } catch (error) {
+        inviteError.textContent = error.message;
+        inviteError.hidden = false;
+        inviteEmail.focus();
+      } finally {
+        inviteSend.disabled = inviteCancel.disabled = false;
+      }
+    });
+
     function openPublishDialog(artist) {
       if (pendingTrackWork || publishDialog.open || artistDialog.open) return;
       if (!artist.published_count) {
@@ -954,7 +1520,17 @@
       }
     });
 
-    newArtistButton.addEventListener("click", () => openArtistDialog());
+    newArtistButton.addEventListener("click", () => {
+      if (newArtistButton.getAttribute("aria-disabled") === "true") {
+        // Full: nothing opens. The reason under the button gets a mark.
+        const reason = $("#slot-reason");
+        reason.classList.remove("is-flagged");
+        void reason.offsetWidth;
+        reason.classList.add("is-flagged");
+        return;
+      }
+      openArtistDialog();
+    });
 
     artistChoice.addEventListener("change", () => {
       const next = artists.find((artist) => artist.id === artistChoice.value);
@@ -986,7 +1562,8 @@
         checkArtistNames();
         showAccent();
         artistError.hidden = true;
-        artistDeleteButton.hidden = !artistId;
+        // Deleting an artist stays with the Trakks superadmin for now.
+        artistDeleteButton.hidden = !artistId || !isSuperadmin;
         artistDialog.showModal();
       } catch (error) {
         setMessage(error.message, true);
@@ -1128,7 +1705,9 @@
       try {
         const profile = Object.fromEntries(new FormData(artistForm));
         profile.links = profile.links.split(/\r?\n/).map((link) => link.trim()).filter(Boolean);
-        const path = editingArtistId ? "/api/artists/" + editingArtistId : "/api/artists";
+        const path = editingArtistId
+          ? "/api/artists/" + editingArtistId
+          : `/api/workspaces/${encodeURIComponent(activeWorkspace.id)}/artists`;
         const { artist } = await api(path, {
           method: editingArtistId ? "PUT" : "POST",
           headers: { "Content-Type": "application/json" },
@@ -2043,6 +2622,37 @@
       } catch (error) { setMessage(error.message, true); }
     });
 
+    // Someone with an invitation creates an account and is signed in.
+    function showSignup(show) {
+      $("#login-start").hidden = show;
+      $("#verify").hidden = true;
+      $("#signup").hidden = !show;
+      $("#to-signup").hidden = show;
+      $("#to-login").hidden = !show;
+      $("#login h2").textContent = show ? "Skapa konto" : "Logga in";
+      setMessage("");
+      (show ? $("#signup-email") : $("#email")).focus();
+    }
+    $("#show-signup").addEventListener("click", () => showSignup(true));
+    $("#show-login").addEventListener("click", () => showSignup(false));
+    $("#signup").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = $("#signup-submit");
+      button.disabled = true;
+      try {
+        setMessage("");
+        await api("/api/signup", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: $("#signup-email").value, passphrase: $("#signup-passphrase").value })
+        });
+        await showApp(await api("/api/session"));
+      } catch (error) {
+        setMessage(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
     // ---- Jobs: what the upload and media pipeline is doing ----
 
     const jobsCount = jobsButton.querySelector(".job-count");
@@ -2241,12 +2851,14 @@
     async function loadJobs() {
       const request = ++jobsRequest;
       const withArtists = !jobsView.hidden;
+      if (!activeWorkspace) return;
+      const base = `/api/workspaces/${encodeURIComponent(activeWorkspace.id)}`;
       try {
         const [data, artistData] = await Promise.all([
-          api("/api/jobs"),
-          withArtists ? api("/api/artists") : null
+          api(base + "/jobs"),
+          withArtists ? api(base + "/artists") : null
         ]);
-        if (request !== jobsRequest) return;
+        if (request !== jobsRequest || !base.endsWith(encodeURIComponent(activeWorkspace.id))) return;
         jobsData = data;
         if (artistData) jobArtists = artistData.artists;
         renderJobs();
