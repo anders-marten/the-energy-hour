@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { renderAudio, probeDurationSeconds, measureLoudness } from "../src/ffmpeg.js";
+import { renderAudio, probeDurationSeconds, measureLoudness, audioFilterChain } from "../src/ffmpeg.js";
 import { renderNormalizedAudio } from "../src/loudness.js";
 import { renderImage } from "../src/images.js";
 import { isMoovFirst, durationsMatch, planAudioAction, ProcessingError, LOUDNESS_TARGET_LUFS, TRUE_PEAK_CEILING_DBTP, TRUE_PEAK_TOLERANCE_DB } from "../src/service.js";
@@ -49,9 +49,9 @@ async function makeSource(name, filterGraph, outputArgs = ["-c:a", "pcm_s24le"])
   return { dir, sourcePath };
 }
 
-async function normalise(sourcePath, dir, contentType = "audio/wav") {
+async function normalise(sourcePath, dir, contentType = "audio/wav", { limiter = false } = {}) {
   const targetPath = path.join(dir, "target.m4a");
-  const report = await renderNormalizedAudio(sourcePath, targetPath, { ...planAudioAction(contentType), title: "Loudness" });
+  const report = await renderNormalizedAudio(sourcePath, targetPath, { ...planAudioAction(contentType), title: "Loudness", limiter });
   return { report, targetPath };
 }
 
@@ -128,4 +128,28 @@ test("ebur128 measures the same loudness and true peak as loudnorm", async () =>
   const measured = await measureLoudness(sourcePath);
   assert.ok(Math.abs(measured.integratedLufs - Number(loudnorm.input_i)) <= 0.1, `${measured.integratedLufs} vs ${loudnorm.input_i}`);
   assert.ok(Math.abs(measured.truePeakDbtp - Number(loudnorm.input_tp)) <= 0.1, `${measured.truePeakDbtp} vs ${loudnorm.input_tp}`);
+});
+
+test("the limiter lifts a peak-limited track by up to 2 dB and keeps the true peak at the ceiling", async () => {
+  const { dir, sourcePath } = await makeSource(
+    "limited.wav",
+    "anoisesrc=color=pink:amplitude=0.03:duration=8:seed=2,volume='if(between(t,4,4.05),30,1)':eval=frame"
+  );
+  const without = (await normalise(sourcePath, dir)).report;
+  const { report, targetPath } = await normalise(sourcePath, dir, "audio/wav", { limiter: true });
+  assert.ok(report.limiter.enabled && report.limiter.thresholdDbtp !== null);
+  assert.equal(Math.round((report.gainDb - without.gainDb) * 100) / 100, 2, "2 dB more gain");
+  // Less than 2 dB louder: the burst the limiter pulls down is part of the loudness.
+  assert.ok(report.output.integratedLufs - without.output.integratedLufs >= 1,
+    `${report.output.integratedLufs} vs ${without.output.integratedLufs} without the limiter`);
+  assertWithinCeiling(report);
+  assert.equal(durationsMatch(8, await probeDurationSeconds(targetPath)), true, "the limiter's look-ahead is compensated");
+});
+
+test("an opted-out upload runs no limiter", async () => {
+  const { dir, sourcePath } = await makeSource("optout.wav", "anoisesrc=color=pink:amplitude=0.03:duration=6:seed=7,volume='if(between(t,3,3.05),30,1)':eval=frame");
+  const { report } = await normalise(sourcePath, dir, "audio/wav", { limiter: false });
+  assert.equal(report.limiter.enabled, false);
+  assert.equal(report.limiter.thresholdDbtp, null);
+  assert.equal(audioFilterChain({ gainDb: -1 }), "volume=-1.00dB");
 });

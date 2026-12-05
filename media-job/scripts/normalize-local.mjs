@@ -4,7 +4,7 @@
 // and the wall-clock time of each pass. For checking the processing on real
 // masters and for timing it on a given machine.
 //
-//   node media-job/scripts/normalize-local.mjs [--out DIR] FILE...
+//   node media-job/scripts/normalize-local.mjs [--out DIR] [--no-limiter] FILE...
 //
 // Without --out the encoded files go to a temporary folder that is removed
 // afterwards.
@@ -20,8 +20,11 @@ const args = process.argv.slice(2);
 let outDir = null;
 const outIndex = args.indexOf("--out");
 if (outIndex !== -1) [, outDir] = args.splice(outIndex, 2);
+const noLimiterIndex = args.indexOf("--no-limiter");
+const limiter = noLimiterIndex === -1;
+if (!limiter) args.splice(noLimiterIndex, 1);
 if (!args.length) {
-  console.error("Usage: normalize-local.mjs [--out DIR] FILE...");
+  console.error("Usage: normalize-local.mjs [--out DIR] [--no-limiter] FILE...");
   process.exit(2);
 }
 
@@ -35,12 +38,12 @@ try {
     const plan = planAudioAction(CONTENT_TYPES[path.extname(file).toLowerCase()]);
     const target = path.join(workDir, `${name}.normalized.${plan.format}`);
     try {
-      const report = await renderNormalizedAudio(file, target, { ...plan, title: name });
+      const report = await renderNormalizedAudio(file, target, { ...plan, title: name, limiter });
       console.log(JSON.stringify({ file: path.basename(file), report }));
       const t = report.timingsMs;
       rows.push([
         path.basename(file), fmt(report.durationSeconds, 0), fmt(report.input.integratedLufs), fmt(report.input.truePeakDbtp),
-        fmt(report.gainDb, 2), report.limitedBy, fmt(report.output.integratedLufs), fmt(report.output.truePeakDbtp, 2),
+        fmt(report.gainDb, 2), report.limitedBy, report.limiter.thresholdDbtp === null ? "-" : fmt(report.limiter.thresholdDbtp, 2), report.encoder, fmt(report.output.integratedLufs), fmt(report.output.truePeakDbtp, 2),
         report.attempts.length, fmt(t.measure / 1000), fmt(t.encode.reduce((a, b) => a + b, 0) / 1000),
         fmt(t.verify.reduce((a, b) => a + b, 0) / 1000), fmt(t.total / 1000), `${fmt(report.durationSeconds / (t.total / 1000), 0)}x`
       ]);
@@ -53,6 +56,6 @@ try {
   if (!outDir) await rm(workDir, { recursive: true, force: true });
 }
 
-const header = ["file", "s", "in LUFS", "in dBTP", "gain dB", "limited by", "out LUFS", "out dBTP", "tries", "measure s", "encode s", "verify s", "total s", "realtime"];
+const header = ["file", "s", "in LUFS", "in dBTP", "gain dB", "limited by", "limiter dBTP", "encoder", "out LUFS", "out dBTP", "tries", "measure s", "encode s", "verify s", "total s", "realtime"];
 console.log(`\n| ${header.join(" | ")} |\n|${header.map(() => "---").join("|")}|`);
 for (const row of rows) console.log(`| ${row.join(" | ")} |`);

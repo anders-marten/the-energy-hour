@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   planAudioAction, sha256Hex, buildMediaObjectKey, durationsMatch, isMoovFirst, buildPlaylistEntry, ProcessingError,
-  parseEbur128Summary, planLoudnessGain, gainAfterOvershoot
+  parseEbur128Summary, planLoudnessGain, gainAfterOvershoot, renderAfterOvershoot
 } from "../src/service.js";
 
 test("plans an AAC encode for every supported source, since normalisation changes every sample", () => {
@@ -100,16 +100,16 @@ test("reads silence and refuses a log without a summary", () => {
 });
 
 test("raises a quiet track with headroom all the way to the target", () => {
-  assert.deepEqual(planLoudnessGain({ integratedLufs: -20, truePeakDbtp: -9 }), { gainDb: 6, limitedBy: "loudness" });
+  assert.deepEqual(planLoudnessGain({ integratedLufs: -20, truePeakDbtp: -9 }), { gainDb: 6, limitedBy: "loudness", limiterDbtp: null });
 });
 
 test("stops a dynamic track's gain at the true-peak ceiling, below the target", () => {
   // -18.6 LUFS with a -0.2 dBTP peak: reaching -14 would need +4.6 dB.
-  assert.deepEqual(planLoudnessGain({ integratedLufs: -18.6, truePeakDbtp: -0.2 }), { gainDb: -0.8, limitedBy: "true-peak" });
+  assert.deepEqual(planLoudnessGain({ integratedLufs: -18.6, truePeakDbtp: -0.2 }), { gainDb: -0.8, limitedBy: "true-peak", limiterDbtp: null });
 });
 
 test("turns a loud track down to the target", () => {
-  assert.deepEqual(planLoudnessGain({ integratedLufs: -7.6, truePeakDbtp: 0.8 }), { gainDb: -6.4, limitedBy: "loudness" });
+  assert.deepEqual(planLoudnessGain({ integratedLufs: -7.6, truePeakDbtp: 0.8 }), { gainDb: -6.4, limitedBy: "loudness", limiterDbtp: null });
 });
 
 test("honours another target and ceiling", () => {
@@ -127,4 +127,27 @@ test("keeps an encode within the ceiling and lowers the gain after an overshoot"
   assert.equal(gainAfterOvershoot(-3, -1.2), null);
   assert.equal(gainAfterOvershoot(-3, -0.97), null); // within the tolerance
   assert.equal(gainAfterOvershoot(-3, -0.7), -3.4); // 0.3 dB over + 0.1 dB margin
+});
+
+// --- Limiter (on unless the upload opts out) ---------------------------------
+
+test("with the limiter, lets the gain push the peaks up to 2 dB over the ceiling", () => {
+  // -18.6 LUFS, -0.2 dBTP: +1.2 dB puts the peaks at +1.0, which the limiter
+  // at -1.2 dBTP pulls back under the -1 dBTP ceiling.
+  assert.deepEqual(planLoudnessGain({ integratedLufs: -18.6, truePeakDbtp: -0.2 }, { limiter: true }),
+    { gainDb: 1.2, limitedBy: "true-peak", limiterDbtp: -1.2 });
+});
+
+test("runs no limiter when the gain alone keeps the peaks under the ceiling", () => {
+  assert.deepEqual(planLoudnessGain({ integratedLufs: -7.6, truePeakDbtp: 0.8 }, { limiter: true }),
+    { gainDb: -6.4, limitedBy: "loudness", limiterDbtp: null });
+  // Reaches the target with less than the full allowance: still limited.
+  assert.deepEqual(planLoudnessGain({ integratedLufs: -14.4, truePeakDbtp: 0 }, { limiter: true }),
+    { gainDb: 0.4, limitedBy: "loudness", limiterDbtp: -1.2 });
+});
+
+test("lowers the limiter threshold, not the gain, after an overshoot with the limiter", () => {
+  assert.equal(renderAfterOvershoot({ gainDb: 1.2, limiterDbtp: -1.2 }, -1.0), null);
+  assert.deepEqual(renderAfterOvershoot({ gainDb: 1.2, limiterDbtp: -1.2 }, -0.5), { gainDb: 1.2, limiterDbtp: -1.8 });
+  assert.deepEqual(renderAfterOvershoot({ gainDb: -3, limiterDbtp: null }, -0.7), { gainDb: -3.4, limiterDbtp: null });
 });

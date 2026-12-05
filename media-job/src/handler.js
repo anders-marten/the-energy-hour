@@ -134,7 +134,10 @@ async function findCandidateTracks(pool) {
 // together, by id, so an upload validated during the run waits for the next.
 async function loadValidatedUploads(client, trackId) {
   const { rows } = await client.query(
-    `SELECT id, kind, object_key, content_type FROM energy_hour.track_upload
+    // limiter via to_jsonb: a database without 018_upload_limiter.sql yet
+    // gives null (limiter on) instead of failing the query.
+    `SELECT id, kind, object_key, content_type, to_jsonb(u)->'limiter' AS limiter
+     FROM energy_hour.track_upload u
      WHERE track_id = $1 AND state = 'validated'
      ORDER BY created_at ASC`,
     [trackId]
@@ -159,7 +162,7 @@ async function processAudio(s3, sourceBucket, targetBucket, trackId, upload, tit
   const downloadMs = Math.round(performance.now() - downloadStart);
   let report;
   try {
-    report = await renderNormalizedAudio(sourcePath, targetPath, { ...plan, title });
+    report = await renderNormalizedAudio(sourcePath, targetPath, { ...plan, title, limiter: upload.limiter !== false });
   } catch (error) {
     if (error?.report) error.report.timingsMs.download = downloadMs;
     throw error;

@@ -43,10 +43,12 @@ export function planAudioAction(contentType) {
 
 // --- Loudness normalisation ------------------------------------------------
 //
-// One static gain for the whole track (ffmpeg's "volume" filter), never a
-// dynamic one: the master's own dynamics are left alone. The gain reaches
-// the loudness target unless that would push the true peak over the
-// ceiling; then the track stays quieter than the target.
+// One static gain for the whole track (ffmpeg's "volume" filter): the
+// master's own dynamics are left alone. The gain reaches the loudness target
+// unless that would push the true peak over the ceiling; then the track
+// stays quieter than the target. With the limiter (on unless the upload
+// opted out), the gain may push the peaks up to LIMITER_ALLOWANCE_DB over
+// the ceiling, and a true-peak limiter brings just those peaks back down.
 
 export const LOUDNESS_TARGET_LUFS = -14;
 export const TRUE_PEAK_CEILING_DBTP = -1;
@@ -60,6 +62,12 @@ export const TRUE_PEAK_TOLERANCE_DB = 0.05;
 // Extra headroom taken off on each re-encode, so one retry is usually enough.
 export const TRUE_PEAK_RETRY_MARGIN_DB = 0.1;
 export const MAX_ENCODE_ATTEMPTS = 3;
+// How far the limiter may pull the loudest peaks down (Anders' choice after
+// a listening test, 2026-12-05: no audible artefacts at 2 dB).
+export const LIMITER_ALLOWANCE_DB = 2;
+// The limiter's threshold sits this far below the ceiling: resampling back
+// from 4x and the AAC encode add a little to the peaks.
+export const LIMITER_HEADROOM_DB = 0.2;
 
 function decibels(value) {
   const number = Number.parseFloat(value);
@@ -91,17 +99,28 @@ export function parseEbur128Summary(log) {
 const roundDb = (value) => Math.round(value * 100) / 100;
 
 /**
- * gainDb = min(target - measured loudness, ceiling - measured true peak).
+ * gainDb = min(target - measured loudness, ceiling - measured true peak + allowance),
+ * where allowance is LIMITER_ALLOWANCE_DB with the limiter and 0 without.
+ * limiterDbtp is the limiter's threshold when the gain pushes the peaks over
+ * the ceiling, and null when no limiting is needed (then no limiter runs).
  * Throws for a silent track, which no gain can fix.
  */
-export function planLoudnessGain(measured, { targetLufs = LOUDNESS_TARGET_LUFS, ceilingDbtp = TRUE_PEAK_CEILING_DBTP } = {}) {
+export function planLoudnessGain(measured, {
+  targetLufs = LOUDNESS_TARGET_LUFS, ceilingDbtp = TRUE_PEAK_CEILING_DBTP, limiter = false
+} = {}) {
   const { integratedLufs, truePeakDbtp } = measured;
   if (!Number.isFinite(integratedLufs) || integratedLufs <= SILENCE_LUFS || !Number.isFinite(truePeakDbtp)) {
     throw new ProcessingError("Ljudfilen är tyst eller saknar ett användbart ljudspår.");
   }
   const toTarget = targetLufs - integratedLufs;
-  const toCeiling = ceilingDbtp - truePeakDbtp;
-  return { gainDb: roundDb(Math.min(toTarget, toCeiling)), limitedBy: toCeiling < toTarget ? "true-peak" : "loudness" };
+  const toCeiling = ceilingDbtp - truePeakDbtp + (limiter ? LIMITER_ALLOWANCE_DB : 0);
+  const gainDb = roundDb(Math.min(toTarget, toCeiling));
+  const peakAfterGain = truePeakDbtp + gainDb;
+  return {
+    gainDb,
+    limitedBy: toCeiling < toTarget ? "true-peak" : "loudness",
+    limiterDbtp: limiter && peakAfterGain > ceilingDbtp ? roundDb(ceilingDbtp - LIMITER_HEADROOM_DB) : null
+  };
 }
 
 /**
@@ -113,6 +132,18 @@ export function gainAfterOvershoot(gainDb, encodedTruePeakDbtp, { ceilingDbtp = 
   const overshoot = encodedTruePeakDbtp - ceilingDbtp;
   if (overshoot <= TRUE_PEAK_TOLERANCE_DB) return null;
   return roundDb(gainDb - overshoot - TRUE_PEAK_RETRY_MARGIN_DB);
+}
+
+/**
+ * The next render after an encode that went over the ceiling, or null when
+ * it did not. With the limiter running, its threshold is lowered and the
+ * loudness kept; otherwise the gain is lowered (see gainAfterOvershoot).
+ */
+export function renderAfterOvershoot({ gainDb, limiterDbtp }, encodedTruePeakDbtp, { ceilingDbtp = TRUE_PEAK_CEILING_DBTP } = {}) {
+  const overshoot = encodedTruePeakDbtp - ceilingDbtp;
+  if (overshoot <= TRUE_PEAK_TOLERANCE_DB) return null;
+  if (limiterDbtp !== null) return { gainDb, limiterDbtp: roundDb(limiterDbtp - overshoot - TRUE_PEAK_RETRY_MARGIN_DB) };
+  return { gainDb: gainAfterOvershoot(gainDb, encodedTruePeakDbtp, { ceilingDbtp }), limiterDbtp: null };
 }
 
 export function sha256Hex(buffer) {

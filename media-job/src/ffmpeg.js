@@ -55,18 +55,72 @@ export async function probeDurationSeconds(filePath) {
   return seconds;
 }
 
+// Fraunhofer's encoder when this ffmpeg has it (the job image is built with
+// it, see media-job/Dockerfile), else ffmpeg's own: that one adds erratic
+// true peaks of 2-4 dB, which the verify step then has to give back.
+// MEDIA_JOB_AAC_ENCODER overrides the choice.
+let aacEncoderPromise;
+export function aacEncoder() {
+  if (process.env.MEDIA_JOB_AAC_ENCODER) return Promise.resolve(process.env.MEDIA_JOB_AAC_ENCODER);
+  aacEncoderPromise ??= new Promise((resolve) => {
+    let stdout = "";
+    const child = spawn("ffmpeg", ["-hide_banner", "-encoders"], { stdio: ["ignore", "pipe", "ignore"] });
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.on("error", () => resolve("aac"));
+    child.on("close", () => resolve(/\blibfdk_aac\b/.test(stdout) ? "libfdk_aac" : "aac"));
+  });
+  return aacEncoderPromise;
+}
+
+export async function probeSampleRate(filePath) {
+  let stdout = "";
+  await new Promise((resolve, reject) => {
+    const child = spawn("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate", "-of", "csv=p=0", filePath]);
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.on("error", reject);
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new ProcessingError(`ffprobe exited with code ${code}`))));
+  });
+  const rate = Number.parseInt(stdout.trim(), 10);
+  if (!Number.isFinite(rate) || rate <= 0) throw new ProcessingError("ffprobe could not determine the sample rate.");
+  return rate;
+}
+
+/**
+ * The audio filter chain for one render: the static gain, and with
+ * limiterDbtp a true-peak limiter at that threshold. The limiter runs on 4x
+ * oversampled audio (so sample peaks there are true peaks) with 5 ms
+ * look-ahead, 80 ms release and no automatic make-up gain, then the audio
+ * goes back to its own sample rate.
+ */
+export function audioFilterChain({ gainDb = 0, limiterDbtp = null, sampleRate = null }) {
+  const filters = [];
+  if (limiterDbtp !== null) filters.push("aformat=sample_fmts=fltp");
+  if (gainDb) filters.push(`volume=${gainDb.toFixed(2)}dB`);
+  if (limiterDbtp !== null) {
+    if (!sampleRate) throw new ProcessingError("The limiter needs the source sample rate.");
+    const limit = Math.pow(10, limiterDbtp / 20).toFixed(5);
+    filters.push(
+      "aresample=192000:filter_size=64:cutoff=0.97",
+      `alimiter=limit=${limit}:attack=5:release=80:level=0:asc=1:latency=1`,
+      `aresample=${sampleRate}:filter_size=64:cutoff=0.97`
+    );
+  }
+  return filters.join(",");
+}
+
 /**
  * Turns a source audio file into the published file:
- * - mode "encode": re-encodes to AAC-LC at AUDIO_BITRATE, applying gainDb
- *   (one static gain for the whole track) in the same pass.
+ * - mode "encode": re-encodes to AAC-LC at AUDIO_BITRATE, applying the gain
+ *   (and limiter, see audioFilterChain) in the same pass.
  * - mode "remux": stream-copies the audio only, with fast start for m4a.
  * Metadata is stripped and replaced with just title/artist.
  */
-export async function renderAudio(sourcePath, targetPath, { mode, format, title, gainDb = 0 }) {
+export async function renderAudio(sourcePath, targetPath, { mode, format, title, gainDb = 0, limiterDbtp = null, sampleRate = null }) {
   const args = ["-v", "error", "-y", "-i", sourcePath, "-map", "0:a:0", "-vn"];
   if (mode === "encode") {
-    if (gainDb) args.push("-af", `volume=${gainDb.toFixed(2)}dB`);
-    args.push("-c:a", "aac", "-b:a", String(AUDIO_BITRATE));
+    const chain = audioFilterChain({ gainDb, limiterDbtp, sampleRate });
+    if (chain) args.push("-af", chain);
+    args.push("-c:a", await aacEncoder(), "-b:a", String(AUDIO_BITRATE));
   } else {
     args.push("-c", "copy");
   }

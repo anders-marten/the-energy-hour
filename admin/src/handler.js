@@ -1181,13 +1181,17 @@ async function uploadUrl(event, trackId) {
   const { rowCount } = await getPool().query("SELECT id FROM energy_hour.track WHERE id=$1", [trackId]);
   if (!rowCount) return json(404, { error: "Track not found." });
 
+  // The media job's limiter (see media-job/src/loudness.js) is on unless
+  // the upload switches it off; only audio uses it.
+  const limiter = kind === "audio" ? input.limiter !== false : true;
+
   const uploadId = randomUUID();
   const extension = contentType === "audio/mpeg" ? "mp3" : contentType === "audio/mp4" || contentType === "audio/x-m4a" ? "m4a" : contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : kind === "audio" ? "wav" : "jpg";
   const objectKey = `uploads/${trackId}/${uploadId}.${extension}`;
   await getPool().query(
-    `INSERT INTO energy_hour.track_upload(id,track_id,kind,object_key,content_type,state)
-     VALUES ($1,$2,$3,$4,$5,'requested')`,
-    [uploadId, trackId, kind, objectKey, contentType]
+    `INSERT INTO energy_hour.track_upload(id,track_id,kind,object_key,content_type,state,limiter)
+     VALUES ($1,$2,$3,$4,$5,'requested',$6)`,
+    [uploadId, trackId, kind, objectKey, contentType, limiter]
   );
   const url = await getSignedUrl(getS3(), new PutObjectCommand({
     Bucket: required("ADMIN_UPLOAD_BUCKET"),
