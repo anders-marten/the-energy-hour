@@ -11,6 +11,7 @@ import {
 import { verifyPassphrase, hashPassphrase } from "./passphrase.js";
 import { validateArtistProfile } from "./artist-profile.js";
 import { buildInviteEmail } from "./invite-email.js";
+import { buildSignInEmail } from "./sign-in-email.js";
 import {
   validateInvite, validateSignup, effectiveRole, artistSlotsLeft, inviteResendWait, normalizeEmail, INVITE_RESEND_SECONDS
 } from "./workspace.js";
@@ -117,11 +118,7 @@ async function sendEmail(email, code) {
     console.log(`[local dev] sign-in code for ${email}: ${code}`);
     return;
   }
-  await sendMail(email, {
-    subject: "The Energy Hour admin code",
-    text: `Your sign-in code is ${code}. It expires in 10 minutes.`,
-    html: `<p>Your sign-in code is <strong>${code}</strong>. It expires in 10 minutes.</p>`
-  });
+  await sendMail(email, buildSignInEmail(code));
 }
 
 // The invitation names the workspace and the role, and says how to get in:
@@ -134,10 +131,10 @@ async function sendInviteEmail(email, workspaceName, role, inviterEmail) {
     return;
   }
   const adminOrigin = process.env.ADMIN_INVITE_ORIGIN || "https://admin.trakks.org";
-  await sendMail(email, buildInviteEmail({ email, workspaceName, role, inviterEmail, adminOrigin }), "Trakks Admin");
+  await sendMail(email, buildInviteEmail({ email, workspaceName, role, inviterEmail, adminOrigin }));
 }
 
-async function sendMail(email, { subject, text, html }, fromName = "The Energy Hour") {
+async function sendMail(email, { subject, text, html }) {
   const projectId = required("ADMIN_TEM_PROJECT_ID");
   const secret = required("ADMIN_TEM_SECRET_KEY");
   const from = required("ADMIN_TEM_FROM");
@@ -147,7 +144,7 @@ async function sendMail(email, { subject, text, html }, fromName = "The Energy H
     headers: { "Content-Type": "application/json", "X-Auth-Token": secret },
     body: JSON.stringify({
       project_id: projectId,
-      from: { name: fromName, email: from },
+      from: { name: "Trakks Admin", email: from },
       to: [{ name: email, email }],
       subject, text, html
     }),
