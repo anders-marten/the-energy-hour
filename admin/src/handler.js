@@ -1,10 +1,10 @@
 import pg from "pg";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID, randomBytes, createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
-  MAX_BODY_BYTES, createSession, verifySession, validateTrackUpdate, randomChallengeCode, challengeHash,
+  MAX_BODY_BYTES, createSession, verifySession, sessionIssuedAt, validateTrackUpdate, randomChallengeCode, challengeHash,
   ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer,
   securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES, artistPublication, artistDeletionRefusal
 } from "./service.js";
@@ -12,8 +12,10 @@ import { verifyPassphrase, hashPassphrase } from "./passphrase.js";
 import { validateArtistProfile } from "./artist-profile.js";
 import { buildInviteEmail } from "./invite-email.js";
 import { buildSignInEmail } from "./sign-in-email.js";
+import { buildResetEmail, buildPassphraseChangedEmail } from "./passphrase-email.js";
 import {
-  validateInvite, validateSignup, effectiveRole, artistSlotsLeft, inviteResendWait, normalizeEmail, INVITE_RESEND_SECONDS
+  validateInvite, validateSignup, effectiveRole, artistSlotsLeft, inviteResendWait, normalizeEmail, INVITE_RESEND_SECONDS,
+  validEmail, validateNewPassphrase, RESET_LINK_MINUTES, RESET_REQUEST_SECONDS, RESET_REQUESTS_PER_HOUR, RESET_TOKEN_PATTERN
 } from "./workspace.js";
 
 const { LEGACY_ARTIST, playlistKey, playlistLock, lyricsLocation, writePlaylist } = await import(
@@ -105,9 +107,11 @@ async function auth(event) {
   const session = verifySession(required("ADMIN_SESSION_SECRET"), token);
   if (!session || !UUID_PATTERN.test(session.userId)) return null;
   const { rows: [user] } = await getPool().query(
-    "SELECT id, email, role FROM energy_hour.admin_user WHERE id=$1", [session.userId]
+    "SELECT id, email, role, passphrase_changed_at FROM energy_hour.admin_user WHERE id=$1", [session.userId]
   );
-  return user;
+  // A passphrase change signs out every session issued before it.
+  if (!user || (user.passphrase_changed_at && sessionIssuedAt(session) < user.passphrase_changed_at.getTime())) return null;
+  return { id: user.id, email: user.email, role: user.role };
 }
 
 async function sendEmail(email, code) {
@@ -130,8 +134,12 @@ async function sendInviteEmail(email, workspaceName, role, inviterEmail) {
     console.log(`[local dev] invitation for ${email} to ${workspaceName} as ${role}`);
     return;
   }
-  const adminOrigin = process.env.ADMIN_INVITE_ORIGIN || "https://admin.trakks.org";
-  await sendMail(email, buildInviteEmail({ email, workspaceName, role, inviterEmail, adminOrigin }));
+  await sendMail(email, buildInviteEmail({ email, workspaceName, role, inviterEmail, adminOrigin: linkOrigin() }));
+}
+
+// Links in emails go to the Trakks Admin address, whichever domain was used.
+function linkOrigin() {
+  return process.env.ADMIN_INVITE_ORIGIN || (process.env.ADMIN_LOCAL_DEV ? "http://127.0.0.1:4174" : "https://admin.trakks.org");
 }
 
 async function sendMail(email, { subject, text, html }) {
@@ -239,8 +247,8 @@ async function loginVerify(event) {
   return json(200, { ok: true }, { "Set-Cookie": sessionCookie(challenge.user_id) });
 }
 
-function sessionCookie(userId) {
-  const session = createSession(required("ADMIN_SESSION_SECRET"), userId);
+function sessionCookie(userId, now = Date.now()) {
+  const session = createSession(required("ADMIN_SESSION_SECRET"), userId, now);
   // Secure requires HTTPS; serve-local.js runs over plain HTTP, so browsers
   // would otherwise refuse to store the cookie there.
   const secure = process.env.ADMIN_LOCAL_DEV ? "" : " Secure;";
@@ -305,6 +313,125 @@ async function signup(event) {
     client.release();
   }
   return json(201, { ok: true }, { "Set-Cookie": sessionCookie(userId) });
+}
+
+// Forgotten passphrase, step one: email a single-use link. The answer is the
+// same whether or not the address has an account, and requests for one
+// account are spaced out so the endpoint cannot be used to flood a mailbox.
+async function passphraseForgot(event) {
+  const bytes = decodeBody(event);
+  if (bytes.length > MAX_BODY_BYTES) return json(413, { error: "Request too large." });
+  let input;
+  try { input = JSON.parse(bytes.toString("utf8")); } catch { return json(400, { error: "Invalid JSON." }); }
+  const email = normalizeEmail(input?.email);
+  if (!validEmail(email)) return json(400, { error: "Skriv en giltig e-postadress." });
+
+  const emailHash = createHash("sha256").update(email).digest("hex");
+  const token = randomBytes(32).toString("base64url");
+  let send = false;
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(132, hashtext($1))", [emailHash]);
+    const { rows: [user] } = await client.query("SELECT id FROM energy_hour.admin_user WHERE email=$1", [email]);
+    if (user) {
+      const { rows: [recent] } = await client.query(
+        "SELECT count(*)::int AS hour, " +
+        "count(*) FILTER (WHERE created_at > now() - make_interval(secs => $2))::int AS latest " +
+        "FROM energy_hour.admin_passphrase_reset WHERE user_id=$1 AND created_at > now() - interval '1 hour'",
+        [user.id, RESET_REQUEST_SECONDS]
+      );
+      if (!recent.latest && recent.hour < RESET_REQUESTS_PER_HOUR) {
+        // Only the newest link works.
+        await client.query(
+          "UPDATE energy_hour.admin_passphrase_reset SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL",
+          [user.id]
+        );
+        await client.query(
+          "INSERT INTO energy_hour.admin_passphrase_reset(id,user_id,token_hash,expires_at) " +
+          "VALUES ($1,$2,$3,now()+make_interval(mins => $4))",
+          [randomUUID(), user.id, sha256Hex(token), RESET_LINK_MINUTES]
+        );
+        await client.query(
+          "INSERT INTO energy_hour.admin_audit(id,action,login_email_hash) VALUES($1,'passphrase-reset-requested',$2)",
+          [randomUUID(), emailHash]
+        );
+        send = true;
+      }
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+  if (send) {
+    const mail = buildResetEmail({ email, adminOrigin: linkOrigin(), token, minutes: RESET_LINK_MINUTES });
+    if (process.env.ADMIN_LOCAL_DEV && !process.env.ADMIN_TEM_SECRET_KEY) {
+      console.log(`[local dev] passphrase reset link for ${email}: ${mail.url}`);
+    } else {
+      await sendMail(email, mail);
+    }
+  }
+  return json(200, { ok: true });
+}
+
+// Forgotten passphrase, step two: the link's token and a new passphrase.
+// Redeeming the link proves the mailbox, as the emailed sign-in code does, so
+// the person is signed in; every other session is signed out.
+async function passphraseReset(event) {
+  const bytes = decodeBody(event);
+  if (bytes.length > MAX_BODY_BYTES) return json(413, { error: "Request too large." });
+  let input;
+  try { input = JSON.parse(bytes.toString("utf8")); } catch { return json(400, { error: "Invalid JSON." }); }
+  const token = String(input?.token || "");
+  let passphrase;
+  try { passphrase = validateNewPassphrase(input?.passphrase); } catch (error) { return json(400, { error: error.message }); }
+  const expired = json(410, { error: "Länken har gått ut eller redan använts. Be om en ny." });
+  if (!RESET_TOKEN_PATTERN.test(token)) return expired;
+
+  const hash = await hashPassphrase(passphrase);
+  const now = Date.now();
+  let user;
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const { rows: [reset] } = await client.query(
+      "UPDATE energy_hour.admin_passphrase_reset SET consumed_at=now() " +
+      "WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at > now() RETURNING user_id",
+      [sha256Hex(token)]
+    );
+    if (!reset) {
+      await client.query("ROLLBACK");
+      return expired;
+    }
+    ({ rows: [user] } = await client.query(
+      "UPDATE energy_hour.admin_user SET passphrase_hash=$2, passphrase_changed_at=$3 WHERE id=$1 RETURNING id, email",
+      [reset.user_id, hash, new Date(now)]
+    ));
+    await client.query(
+      "INSERT INTO energy_hour.admin_audit(id,action,login_email_hash) VALUES($1,'passphrase-reset',$2)",
+      [randomUUID(), createHash("sha256").update(user.email).digest("hex")]
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+  if (process.env.ADMIN_LOCAL_DEV && !process.env.ADMIN_TEM_SECRET_KEY) {
+    console.log(`[local dev] passphrase changed for ${user.email}`);
+  } else {
+    try {
+      await sendMail(user.email, buildPassphraseChangedEmail({ email: user.email }));
+    } catch (error) {
+      // The new passphrase is already saved; the notice is a courtesy.
+      console.error("Passphrase change notice failed", error);
+    }
+  }
+  return json(200, { ok: true }, { "Set-Cookie": sessionCookie(user.id, now) });
 }
 
 // Turns the pending invitations to the user's address into memberships.
@@ -1228,6 +1355,8 @@ async function route(event) {
   if (method === "POST" && path === "/api/login/start") return loginStart(event);
   if (method === "POST" && path === "/api/login/verify") return loginVerify(event);
   if (method === "POST" && path === "/api/signup") return signup(event);
+  if (method === "POST" && path === "/api/passphrase/forgot") return passphraseForgot(event);
+  if (method === "POST" && path === "/api/passphrase/reset") return passphraseReset(event);
 
   const user = await auth(event);
   if (!user) return json(401, { error: "Sign in required." });

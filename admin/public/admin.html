@@ -341,6 +341,11 @@
     #login h2 { margin-bottom: 4px; }
     #login form .btn { width: 100%; margin-top: 14px; }
     .login-switch { margin: 14px 0 0; color: var(--muted); font-size: 0.9rem; text-align: center; }
+    #to-forgot + #to-signup { margin-top: 6px; }
+    .login-sent { margin-top: 14px; padding: 12px 14px; border-left: 3px solid var(--accent); border-radius: 8px; background: rgba(255,255,255,.04); }
+    .login-sent p { margin: 0; overflow-wrap: anywhere; }
+    .login-sent .hint { margin-top: 6px; }
+    .login-sent:focus { outline: none; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   </style>
 </head>
@@ -400,8 +405,28 @@
       <p class="hint" id="signup-hint">Minst 12 tecken. Gärna några ord i rad.</p>
       <button id="signup-submit" class="btn btn-primary" type="submit">Skapa konto</button>
     </form>
+    <form id="forgot" hidden>
+      <p class="hint" style="margin-top:6px">Vi mejlar en länk där du väljer en ny passphrase.</p>
+      <label for="forgot-email" style="margin-top:14px">E-post</label>
+      <input id="forgot-email" type="email" autocomplete="username" autocapitalize="off" required>
+      <button id="forgot-submit" class="btn btn-primary" type="submit">Skicka länk</button>
+    </form>
+    <div id="forgot-sent" class="login-sent" hidden tabindex="-1">
+      <p>Om det finns ett konto för <strong id="forgot-sent-email"></strong> har vi skickat en länk dit.</p>
+      <p class="hint">Länken gäller i 30 minuter. Hittar du inget mejl, titta i skräpposten.</p>
+    </div>
+    <form id="reset" hidden>
+      <input id="reset-token" type="hidden">
+      <label for="reset-email" style="margin-top:14px">E-post</label>
+      <input id="reset-email" type="email" autocomplete="username" readonly>
+      <label for="reset-passphrase">Ny passphrase</label>
+      <input id="reset-passphrase" type="password" autocomplete="new-password" minlength="12" required aria-describedby="reset-hint">
+      <p class="hint" id="reset-hint">Minst 12 tecken. Gärna några ord i rad.</p>
+      <button id="reset-submit" class="btn btn-primary" type="submit">Spara och logga in</button>
+    </form>
+    <p class="login-switch" id="to-forgot"><button class="link-btn" type="button" id="show-forgot">Glömt passphrase?</button></p>
     <p class="login-switch" id="to-signup">Har du fått en inbjudan? <button class="link-btn" type="button" id="show-signup">Skapa konto</button></p>
-    <p class="login-switch" id="to-login" hidden>Har du redan ett konto? <button class="link-btn" type="button" id="show-login">Logga in</button></p>
+    <p class="login-switch" id="to-login" hidden><span id="to-login-lead">Har du redan ett konto?</span> <button class="link-btn" type="button" id="show-login">Logga in</button></p>
   </section>
 
   <section id="app" hidden>
@@ -849,7 +874,7 @@
         const body = await response.text();
         let data = {};
         try { data = body ? JSON.parse(body) : {}; } catch {}
-        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        if (!response.ok) throw Object.assign(new Error(data.error || `HTTP ${response.status}`), { status: response.status });
         return data;
       } finally {
         finish?.();
@@ -886,7 +911,7 @@
       currentEmail = user.email;
       ({ workspaces } = await api("/api/workspaces"));
       login.hidden = true;
-      if (location.hash.split("?")[0] === "#skapa-konto") {
+      if (["#skapa-konto", "#ny-passphrase"].includes(location.hash.split("?")[0])) {
         history.replaceState(history.state, "", location.pathname + location.search);
       }
       logoutButton.hidden = false;
@@ -2627,15 +2652,28 @@
       } catch (error) { setMessage(error.message, true); }
     });
 
+    // The sign-in card has four modes: sign in, create an account (someone
+    // with an invitation), ask for a forgotten-passphrase link, and choose a
+    // new passphrase from that link.
+    const LOGIN_TITLE = { login: "Logga in", signup: "Skapa konto", forgot: "Glömt passphrase", reset: "Ny passphrase" };
+    function showLoginMode(mode) {
+      $("#login-start").hidden = mode !== "login";
+      $("#verify").hidden = true;
+      $("#signup").hidden = mode !== "signup";
+      $("#forgot").hidden = mode !== "forgot";
+      $("#forgot-sent").hidden = true;
+      $("#reset").hidden = mode !== "reset";
+      $("#to-forgot").hidden = mode !== "login";
+      $("#to-signup").hidden = mode !== "login";
+      $("#to-login").hidden = mode === "login";
+      $("#login h2").textContent = LOGIN_TITLE[mode];
+      $("#to-login-lead").textContent = mode === "signup" ? "Har du redan ett konto?" : "Tillbaka till";
+      $("#show-login").textContent = mode === "signup" ? "Logga in" : "inloggningen";
+      setMessage("");
+    }
     // Someone with an invitation creates an account and is signed in.
     function showSignup(show, invitedEmail = "") {
-      $("#login-start").hidden = show;
-      $("#verify").hidden = true;
-      $("#signup").hidden = !show;
-      $("#to-signup").hidden = show;
-      $("#to-login").hidden = !show;
-      $("#login h2").textContent = show ? "Skapa konto" : "Logga in";
-      setMessage("");
+      showLoginMode(show ? "signup" : "login");
       const email = $("#signup-email");
       if (show) {
         if (email.readOnly) email.value = "";
@@ -2651,6 +2689,7 @@
     function openInvitationSignup() {
       if (login.hidden) return false;
       const [page, params] = location.hash.split("?");
+      if (page === "#ny-passphrase") return openPassphraseReset();
       if (page !== "#skapa-konto") return false;
       showSignup(true, new URLSearchParams(params).get("email") || "");
       return true;
@@ -2659,7 +2698,89 @@
     $("#show-signup").addEventListener("click", () => {
       if (!openInvitationSignup()) showSignup(true);
     });
-    $("#show-login").addEventListener("click", () => showSignup(false));
+    $("#show-login").addEventListener("click", () => {
+      if (location.hash) history.replaceState(history.state, "", location.pathname + location.search);
+      showSignup(false);
+    });
+
+    // Forgotten passphrase: ask for a link, then choose a new passphrase there.
+    function showForgot(error = "") {
+      showLoginMode("forgot");
+      const email = $("#forgot-email");
+      if (!email.value) email.value = $("#reset-email").value || $("#email").value;
+      if (error) setMessage(error, true);
+      email.focus();
+    }
+    $("#show-forgot").addEventListener("click", () => showForgot());
+    $("#forgot").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = $("#forgot-submit");
+      button.disabled = true;
+      try {
+        setMessage("");
+        await api("/api/passphrase/forgot", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: $("#forgot-email").value })
+        });
+        $("#forgot").hidden = true;
+        $("#forgot-sent-email").textContent = $("#forgot-email").value.trim();
+        $("#forgot-sent").hidden = false;
+        $("#forgot-sent").focus();
+      } catch (error) {
+        setMessage(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+    // The token is taken out of the address bar once read, and kept for this
+    // tab only, so reloading the page still works.
+    const RESET_STORE = "trakks-reset";
+    function openPassphraseReset() {
+      const params = new URLSearchParams(location.hash.split("?")[1] || "");
+      let stored = {};
+      try { stored = JSON.parse(sessionStorage.getItem(RESET_STORE) || "{}"); } catch {}
+      const token = params.get("token") || stored.token || "";
+      // The address is shown for password managers; the token decides the account.
+      const email = params.get("email") || (params.get("token") ? "" : stored.email) || "";
+      try { sessionStorage.setItem(RESET_STORE, JSON.stringify({ token, email })); } catch {}
+      history.replaceState(history.state, "", location.pathname + location.search + "#ny-passphrase");
+      $("#reset-email").value = email;
+      if (!token) {
+        showForgot("Länken är ofullständig. Be om en ny här.");
+        return true;
+      }
+      showLoginMode("reset");
+      $("#reset-token").value = token;
+      $("#reset-email").hidden = $('label[for="reset-email"]').hidden = !email;
+      $("#reset-passphrase").focus();
+      return true;
+    }
+    $("#reset").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = $("#reset-submit");
+      button.disabled = true;
+      try {
+        setMessage("");
+        await api("/api/passphrase/reset", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: $("#reset-token").value, passphrase: $("#reset-passphrase").value })
+        });
+        $("#reset-passphrase").value = "";
+        $("#reset-token").value = "";
+        try { sessionStorage.removeItem(RESET_STORE); } catch {}
+        await showApp(await api("/api/session"));
+        setMessage("Passphrasen är bytt. Du är inloggad.");
+      } catch (error) {
+        if (error.status === 410) {
+          try { sessionStorage.removeItem(RESET_STORE); } catch {}
+          showForgot(error.message);
+        } else {
+          setMessage(error.message, true);
+        }
+      } finally {
+        button.disabled = false;
+      }
+    });
     $("#signup").addEventListener("submit", async (event) => {
       event.preventDefault();
       const button = $("#signup-submit");

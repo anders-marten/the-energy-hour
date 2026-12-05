@@ -93,8 +93,15 @@ export function constantTimeEqual(a, b) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
+export const SESSION_MS = 8 * 60 * 60 * 1000;
+
+// When a session was issued. Sessions from before iat was added carry only exp.
+export function sessionIssuedAt(session) {
+  return Number.isFinite(session?.iat) ? session.iat : session.exp - SESSION_MS;
+}
+
 export function createSession(secret, userId, now = Date.now()) {
-  const payload = Buffer.from(JSON.stringify({ userId, exp: now + 8 * 60 * 60 * 1000 })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ userId, iat: now, exp: now + SESSION_MS })).toString("base64url");
   const signature = createHmac("sha256", secret).update(payload).digest("base64url");
   return `${payload}.${signature}`;
 }
