@@ -16,6 +16,16 @@ try {
     [randomUUID(), email, hash]
   );
   console.log(rowCount ? "Created local superadmin " + email : "Local account already exists: " + email);
+
+  // A plain account for trying an editor's or owner's view. Invite it to a
+  // workspace from the admin (or create it there through Skapa konto).
+  const memberEmail = "kim@example.com";
+  const { rowCount: memberCreated } = await client.query(
+    "INSERT INTO energy_hour.admin_user(id,email,passphrase_hash,role) VALUES($1,$2,$3,'artist') " +
+    "ON CONFLICT (email) DO NOTHING",
+    [randomUUID(), memberEmail, await hashPassphrase("en lokal testfras for kim")]
+  );
+  console.log(memberCreated ? "Created local account " + memberEmail : "Local account already exists: " + memberEmail);
 } finally {
   await client.end();
 }
