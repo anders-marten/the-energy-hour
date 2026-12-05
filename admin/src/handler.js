@@ -520,7 +520,7 @@ async function listJobs(user, workspace) {
       LEFT JOIN energy_hour.track t ON t.id=e.track_id
       JOIN energy_hour.artist a ON a.id = coalesce(t.artist_id, e.artist_id)
       WHERE a.id = ANY($1::uuid[]) AND e.action = ANY($2::text[]) AND e.created_at > now() - interval '7 days'
-      ORDER BY e.created_at DESC LIMIT 60`, [artistIds, JOB_ACTIONS])
+      ORDER BY e.created_at DESC LIMIT 300`, [artistIds, JOB_ACTIONS])
   ]);
   return json(200, { active, failures, events, checked_at: new Date().toISOString() });
 }

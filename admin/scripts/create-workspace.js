@@ -3,7 +3,10 @@
 // member if the account exists, or invited (they sign up with that address
 // in the admin; the script sends no email).
 //
-//   ADMIN_OWNER_DATABASE_URL=… node admin/scripts/create-workspace.js "Hjalmars arbetsutrymme" 3 hjalmar@example.com
+// Name the workspace after its owner ("Hjalmar"): the admin header shows the
+// name as it is, under the member's role.
+//
+//   ADMIN_OWNER_DATABASE_URL=… node admin/scripts/create-workspace.js "Hjalmar" 3 hjalmar@example.com
 //   ADMIN_OWNER_DATABASE_URL=… node admin/scripts/create-workspace.js --limit <workspace-id> 5
 //
 // Locally ADMIN_OWNER_DATABASE_URL defaults to the compose database.
