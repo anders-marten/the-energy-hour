@@ -886,6 +886,9 @@
       currentEmail = user.email;
       ({ workspaces } = await api("/api/workspaces"));
       login.hidden = true;
+      if (location.hash.split("?")[0] === "#skapa-konto") {
+        history.replaceState(history.state, "", location.pathname + location.search);
+      }
       logoutButton.hidden = false;
       if (!workspaces.length) {
         setMessage("Kontot hör inte till något arbetsutrymme än.");
