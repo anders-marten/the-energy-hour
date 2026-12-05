@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { AUDIO_BITRATE, LOUDNESS_TARGET_LUFS, TRUE_PEAK_CEILING_DBTP, ProcessingError, parseLoudnormJson } from "./service.js";
+import { AUDIO_BITRATE, ProcessingError, parseEbur128Summary } from "./service.js";
 
 const ARTIST = "The Energy Hour";
 
@@ -17,18 +17,18 @@ function run(command, args) {
 }
 
 /**
- * Measures a file's integrated loudness and true peak with ffmpeg's
- * loudnorm filter (analysis only: its output is discarded). Only the first
+ * Measures a file's integrated loudness and true peak with ffmpeg's ebur128
+ * filter (analysis only: its output is discarded). Only the first
  * audio stream is read; a file without one gets a clear ProcessingError.
  */
 export async function measureLoudness(filePath) {
   if (!(await hasAudioStream(filePath))) throw new ProcessingError("Ljudfilen saknar ett användbart ljudspår.");
   const log = await run("ffmpeg", [
     "-hide_banner", "-nostats", "-i", filePath, "-map", "0:a:0", "-vn", "-sn", "-dn",
-    "-af", `loudnorm=I=${LOUDNESS_TARGET_LUFS}:TP=${TRUE_PEAK_CEILING_DBTP}:print_format=json`,
+    "-af", "ebur128=peak=true:framelog=quiet",
     "-f", "null", "-"
   ]);
-  return parseLoudnormJson(log);
+  return parseEbur128Summary(log);
 }
 
 async function hasAudioStream(filePath) {

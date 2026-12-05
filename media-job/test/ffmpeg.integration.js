@@ -119,3 +119,13 @@ test("refuses a file without an audio stream with a clear error", async () => {
   spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64", "-pix_fmt", "yuv420p", sourcePath]);
   await assert.rejects(measureLoudness(sourcePath), (error) => error instanceof ProcessingError && /ljudspår/.test(error.message));
 });
+
+test("ebur128 measures the same loudness and true peak as loudnorm", async () => {
+  const { sourcePath } = await makeSource("agree.wav", "anoisesrc=color=pink:amplitude=0.4:duration=10:seed=6,volume='if(between(t,6,6.02),2.2,1)':eval=frame");
+  const result = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", sourcePath, "-af", "loudnorm=print_format=json", "-f", "null", "-"]);
+  const log = String(result.stderr);
+  const loudnorm = JSON.parse(log.match(/\{[^{}]*"input_i"[^{}]*\}/g).pop());
+  const measured = await measureLoudness(sourcePath);
+  assert.ok(Math.abs(measured.integratedLufs - Number(loudnorm.input_i)) <= 0.1, `${measured.integratedLufs} vs ${loudnorm.input_i}`);
+  assert.ok(Math.abs(measured.truePeakDbtp - Number(loudnorm.input_tp)) <= 0.1, `${measured.truePeakDbtp} vs ${loudnorm.input_tp}`);
+});

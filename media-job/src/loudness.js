@@ -6,14 +6,15 @@ import {
 } from "./service.js";
 
 // Bumped when the processing below changes meaning, so stored reports
-// (track_upload.audio_processing) can be told apart.
-export const LOUDNESS_REPORT_VERSION = 1;
+// (track_upload.audio_processing) can be told apart. 1: measured with
+// loudnorm (never deployed); 2: measured with ebur128.
+export const LOUDNESS_REPORT_VERSION = 2;
 
 const elapsed = (start) => Math.round(performance.now() - start);
 
 /**
  * Loudness-normalises and encodes one source file:
- * 1. measures integrated loudness and true peak (loudnorm, analysis only),
+ * 1. measures integrated loudness and true peak (ebur128, analysis only),
  * 2. encodes with one static gain (see planLoudnessGain),
  * 3. measures the encoded file and, if the encoder pushed its true peak
  *    over the ceiling, encodes again from the original with less gain.

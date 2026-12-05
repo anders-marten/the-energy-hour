@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   planAudioAction, sha256Hex, buildMediaObjectKey, durationsMatch, isMoovFirst, buildPlaylistEntry, ProcessingError,
-  parseLoudnormJson, planLoudnessGain, gainAfterOvershoot
+  parseEbur128Summary, planLoudnessGain, gainAfterOvershoot
 } from "../src/service.js";
 
 test("plans an AAC encode for every supported source, since normalisation changes every sample", () => {
@@ -71,31 +71,32 @@ test("omits the lyrics URL when the track has no lyrics", () => {
 
 // --- Loudness normalisation -------------------------------------------------
 
-const LOUDNORM_LOG = `[Parsed_loudnorm_0 @ 0x1] 
-{
-	"input_i" : "-10.41",
-	"input_tp" : "-0.08",
-	"input_lra" : "3.00",
-	"input_thresh" : "-20.53",
-	"output_i" : "-14.02",
-	"output_tp" : "-1.00",
-	"output_lra" : "2.90",
-	"output_thresh" : "-24.10",
-	"normalization_type" : "dynamic",
-	"target_offset" : "0.02"
-}
-[out#0/null @ 0x2] video:0KiB audio:47597KiB
-size=N/A time=00:04:13.85 bitrate=N/A speed=45x`;
+const EBUR128_LOG = `[Parsed_ebur128_0 @ 0x1] Summary:
 
-test("parses loudnorm's JSON block even with log lines after it", () => {
-  assert.deepEqual(parseLoudnormJson(LOUDNORM_LOG), { integratedLufs: -10.41, truePeakDbtp: -0.08, loudnessRangeLu: 3 });
+  Integrated loudness:
+    I:         -10.4 LUFS
+    Threshold: -20.5 LUFS
+
+  Loudness range:
+    LRA:         3.0 LU
+    Threshold: -30.4 LUFS
+    LRA low:   -12.3 LUFS
+    LRA high:   -9.4 LUFS
+
+  True peak:
+    Peak:       -0.1 dBFS
+[out#0/null @ 0x2] video:0KiB audio:47597KiB
+size=N/A time=00:04:13.85 bitrate=N/A speed=348x`;
+
+test("parses ebur128's summary even with log lines after it", () => {
+  assert.deepEqual(parseEbur128Summary(EBUR128_LOG), { integratedLufs: -10.4, truePeakDbtp: -0.1, loudnessRangeLu: 3 });
 });
 
-test("reads silence as -Infinity and a log without measurement as a clear error", () => {
-  const silent = parseLoudnormJson('{ "input_i" : "-inf", "input_tp" : "-inf", "input_lra" : "0.00" }');
-  assert.equal(silent.integratedLufs, -Infinity);
+test("reads silence and refuses a log without a summary", () => {
+  const silent = parseEbur128Summary(EBUR128_LOG.replace("-10.4 LUFS", "-70.0 LUFS").replace("-0.1 dBFS", "-inf dBFS"));
+  assert.equal(silent.integratedLufs, -70);
   assert.equal(silent.truePeakDbtp, -Infinity);
-  assert.throws(() => parseLoudnormJson("Output file is empty"), ProcessingError);
+  assert.throws(() => parseEbur128Summary("Output file is empty"), ProcessingError);
 });
 
 test("raises a quiet track with headroom all the way to the target", () => {
@@ -118,6 +119,8 @@ test("honours another target and ceiling", () => {
 test("refuses a silent track instead of applying an absurd gain", () => {
   assert.throws(() => planLoudnessGain({ integratedLufs: -Infinity, truePeakDbtp: -Infinity }), ProcessingError);
   assert.throws(() => planLoudnessGain({ integratedLufs: -75, truePeakDbtp: -60 }), ProcessingError);
+  // What ebur128 reports for digital silence.
+  assert.throws(() => planLoudnessGain({ integratedLufs: -70, truePeakDbtp: -Infinity }), ProcessingError);
 });
 
 test("keeps an encode within the ceiling and lowers the gain after an overshoot", () => {

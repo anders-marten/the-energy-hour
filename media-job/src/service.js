@@ -50,34 +50,41 @@ export function planAudioAction(contentType) {
 
 export const LOUDNESS_TARGET_LUFS = -14;
 export const TRUE_PEAK_CEILING_DBTP = -1;
-// Below this the measurement is meaningless (EBU R128's absolute gate is
-// -70 LUFS): the file is silent or has no usable audio.
+// At or below this the measurement is meaningless (EBU R128's absolute
+// gate is -70 LUFS, which ebur128 reports for silence): the file is silent
+// or has no usable audio.
 export const SILENCE_LUFS = -70;
 // The encoded file may land this far over the ceiling before it is
-// re-encoded: below the meter's own rounding.
+// re-encoded; ebur128 reports the peak to 0.1 dB.
 export const TRUE_PEAK_TOLERANCE_DB = 0.05;
 // Extra headroom taken off on each re-encode, so one retry is usually enough.
 export const TRUE_PEAK_RETRY_MARGIN_DB = 0.1;
 export const MAX_ENCODE_ATTEMPTS = 3;
 
-function finiteNumber(value) {
+function decibels(value) {
   const number = Number.parseFloat(value);
-  return Number.isFinite(number) ? number : -Infinity;
+  return Number.isFinite(number) ? number : -Infinity; // "-inf" for silence
 }
 
 /**
- * Reads the measurement ffmpeg's loudnorm filter prints as JSON at the end
- * of its log (print_format=json). Returns integrated loudness (LUFS), true
- * peak (dBTP) and loudness range (LU); silence reads as -Infinity.
+ * Reads the summary ffmpeg's ebur128 filter (peak=true) prints at the end of
+ * its log: integrated loudness (LUFS), true peak (dBTP, measured on 4x
+ * oversampled audio) and loudness range (LU), each to 0.1 dB. Silence reads
+ * as -70 LUFS and a -Infinity peak. Same EBU R128 measurement as loudnorm,
+ * about seven times faster.
  */
-export function parseLoudnormJson(log) {
-  const blocks = String(log).match(/\{[^{}]*"input_i"[^{}]*\}/g);
-  if (!blocks) throw new ProcessingError("Ljudfilen gick inte att mäta: hittade inget användbart ljudspår.");
-  const json = JSON.parse(blocks[blocks.length - 1]);
+export function parseEbur128Summary(log) {
+  const text = String(log);
+  const start = text.lastIndexOf("Summary:");
+  const summary = start === -1 ? "" : text.slice(start);
+  const integrated = summary.match(/Integrated loudness:\s+I:\s+(\S+) LUFS/);
+  const peak = summary.match(/True peak:\s+Peak:\s+(\S+) dBFS/);
+  const range = summary.match(/Loudness range:\s+LRA:\s+(\S+) LU/);
+  if (!integrated || !peak) throw new ProcessingError("Ljudfilen gick inte att mäta: hittade inget användbart ljudspår.");
   return {
-    integratedLufs: finiteNumber(json.input_i),
-    truePeakDbtp: finiteNumber(json.input_tp),
-    loudnessRangeLu: Number.isFinite(Number.parseFloat(json.input_lra)) ? Number.parseFloat(json.input_lra) : null
+    integratedLufs: decibels(integrated[1]),
+    truePeakDbtp: decibels(peak[1]),
+    loudnessRangeLu: range ? Number.parseFloat(range[1]) : null
   };
 }
 
@@ -89,7 +96,7 @@ const roundDb = (value) => Math.round(value * 100) / 100;
  */
 export function planLoudnessGain(measured, { targetLufs = LOUDNESS_TARGET_LUFS, ceilingDbtp = TRUE_PEAK_CEILING_DBTP } = {}) {
   const { integratedLufs, truePeakDbtp } = measured;
-  if (!Number.isFinite(integratedLufs) || integratedLufs < SILENCE_LUFS || !Number.isFinite(truePeakDbtp)) {
+  if (!Number.isFinite(integratedLufs) || integratedLufs <= SILENCE_LUFS || !Number.isFinite(truePeakDbtp)) {
     throw new ProcessingError("Ljudfilen är tyst eller saknar ett användbart ljudspår.");
   }
   const toTarget = targetLufs - integratedLufs;

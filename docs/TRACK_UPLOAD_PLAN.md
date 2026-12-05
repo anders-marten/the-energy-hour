@@ -312,7 +312,7 @@ användarvänlig åtgärd visas i admin.
 En Scaleway Serverless Job tar över:
 
 - Alla format (WAV/AIFF, AAC/M4A, MP3) kodas till AAC-LC 256 kbps i M4A
-- Ljudstyrkan normaliseras (media-job/src/loudness.js): `loudnorm` mäter
+- Ljudstyrkan normaliseras (media-job/src/loudness.js): `ebur128` mäter
   integrerad ljudstyrka och true peak, sedan läggs en fast gain på hela låten
   med `volume`, `gainDb = min(-14 - LUFS, -1 - dBTP)`. Topptaket går före
   loudnessmålet, så en dynamisk låt kan hamna under -14 LUFS. Den kodade
