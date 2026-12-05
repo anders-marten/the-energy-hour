@@ -9,23 +9,26 @@ const client = new pg.Client({
 await client.connect();
 try {
   const email = "admin@example.com";
-  const hash = await hashPassphrase("local-dev-passphrase");
-  const { rowCount } = await client.query(
+  // A short, memorable passphrase is fine here: this only ever touches the local
+  // Docker database. Rerunning the seed resets both accounts to it.
+  const passphrase = "1234";
+  const hash = await hashPassphrase(passphrase);
+  const { rows: [admin] } = await client.query(
     "INSERT INTO energy_hour.admin_user(id,email,passphrase_hash,role) VALUES($1,$2,$3,'superadmin') " +
-    "ON CONFLICT (email) DO NOTHING",
+    "ON CONFLICT (email) DO UPDATE SET passphrase_hash = EXCLUDED.passphrase_hash RETURNING (xmax = 0) AS created",
     [randomUUID(), email, hash]
   );
-  console.log(rowCount ? "Created local superadmin " + email : "Local account already exists: " + email);
+  console.log((admin.created ? "Created local superadmin " : "Reset passphrase for ") + email);
 
   // A plain account for trying an editor's or owner's view. Invite it to a
   // workspace from the admin (or create it there through Skapa konto).
   const memberEmail = "kim@example.com";
-  const { rowCount: memberCreated } = await client.query(
+  const { rows: [member] } = await client.query(
     "INSERT INTO energy_hour.admin_user(id,email,passphrase_hash,role) VALUES($1,$2,$3,'artist') " +
-    "ON CONFLICT (email) DO NOTHING",
-    [randomUUID(), memberEmail, await hashPassphrase("en lokal testfras for kim")]
+    "ON CONFLICT (email) DO UPDATE SET passphrase_hash = EXCLUDED.passphrase_hash RETURNING (xmax = 0) AS created",
+    [randomUUID(), memberEmail, await hashPassphrase(passphrase)]
   );
-  console.log(memberCreated ? "Created local account " + memberEmail : "Local account already exists: " + memberEmail);
+  console.log((member.created ? "Created local account " : "Reset passphrase for ") + memberEmail);
 } finally {
   await client.end();
 }
