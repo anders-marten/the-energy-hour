@@ -184,7 +184,7 @@ async function loginStart(event) {
     );
     if (loginThrottled(failures)) {
       await client.query("ROLLBACK");
-      return json(429, { error: "Too many attempts. Try again later." }, { "Retry-After": String(LOGIN_FAILURE_WINDOW_MINUTES * 60) });
+      return json(429, { error: "För många försök. Vänta en stund och försök igen." }, { "Retry-After": String(LOGIN_FAILURE_WINDOW_MINUTES * 60) });
     }
     const { rows: [user] } = await client.query(
       "SELECT id, passphrase_hash FROM energy_hour.admin_user WHERE email=$1", [email]
@@ -195,7 +195,7 @@ async function loginStart(event) {
         [randomUUID(), emailHash]
       );
       await client.query("COMMIT");
-      return json(401, { error: "Sign-in denied." });
+      return json(401, { error: "Fel e-post eller passphrase." });
     }
     await client.query(
       "INSERT INTO energy_hour.admin_login_challenge(id,user_id,email_hash,code_hash,expires_at) " +
@@ -221,7 +221,7 @@ async function loginVerify(event) {
 
   const id = String(input?.challengeId || "");
   const code = String(input?.code || "");
-  if (!UUID_PATTERN.test(id) || !/^\d{6}$/.test(code)) return json(400, { error: "Invalid sign-in challenge." });
+  if (!UUID_PATTERN.test(id) || !/^\d{6}$/.test(code)) return json(400, { error: "Skriv koden med sex siffror." });
 
   const secret = required("ADMIN_SESSION_SECRET");
   // One update reserves an attempt or consumes the challenge. Parallel
@@ -240,10 +240,10 @@ async function loginVerify(event) {
       "WHERE id=$1 AND user_id IS NOT NULL AND consumed_at IS NULL AND expires_at > now() AND attempts >= 5", [id]
     );
     return rowCount
-      ? json(429, { error: "Too many attempts." })
-      : json(401, { error: "Sign-in challenge expired." });
+      ? json(429, { error: "För många felaktiga koder. Skicka en ny kod." })
+      : json(401, { error: "Koden har gått ut. Skicka en ny kod." });
   }
-  if (!challenge.consumed_at) return json(401, { error: "Sign-in denied." });
+  if (!challenge.consumed_at) return json(401, { error: "Fel kod. Försök igen." });
   return json(200, { ok: true }, { "Set-Cookie": sessionCookie(challenge.user_id) });
 }
 

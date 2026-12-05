@@ -340,6 +340,8 @@
     #login { max-width: 420px; margin: 40px auto 0; padding: 18px; }
     #login h2 { margin-bottom: 4px; }
     #login form .btn { width: 100%; margin-top: 14px; }
+    .login-message { margin: 12px 0 0; padding: 10px 12px; border-left: 3px solid var(--accent); border-radius: 8px; background: rgba(255,255,255,.04); overflow-wrap: anywhere; }
+    .login-message.error { border-left-color: var(--bad); color: var(--bad); background: rgba(255,120,120,.08); }
     .login-switch { margin: 14px 0 0; color: var(--muted); font-size: 0.9rem; text-align: center; }
     #to-forgot + #to-signup { margin-top: 6px; }
     .login-sent { margin-top: 14px; padding: 12px 14px; border-left: 3px solid var(--accent); border-radius: 8px; background: rgba(255,255,255,.04); }
@@ -383,6 +385,7 @@
 
   <section id="login" class="card">
     <h2>Logga in</h2>
+    <p id="login-message" class="login-message" role="alert" hidden></p>
     <form id="login-start">
       <label for="email" style="margin-top:14px">E-post</label>
       <input id="email" type="email" autocomplete="username" required>
@@ -854,9 +857,14 @@
       };
     }
 
+    // While the sign-in card shows, messages go inside it, next to the form.
     function setMessage(text, isError = false) {
-      message.textContent = text;
-      message.className = isError ? "error" : "";
+      const inCard = !login.hidden;
+      const target = inCard ? $("#login-message") : message;
+      (inCard ? message : $("#login-message")).textContent = "";
+      $("#login-message").hidden = !inCard || !text;
+      target.textContent = text;
+      target.className = ((inCard ? "login-message" : "") + (isError ? " error" : "")).trim();
     }
 
     async function api(path, options = {}) {
