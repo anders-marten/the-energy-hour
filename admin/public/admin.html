@@ -68,13 +68,8 @@
     .ws-menu-foot { margin: 8px 10px 4px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 0.8rem; color: var(--muted); line-height: 1.4; }
     .ws-backdrop { display: none; }
     .crumb-sep { color: #6f6977; font-size: 1.3rem; font-weight: 300; }
-    /* The artist picker matches the workspace button beside it: a native
-       select (keyboard and phone pickers for free) with a drawn chevron. */
-    #artist-picker { position: relative; flex: 0 1 auto; min-width: 0; max-width: 260px; }
-    #artist-choice { -webkit-appearance: none; appearance: none; field-sizing: content; width: auto; min-width: 120px; max-width: 100%; margin: 0; min-height: 44px; padding: 4px 36px 4px 12px; border-radius: 10px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-    #artist-choice:hover { border-color: #4c4652; }
-    #artist-choice option { background: var(--field); color: var(--text); font-weight: 400; }
-    .picker-chevron { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+    /* Where you are, not a control: artists are chosen in the Artister list. */
+    .artist-crumb { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
     .icon-button { width: 44px; min-height: 44px; padding: 0; }
     #message { min-height: 1.4em; margin: 0 0 10px; color: var(--muted); }
     #message.error { color: var(--bad); }
@@ -276,7 +271,6 @@
       .crumbs::before { display: none; }
       /* Each takes the room its name needs; long names shrink with an ellipsis. */
       .ws { flex: 0 1 auto; }
-      #artist-picker { flex: 0 1 auto; max-width: none; }
       #jobs-button { padding-inline: 10px; min-height: 44px; }
       /* A blurred header would hold the sheet inside itself. */
       .topbar:has(.ws-menu:not([hidden])) { -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -379,10 +373,7 @@
         </div>
       </div>
       <span class="crumb-sep" id="crumb-sep" aria-hidden="true" hidden>/</span>
-      <div id="artist-picker" hidden>
-        <select id="artist-choice" aria-label="Artist"></select>
-        <svg class="picker-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-      </div>
+      <span id="artist-crumb" class="artist-crumb" hidden></span>
     </div>
     <button id="jobs-button" class="btn btn-quiet" type="button" hidden aria-label="Jobb">Jobb<span class="job-count" hidden></span></button>
     <button id="logout" class="btn btn-quiet icon-button" type="button" aria-label="Logga ut" title="Logga ut" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></button>
@@ -736,8 +727,7 @@
     const logoutButton = $("#logout");
     const jobsButton = $("#jobs-button");
     const jobsView = $("#jobs-view");
-    const artistPicker = $("#artist-picker");
-    const artistChoice = $("#artist-choice");
+    const artistCrumb = $("#artist-crumb");
     const headArtist = $("#head-artist");
     const artistDialog = $("#artist-dialog");
     const artistForm = $("#artist-form");
@@ -856,11 +846,7 @@
 
     function beginTrackWork() {
       pendingTrackWork++;
-      artistChoice.disabled = true;
-      return () => {
-        pendingTrackWork--;
-        artistChoice.disabled = pendingTrackWork > 0;
-      };
+      return () => { pendingTrackWork--; };
     }
 
     // While the sign-in card shows, messages go inside it, next to the form.
@@ -895,23 +881,14 @@
       }
     }
 
-    // The header's artist list, to switch artist from anywhere.
-    function renderArtistOptions() {
-      const options = artists.map((artist) => new Option(artist.name, artist.id));
-      if (!selectedArtist) {
-        const none = new Option("Ingen artist", "");
-        none.disabled = true;
-        options.unshift(none);
-      }
-      artistChoice.replaceChildren(...options);
-      artistChoice.value = selectedArtist?.id ?? "";
+    // The header names the open artist; the Artister list is where to switch.
+    function renderArtistCrumb() {
+      artistCrumb.textContent = selectedArtist?.name ?? "";
     }
 
     function selectArtist(artist) {
       selectedArtist = artist;
-      artistPicker.hidden = false;
-      $("#crumb-sep").hidden = false;
-      renderArtistOptions();
+      renderArtistCrumb();
       allTracks = [];
       trackSearch.value = "";
       newTrackButton.disabled = false;
@@ -1076,12 +1053,10 @@
       artists = [];
       selectedArtist = null;
       members = null;
-      artistPicker.hidden = true;
-      $("#crumb-sep").hidden = true;
       jobsData = null;
       jobArtists = [];
       renderWorkspaceSwitcher();
-      renderArtistOptions();
+      renderArtistCrumb();
       showArtistLibrary(false);
       showView("artists", false);
       await loadArtists();
@@ -1130,6 +1105,10 @@
 
     // On a phone the button is only the arrow; its name stays for screen readers.
     function updateBackButton() {
+      // The artist's name follows the header while its songs are open.
+      const inArtist = Boolean(selectedArtist) && jobsView.hidden && (!trackLibrary.hidden || !trackEditor.hidden);
+      artistCrumb.hidden = !inArtist;
+      $("#crumb-sep").hidden = !inArtist;
       let target = null;
       if (!jobsView.hidden) target = useArtistList ? "Artister" : "Låtar";
       else if (!trackEditor.hidden) target = "Låtar";
@@ -1163,7 +1142,7 @@
         updateWorkspace(data.workspace);
         selectedArtist = artists.find((artist) => artist.id === selectedArtist?.id)
           || artists.find((artist) => artist.slug === "the-energy-hour") || artists[0] || null;
-        renderArtistOptions();
+        renderArtistCrumb();
         renderArtistList();
       } catch (error) {
         if (request === artistListRequest) setMessage(error.message, true);
@@ -1573,15 +1552,6 @@
         return;
       }
       openArtistDialog();
-    });
-
-    artistChoice.addEventListener("change", () => {
-      const next = artists.find((artist) => artist.id === artistChoice.value);
-      if (pendingTrackWork || !next) {
-        artistChoice.value = selectedArtist?.id ?? "";
-        return;
-      }
-      selectArtist(next);
     });
 
     async function openArtistDialog(artistId = null) {
