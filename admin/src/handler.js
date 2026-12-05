@@ -10,6 +10,7 @@ import {
 } from "./service.js";
 import { verifyPassphrase, hashPassphrase } from "./passphrase.js";
 import { validateArtistProfile } from "./artist-profile.js";
+import { buildInviteEmail } from "./invite-email.js";
 import {
   validateInvite, validateSignup, effectiveRole, artistSlotsLeft, inviteResendWait, normalizeEmail, INVITE_RESEND_SECONDS
 } from "./workspace.js";
@@ -123,32 +124,20 @@ async function sendEmail(email, code) {
   });
 }
 
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
-}
-
 // The invitation names the workspace and the role, and says how to get in:
 // sign up in the admin with this address (or sign in, for an account that
 // already exists). It is bound to the address, so there is no link token.
+// It links to the Trakks Admin address, whichever domain the inviter used.
 async function sendInviteEmail(email, workspaceName, role, inviterEmail) {
-  const adminOrigin = process.env.ADMIN_ORIGIN || "https://admin.the-energy-hour.com";
-  const roleName = role === "owner" ? "ägare" : "redaktör";
   if (process.env.ADMIN_LOCAL_DEV && !process.env.ADMIN_TEM_SECRET_KEY) {
-    console.log(`[local dev] invitation for ${email} to ${workspaceName} as ${roleName}`);
+    console.log(`[local dev] invitation for ${email} to ${workspaceName} as ${role}`);
     return;
   }
-  const lines = [
-    `${inviterEmail} har bjudit in dig till ${workspaceName} i Trakks admin som ${roleName}.`,
-    `Öppna ${adminOrigin} och välj Skapa konto med den här e-postadressen. Har du redan ett konto loggar du in som vanligt.`
-  ];
-  await sendMail(email, {
-    subject: `Inbjudan till ${workspaceName} i Trakks admin`,
-    text: lines.join("\n\n"),
-    html: lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("")
-  });
+  const adminOrigin = process.env.ADMIN_INVITE_ORIGIN || "https://admin.trakks.org";
+  await sendMail(email, buildInviteEmail({ email, workspaceName, role, inviterEmail, adminOrigin }), "Trakks Admin");
 }
 
-async function sendMail(email, { subject, text, html }) {
+async function sendMail(email, { subject, text, html }, fromName = "The Energy Hour") {
   const projectId = required("ADMIN_TEM_PROJECT_ID");
   const secret = required("ADMIN_TEM_SECRET_KEY");
   const from = required("ADMIN_TEM_FROM");
@@ -158,7 +147,7 @@ async function sendMail(email, { subject, text, html }) {
     headers: { "Content-Type": "application/json", "X-Auth-Token": secret },
     body: JSON.stringify({
       project_id: projectId,
-      from: { name: "The Energy Hour", email: from },
+      from: { name: fromName, email: from },
       to: [{ name: email, email }],
       subject, text, html
     }),

@@ -1731,6 +1731,8 @@
       try {
         user = await api("/api/session");
       } catch {
+        // The invitation email links here to open Skapa konto directly.
+        if (location.hash === "#skapa-konto") showSignup(true);
         return;
       }
       try { await showApp(user); } catch (error) { setMessage(error.message, true); }
