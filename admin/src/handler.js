@@ -195,7 +195,7 @@ async function loginStart(event) {
         [randomUUID(), emailHash]
       );
       await client.query("COMMIT");
-      return json(401, { error: "Fel e-post eller passphrase." });
+      return json(401, { error: "Fel e-post eller lösenord." });
     }
     await client.query(
       "INSERT INTO energy_hour.admin_login_challenge(id,user_id,email_hash,code_hash,expires_at) " +

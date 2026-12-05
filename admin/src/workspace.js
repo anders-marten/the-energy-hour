@@ -34,9 +34,9 @@ export function validateSignup(input) {
 export function validateNewPassphrase(value) {
   const passphrase = String(value ?? "");
   if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
-    throw new Error(`Passphrasen behöver minst ${MIN_PASSPHRASE_LENGTH} tecken.`);
+    throw new Error(`Lösenordet behöver minst ${MIN_PASSPHRASE_LENGTH} tecken.`);
   }
-  if (passphrase.length > 1024) throw new Error("Passphrasen är för lång.");
+  if (passphrase.length > 1024) throw new Error("Lösenordet är för långt.");
   return passphrase;
 }
 

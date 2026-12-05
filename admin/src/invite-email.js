@@ -31,7 +31,7 @@ export function buildInviteEmail({ email, workspaceName, role, inviterEmail, adm
     headline,
     `Inbjudan kommer från ${inviterEmail}.`,
     `${roleText.name}: ${roleText.can}`,
-    `Så kommer du in:\n1. Öppna ${signupUrl}\n2. Skapa ett konto med ${email} och en passphrase du väljer.\n\nHar du redan ett konto loggar du in som vanligt. ${workspaceName} finns då i din väljare.`,
+    `Så kommer du in:\n1. Öppna ${signupUrl}\n2. Skapa ett konto med ${email} och ett lösenord du väljer.\n\nHar du redan ett konto loggar du in som vanligt. ${workspaceName} finns då i din väljare.`,
     `Inbjudan gäller bara ${email}. Väntade du dig inte det här kan du bortse från mejlet.`
   ].join("\n\n");
 
@@ -68,7 +68,7 @@ export function buildInviteEmail({ email, workspaceName, role, inviterEmail, adm
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px">
 <tr><td style="border-radius:10px;background:#ffa733"><a href="${e.url}" style="display:inline-block;padding:14px 24px;font-family:${font};font-size:16px;font-weight:700;color:#1b1110;text-decoration:none;border-radius:10px">Skapa konto i Trakks Admin</a></td></tr>
 </table>
-<p style="margin:0 0 8px;font-size:15px;line-height:1.55;color:#3d3842">Skapa kontot med <strong style="color:#1b1820">${e.email}</strong> och en passphrase du väljer.</p>
+<p style="margin:0 0 8px;font-size:15px;line-height:1.55;color:#3d3842">Skapa kontot med <strong style="color:#1b1820">${e.email}</strong> och ett lösenord du väljer.</p>
 <p style="margin:0;font-size:15px;line-height:1.55;color:#3d3842">Har du redan ett konto loggar du in som vanligt. ${e.workspace} finns då i din väljare.</p>
 </td></tr>
 <tr><td style="padding:18px 4px 0;font-family:${font};font-size:13px;line-height:1.5;color:#7a7480">

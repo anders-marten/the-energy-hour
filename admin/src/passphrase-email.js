@@ -34,16 +34,16 @@ ${body}
 }
 
 export function buildResetEmail({ email, adminOrigin, token, minutes }) {
-  const url = `${adminOrigin.replace(/\/+$/, "")}/#ny-passphrase?token=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
+  const url = `${adminOrigin.replace(/\/+$/, "")}/#nytt-losenord?token=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
   const host = new URL(adminOrigin).host;
-  const subject = "Välj en ny passphrase till Trakks Admin";
+  const subject = "Välj ett nytt lösenord till Trakks Admin";
   const expiry = `Länken gäller i ${minutes} minuter och fungerar en gång.`;
-  const ignore = "Bad du inte om det här kan du bortse från mejlet. Din nuvarande passphrase fortsätter att gälla.";
-  const text = [subject, `Öppna länken och välj en ny passphrase för ${email}:\n${url}`, expiry, ignore].join("\n\n");
-  const html = layout(subject, `<h1 style="margin:0 0 14px;font-size:24px;line-height:1.25">Välj en ny passphrase</h1>
-<p style="margin:0 0 20px;font-size:16px;line-height:1.55;color:#3d3842">Någon bad om en ny passphrase för <strong style="color:#1b1820">${escapeHtml(email)}</strong>.</p>
+  const ignore = "Bad du inte om det här kan du bortse från mejlet. Ditt nuvarande lösenord fortsätter att gälla.";
+  const text = [subject, `Öppna länken och välj ett nytt lösenord för ${email}:\n${url}`, expiry, ignore].join("\n\n");
+  const html = layout(subject, `<h1 style="margin:0 0 14px;font-size:24px;line-height:1.25">Välj ett nytt lösenord</h1>
+<p style="margin:0 0 20px;font-size:16px;line-height:1.55;color:#3d3842">Någon bad om ett nytt lösenord för <strong style="color:#1b1820">${escapeHtml(email)}</strong>.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px">
-<tr><td style="border-radius:10px;background:#ffa733"><a href="${escapeHtml(url)}" style="display:inline-block;padding:14px 24px;font-family:${FONT};font-size:16px;font-weight:700;color:#1b1110;text-decoration:none;border-radius:10px">Välj ny passphrase</a></td></tr>
+<tr><td style="border-radius:10px;background:#ffa733"><a href="${escapeHtml(url)}" style="display:inline-block;padding:14px 24px;font-family:${FONT};font-size:16px;font-weight:700;color:#1b1110;text-decoration:none;border-radius:10px">Välj nytt lösenord</a></td></tr>
 </table>
 <p style="margin:0;font-size:15px;line-height:1.5;color:#3d3842">${escapeHtml(expiry)}</p>`,
   `${escapeHtml(ignore)}<br>Fungerar inte knappen? Gå till <a href="${escapeHtml(url)}" style="color:#625b66">${escapeHtml(host)}</a>.`);
@@ -51,11 +51,11 @@ export function buildResetEmail({ email, adminOrigin, token, minutes }) {
 }
 
 export function buildPassphraseChangedEmail({ email }) {
-  const subject = "Din passphrase till Trakks Admin är ändrad";
-  const body = `Passphrasen för ${email} ändrades nyss. Alla andra inloggningar har loggats ut.`;
-  const warn = "Var det inte du? Be om en ny passphrase på inloggningssidan direkt och kontakta den som administrerar ditt arbetsutrymme.";
+  const subject = "Ditt lösenord till Trakks Admin är ändrat";
+  const body = `Lösenordet för ${email} ändrades nyss. Alla andra inloggningar har loggats ut.`;
+  const warn = "Var det inte du? Be om ett nytt lösenord på inloggningssidan direkt och kontakta den som administrerar ditt arbetsutrymme.";
   const text = [subject, body, warn].join("\n\n");
-  const html = layout(subject, `<h1 style="margin:0 0 14px;font-size:24px;line-height:1.25">Din passphrase är ändrad</h1>
+  const html = layout(subject, `<h1 style="margin:0 0 14px;font-size:24px;line-height:1.25">Ditt lösenord är ändrat</h1>
 <p style="margin:0;font-size:16px;line-height:1.55;color:#3d3842">${escapeHtml(body)}</p>`,
   escapeHtml(warn));
   return { subject, text, html };

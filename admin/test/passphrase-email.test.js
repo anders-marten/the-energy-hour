@@ -6,11 +6,11 @@ const token = "A".repeat(43);
 
 test("the reset link carries the token and the address in the fragment", () => {
   const mail = buildResetEmail({ email: "kim+t@example.com", adminOrigin: "https://admin.trakks.org/", token, minutes: 30 });
-  assert.equal(mail.subject, "Välj en ny passphrase till Trakks Admin");
+  assert.equal(mail.subject, "Välj ett nytt lösenord till Trakks Admin");
   const url = new URL(mail.url);
   assert.equal(url.origin + url.pathname, "https://admin.trakks.org/");
   const params = new URLSearchParams(url.hash.split("?")[1]);
-  assert.equal(url.hash.split("?")[0], "#ny-passphrase");
+  assert.equal(url.hash.split("?")[0], "#nytt-losenord");
   assert.deepEqual([params.get("token"), params.get("email")], [token, "kim+t@example.com"]);
   assert.match(mail.text, /gäller i 30 minuter/);
   assert.ok(mail.html.includes(`href="${mail.url.replaceAll("&", "&amp;")}"`));

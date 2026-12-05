@@ -389,7 +389,7 @@
     <form id="login-start">
       <label for="email" style="margin-top:14px">E-post</label>
       <input id="email" type="email" autocomplete="username" required>
-      <label for="passphrase">Passphrase</label>
+      <label for="passphrase">Lösenord</label>
       <input id="passphrase" type="password" autocomplete="current-password" required>
       <button id="start" class="btn btn-primary" type="submit">Skicka kod</button>
     </form>
@@ -403,13 +403,13 @@
       <p class="hint" style="margin-top:6px">Skapa ett konto med adressen som inbjudan skickades till.</p>
       <label for="signup-email" style="margin-top:14px">E-post</label>
       <input id="signup-email" type="email" autocomplete="username" autocapitalize="off" required>
-      <label for="signup-passphrase">Välj en passphrase</label>
+      <label for="signup-passphrase">Välj ett lösenord</label>
       <input id="signup-passphrase" type="password" autocomplete="new-password" minlength="12" required aria-describedby="signup-hint">
       <p class="hint" id="signup-hint">Minst 12 tecken. Gärna några ord i rad.</p>
       <button id="signup-submit" class="btn btn-primary" type="submit">Skapa konto</button>
     </form>
     <form id="forgot" hidden>
-      <p class="hint" style="margin-top:6px">Vi mejlar en länk där du väljer en ny passphrase.</p>
+      <p class="hint" style="margin-top:6px">Vi mejlar en länk där du väljer ett nytt lösenord.</p>
       <label for="forgot-email" style="margin-top:14px">E-post</label>
       <input id="forgot-email" type="email" autocomplete="username" autocapitalize="off" required>
       <button id="forgot-submit" class="btn btn-primary" type="submit">Skicka länk</button>
@@ -422,12 +422,12 @@
       <input id="reset-token" type="hidden">
       <label for="reset-email" style="margin-top:14px">E-post</label>
       <input id="reset-email" type="email" autocomplete="username" readonly>
-      <label for="reset-passphrase">Ny passphrase</label>
+      <label for="reset-passphrase">Nytt lösenord</label>
       <input id="reset-passphrase" type="password" autocomplete="new-password" minlength="12" required aria-describedby="reset-hint">
       <p class="hint" id="reset-hint">Minst 12 tecken. Gärna några ord i rad.</p>
       <button id="reset-submit" class="btn btn-primary" type="submit">Spara och logga in</button>
     </form>
-    <p class="login-switch" id="to-forgot"><button class="link-btn" type="button" id="show-forgot">Glömt passphrase?</button></p>
+    <p class="login-switch" id="to-forgot"><button class="link-btn" type="button" id="show-forgot">Glömt lösenordet?</button></p>
     <p class="login-switch" id="to-signup">Har du fått en inbjudan? <button class="link-btn" type="button" id="show-signup">Skapa konto</button></p>
     <p class="login-switch" id="to-login" hidden><span id="to-login-lead">Har du redan ett konto?</span> <button class="link-btn" type="button" id="show-login">Logga in</button></p>
   </section>
@@ -919,7 +919,7 @@
       currentEmail = user.email;
       ({ workspaces } = await api("/api/workspaces"));
       login.hidden = true;
-      if (["#skapa-konto", "#ny-passphrase"].includes(location.hash.split("?")[0])) {
+      if (["#skapa-konto", "#nytt-losenord", "#ny-passphrase"].includes(location.hash.split("?")[0])) {
         history.replaceState(history.state, "", location.pathname + location.search);
       }
       logoutButton.hidden = false;
@@ -2663,7 +2663,7 @@
     // The sign-in card has four modes: sign in, create an account (someone
     // with an invitation), ask for a forgotten-passphrase link, and choose a
     // new passphrase from that link.
-    const LOGIN_TITLE = { login: "Logga in", signup: "Skapa konto", forgot: "Glömt passphrase", reset: "Ny passphrase" };
+    const LOGIN_TITLE = { login: "Logga in", signup: "Skapa konto", forgot: "Glömt lösenordet", reset: "Nytt lösenord" };
     function showLoginMode(mode) {
       $("#login-start").hidden = mode !== "login";
       $("#verify").hidden = true;
@@ -2697,7 +2697,8 @@
     function openInvitationSignup() {
       if (login.hidden) return false;
       const [page, params] = location.hash.split("?");
-      if (page === "#ny-passphrase") return openPassphraseReset();
+      // #ny-passphrase is the old name, in links sent before the rename.
+      if (page === "#nytt-losenord" || page === "#ny-passphrase") return openPassphraseReset();
       if (page !== "#skapa-konto") return false;
       showSignup(true, new URLSearchParams(params).get("email") || "");
       return true;
@@ -2751,7 +2752,7 @@
       // The address is shown for password managers; the token decides the account.
       const email = params.get("email") || (params.get("token") ? "" : stored.email) || "";
       try { sessionStorage.setItem(RESET_STORE, JSON.stringify({ token, email })); } catch {}
-      history.replaceState(history.state, "", location.pathname + location.search + "#ny-passphrase");
+      history.replaceState(history.state, "", location.pathname + location.search + "#nytt-losenord");
       $("#reset-email").value = email;
       if (!token) {
         showForgot("Länken är ofullständig. Be om en ny här.");
@@ -2777,7 +2778,7 @@
         $("#reset-token").value = "";
         try { sessionStorage.removeItem(RESET_STORE); } catch {}
         await showApp(await api("/api/session"));
-        setMessage("Passphrasen är bytt. Du är inloggad.");
+        setMessage("Lösenordet är bytt. Du är inloggad.");
       } catch (error) {
         if (error.status === 410) {
           try { sessionStorage.removeItem(RESET_STORE); } catch {}
