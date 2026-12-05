@@ -4,9 +4,11 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import { S3Client, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { planAudioAction, buildMediaObjectKey, durationsMatch, isMoovFirst, buildPlaylistEntry, buildEnergyCurve, encodeEnergyCurve, pickCoverColor, ProcessingError } from "./service.js";
-import { renderAudio, probeDurationSeconds, decodeMonoPcm, ENERGY_SAMPLE_RATE } from "./ffmpeg.js";
+import { probeDurationSeconds, decodeMonoPcm, ENERGY_SAMPLE_RATE } from "./ffmpeg.js";
+import { renderNormalizedAudio } from "./loudness.js";
 import { renderImage, coverColor } from "./images.js";
 import { generateFallbackCover } from "./fallback-cover.js";
 import { validatePlaylistEntry } from "./playlist-validation.js";
@@ -146,12 +148,24 @@ function publishedKey(key) {
   return key && !key.startsWith("uploads/") ? key : null;
 }
 
+// The original upload stays untouched in the source bucket; only the
+// published file is loudness-normalised (see loudness.js).
 async function processAudio(s3, sourceBucket, targetBucket, trackId, upload, title, expectedDuration, tempDir) {
   const plan = planAudioAction(upload.content_type);
   const sourcePath = path.join(tempDir, "source");
   const targetPath = path.join(tempDir, `target.${plan.format}`);
+  const downloadStart = performance.now();
   await writeFile(sourcePath, await downloadObject(s3, sourceBucket, upload.object_key));
-  await renderAudio(sourcePath, targetPath, { ...plan, title });
+  const downloadMs = Math.round(performance.now() - downloadStart);
+  let report;
+  try {
+    report = await renderNormalizedAudio(sourcePath, targetPath, { ...plan, title });
+  } catch (error) {
+    if (error?.report) error.report.timingsMs.download = downloadMs;
+    throw error;
+  }
+  report.timingsMs.download = downloadMs;
+  console.log(JSON.stringify({ event: "audio-normalised", trackId, report }));
 
   const renderedDuration = await probeDurationSeconds(targetPath);
   if (!durationsMatch(expectedDuration, renderedDuration)) {
@@ -164,7 +178,7 @@ async function processAudio(s3, sourceBucket, targetBucket, trackId, upload, tit
 
   const key = buildMediaObjectKey(trackId, buffer, plan.format);
   await publishIfMissing(s3, targetBucket, key, buffer, plan.contentType);
-  return { key, path: targetPath };
+  return { key, path: targetPath, report };
 }
 
 // Publishes the track's energy curve (see buildEnergyCurve in service.js),
@@ -198,6 +212,16 @@ async function processFallbackImage(s3, targetBucket, trackId, title, kind) {
   return { key, buffer: rendered.buffer };
 }
 
+// Keeps the loudness measurements, gain and timings of an audio upload
+// for debugging (see loudness.js and 017_audio_processing_report.sql).
+async function saveAudioReport(client, upload, report) {
+  if (!upload || !report) return;
+  await client.query(
+    "UPDATE energy_hour.track_upload SET audio_processing=$1 WHERE id=$2",
+    [JSON.stringify(report), upload.id]
+  );
+}
+
 async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
   const lockClient = await pool.connect();
   const { rows: [{ locked }] } = await lockClient.query("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", [track.id]);
@@ -208,6 +232,7 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
 
   let tempDir;
   let uploads = { ids: [] };
+  let audioReport = null;
   try {
     uploads = await loadValidatedUploads(lockClient, track.id);
     // A published track that only gets a new cover keeps its audio and
@@ -222,6 +247,7 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
     if (uploads.audio) {
       const audio = await processAudio(s3, sourceBucket, targetBucket, mediaId, uploads.audio, track.title, Number(track.duration_seconds), tempDir);
       audioKey = audio.key;
+      audioReport = audio.report;
       energyKey = await publishEnergy(s3, targetBucket, mediaId, audio.path);
     }
 
@@ -249,6 +275,13 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
       "UPDATE energy_hour.track_upload SET state='processed', updated_at=now() WHERE id = ANY($1)",
       [uploads.ids]
     );
+    // In a savepoint: a database without the audio_processing column yet
+    // (017 not applied) must not stop the track from being published.
+    await lockClient.query("SAVEPOINT audio_report");
+    await saveAudioReport(lockClient, uploads.audio, audioReport).catch(async (saveError) => {
+      await lockClient.query("ROLLBACK TO SAVEPOINT audio_report");
+      console.error(`Could not save the audio report for track ${track.id}`, saveError);
+    });
     // An upload validated while this run worked stays queued for the next.
     await lockClient.query(
       `UPDATE energy_hour.track SET
@@ -288,6 +321,9 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
       "UPDATE energy_hour.track_upload SET state='failed', failure_reason=$1, updated_at=now() WHERE id = ANY($2)",
       [reason, uploads.ids]
     );
+    await saveAudioReport(lockClient, uploads.audio, error?.report).catch((saveError) => {
+      console.error(`Could not save the audio report for track ${track.id}`, saveError);
+    });
     // The track stays visible on the site, in its "bearbetning pågår" state
     // (submitTrack already published a stub for it - see
     // admin/src/handler.js), since there is no owner-approved "unpublish"

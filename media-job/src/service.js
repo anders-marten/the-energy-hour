@@ -29,15 +29,83 @@ export function planAudioAction(contentType) {
     case "audio/wav":
     case "audio/aiff":
     case "audio/x-aiff":
-      return { mode: "encode", format: "m4a", contentType: "audio/mp4" };
+    // Compressed sources are re-encoded too: loudness normalisation changes
+    // every sample, so a stream copy is no longer possible. At 256 kbps the
+    // extra generation is inaudible, and every track ends up as AAC m4a.
     case "audio/mp4":
     case "audio/x-m4a":
-      return { mode: "remux", format: "m4a", contentType: "audio/mp4" };
     case "audio/mpeg":
-      return { mode: "remux", format: "mp3", contentType: "audio/mpeg" };
+      return { mode: "encode", format: "m4a", contentType: "audio/mp4" };
     default:
       throw new ProcessingError(`Unsupported audio content type: ${contentType}`);
   }
+}
+
+// --- Loudness normalisation ------------------------------------------------
+//
+// One static gain for the whole track (ffmpeg's "volume" filter), never a
+// dynamic one: the master's own dynamics are left alone. The gain reaches
+// the loudness target unless that would push the true peak over the
+// ceiling; then the track stays quieter than the target.
+
+export const LOUDNESS_TARGET_LUFS = -14;
+export const TRUE_PEAK_CEILING_DBTP = -1;
+// Below this the measurement is meaningless (EBU R128's absolute gate is
+// -70 LUFS): the file is silent or has no usable audio.
+export const SILENCE_LUFS = -70;
+// The encoded file may land this far over the ceiling before it is
+// re-encoded: below the meter's own rounding.
+export const TRUE_PEAK_TOLERANCE_DB = 0.05;
+// Extra headroom taken off on each re-encode, so one retry is usually enough.
+export const TRUE_PEAK_RETRY_MARGIN_DB = 0.1;
+export const MAX_ENCODE_ATTEMPTS = 3;
+
+function finiteNumber(value) {
+  const number = Number.parseFloat(value);
+  return Number.isFinite(number) ? number : -Infinity;
+}
+
+/**
+ * Reads the measurement ffmpeg's loudnorm filter prints as JSON at the end
+ * of its log (print_format=json). Returns integrated loudness (LUFS), true
+ * peak (dBTP) and loudness range (LU); silence reads as -Infinity.
+ */
+export function parseLoudnormJson(log) {
+  const blocks = String(log).match(/\{[^{}]*"input_i"[^{}]*\}/g);
+  if (!blocks) throw new ProcessingError("Ljudfilen gick inte att mäta: hittade inget användbart ljudspår.");
+  const json = JSON.parse(blocks[blocks.length - 1]);
+  return {
+    integratedLufs: finiteNumber(json.input_i),
+    truePeakDbtp: finiteNumber(json.input_tp),
+    loudnessRangeLu: Number.isFinite(Number.parseFloat(json.input_lra)) ? Number.parseFloat(json.input_lra) : null
+  };
+}
+
+const roundDb = (value) => Math.round(value * 100) / 100;
+
+/**
+ * gainDb = min(target - measured loudness, ceiling - measured true peak).
+ * Throws for a silent track, which no gain can fix.
+ */
+export function planLoudnessGain(measured, { targetLufs = LOUDNESS_TARGET_LUFS, ceilingDbtp = TRUE_PEAK_CEILING_DBTP } = {}) {
+  const { integratedLufs, truePeakDbtp } = measured;
+  if (!Number.isFinite(integratedLufs) || integratedLufs < SILENCE_LUFS || !Number.isFinite(truePeakDbtp)) {
+    throw new ProcessingError("Ljudfilen är tyst eller saknar ett användbart ljudspår.");
+  }
+  const toTarget = targetLufs - integratedLufs;
+  const toCeiling = ceilingDbtp - truePeakDbtp;
+  return { gainDb: roundDb(Math.min(toTarget, toCeiling)), limitedBy: toCeiling < toTarget ? "true-peak" : "loudness" };
+}
+
+/**
+ * After encoding: null when the encoded true peak is within the ceiling,
+ * otherwise the lower gain to re-encode the original with. AAC can add a
+ * few tenths of a dB of inter-sample peaks that the source did not have.
+ */
+export function gainAfterOvershoot(gainDb, encodedTruePeakDbtp, { ceilingDbtp = TRUE_PEAK_CEILING_DBTP } = {}) {
+  const overshoot = encodedTruePeakDbtp - ceilingDbtp;
+  if (overshoot <= TRUE_PEAK_TOLERANCE_DB) return null;
+  return roundDb(gainDb - overshoot - TRUE_PEAK_RETRY_MARGIN_DB);
 }
 
 export function sha256Hex(buffer) {

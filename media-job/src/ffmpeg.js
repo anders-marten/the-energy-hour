@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { AUDIO_BITRATE, ProcessingError } from "./service.js";
+import { AUDIO_BITRATE, LOUDNESS_TARGET_LUFS, TRUE_PEAK_CEILING_DBTP, ProcessingError, parseLoudnormJson } from "./service.js";
 
 const ARTIST = "The Energy Hour";
 
@@ -10,10 +10,36 @@ function run(command, args) {
     child.stderr.on("data", (chunk) => { stderr += chunk; });
     child.on("error", reject);
     child.on("close", (code) => {
-      if (code === 0) resolve();
+      if (code === 0) resolve(stderr);
       else reject(new ProcessingError(`${command} exited with code ${code}: ${stderr.trim().slice(0, 500)}`));
     });
   });
+}
+
+/**
+ * Measures a file's integrated loudness and true peak with ffmpeg's
+ * loudnorm filter (analysis only: its output is discarded). Only the first
+ * audio stream is read; a file without one gets a clear ProcessingError.
+ */
+export async function measureLoudness(filePath) {
+  if (!(await hasAudioStream(filePath))) throw new ProcessingError("Ljudfilen saknar ett användbart ljudspår.");
+  const log = await run("ffmpeg", [
+    "-hide_banner", "-nostats", "-i", filePath, "-map", "0:a:0", "-vn", "-sn", "-dn",
+    "-af", `loudnorm=I=${LOUDNESS_TARGET_LUFS}:TP=${TRUE_PEAK_CEILING_DBTP}:print_format=json`,
+    "-f", "null", "-"
+  ]);
+  return parseLoudnormJson(log);
+}
+
+async function hasAudioStream(filePath) {
+  let stdout = "";
+  const ok = await new Promise((resolve, reject) => {
+    const child = spawn("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", filePath]);
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.on("error", reject);
+    child.on("close", (code) => resolve(code === 0));
+  });
+  return ok && stdout.trim() !== "";
 }
 
 export async function probeDurationSeconds(filePath) {
@@ -31,14 +57,15 @@ export async function probeDurationSeconds(filePath) {
 
 /**
  * Turns a source audio file into the published file:
- * - mode "encode": re-encodes to AAC-LC at AUDIO_BITRATE (for WAV/AIFF).
- * - mode "remux": stream-copies the audio only, with fast start for m4a
- *   (for already-AAC or MP3 sources).
+ * - mode "encode": re-encodes to AAC-LC at AUDIO_BITRATE, applying gainDb
+ *   (one static gain for the whole track) in the same pass.
+ * - mode "remux": stream-copies the audio only, with fast start for m4a.
  * Metadata is stripped and replaced with just title/artist.
  */
-export async function renderAudio(sourcePath, targetPath, { mode, format, title }) {
-  const args = ["-v", "error", "-y", "-i", sourcePath, "-map", "0:a:0"];
+export async function renderAudio(sourcePath, targetPath, { mode, format, title, gainDb = 0 }) {
+  const args = ["-v", "error", "-y", "-i", sourcePath, "-map", "0:a:0", "-vn"];
   if (mode === "encode") {
+    if (gainDb) args.push("-af", `volume=${gainDb.toFixed(2)}dB`);
     args.push("-c:a", "aac", "-b:a", String(AUDIO_BITRATE));
   } else {
     args.push("-c", "copy");

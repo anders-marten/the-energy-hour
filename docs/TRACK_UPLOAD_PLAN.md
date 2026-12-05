@@ -311,9 +311,15 @@ användarvänlig åtgärd visas i admin.
 
 En Scaleway Serverless Job tar över:
 
-- WAV/AIFF: AAC-LC 256 kbps med kontrollerad VBR
-- Befintlig AAC: lossless remux till M4A
-- MP3: lossless remux
+- Alla format (WAV/AIFF, AAC/M4A, MP3) kodas till AAC-LC 256 kbps i M4A
+- Ljudstyrkan normaliseras (media-job/src/loudness.js): `loudnorm` mäter
+  integrerad ljudstyrka och true peak, sedan läggs en fast gain på hela låten
+  med `volume`, `gainDb = min(-14 - LUFS, -1 - dBTP)`. Topptaket går före
+  loudnessmålet, så en dynamisk låt kan hamna under -14 LUFS. Den kodade
+  filens true peak kontrollmäts; ligger den över taket kodas originalet om
+  med lägre gain (högst tre försök). Ingen limiter, EQ eller kompression.
+- Mätvärden, gain och tid per pass sparas i `track_upload.audio_processing`
+- Originaluppladdningen ändras aldrig
 - `moov` atom placerad först
 - Metadata rensas
 - Längden kontrolleras mot originalet
