@@ -12,10 +12,16 @@ const base = {
 test("the invitation links to Skapa konto and names the address and role", () => {
   const mail = buildInviteEmail({ ...base, role: "editor" });
   assert.equal(mail.subject, "Du är inbjuden till Trakks som redaktör för The Energy Hour");
-  assert.match(mail.html, /href="https:\/\/admin\.trakks\.org\/#skapa-konto"/);
+  assert.match(mail.html, /href="https:\/\/admin\.trakks\.org\/#skapa-konto\?email=kim%40example\.com"/);
   assert.match(mail.html, /kim@example\.com/);
   assert.match(mail.html, /<h1[^>]*>Du är inbjuden till Trakks som redaktör för The Energy Hour<\/h1>/);
-  assert.match(mail.text, /1\. Öppna https:\/\/admin\.trakks\.org\/#skapa-konto/);
+  assert.match(mail.text, /1\. Öppna https:\/\/admin\.trakks\.org\/#skapa-konto\?email=kim%40example\.com/);
+});
+
+test("the invitation link preserves an email alias", () => {
+  const mail = buildInviteEmail({ ...base, email: "kim+trakks@example.com" });
+  const link = new URL(mail.text.match(/https:\/\/[^\s]+/)[0]);
+  assert.equal(new URLSearchParams(link.hash.split("?")[1]).get("email"), "kim+trakks@example.com");
 });
 
 test("an owner invitation explains the owner's rights", () => {

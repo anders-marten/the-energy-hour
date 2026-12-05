@@ -21,7 +21,7 @@ function escapeHtml(value) {
 
 export function buildInviteEmail({ email, workspaceName, role, inviterEmail, adminOrigin }) {
   const roleText = ROLE_TEXT[role] || ROLE_TEXT.editor;
-  const signupUrl = `${adminOrigin.replace(/\/+$/, "")}/#skapa-konto`;
+  const signupUrl = `${adminOrigin.replace(/\/+$/, "")}/#skapa-konto?email=${encodeURIComponent(email)}`;
   const host = new URL(adminOrigin).host;
   const headline = `Du är inbjuden till Trakks som ${roleText.lower} för ${workspaceName}`;
   const subject = headline;

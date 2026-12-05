@@ -1732,8 +1732,7 @@
       try {
         user = await api("/api/session");
       } catch {
-        // The invitation email links here to open Skapa konto directly.
-        if (location.hash === "#skapa-konto") showSignup(true);
+        openInvitationSignup();
         return;
       }
       try { await showApp(user); } catch (error) { setMessage(error.message, true); }
@@ -2626,7 +2625,7 @@
     });
 
     // Someone with an invitation creates an account and is signed in.
-    function showSignup(show) {
+    function showSignup(show, invitedEmail = "") {
       $("#login-start").hidden = show;
       $("#verify").hidden = true;
       $("#signup").hidden = !show;
@@ -2634,9 +2633,29 @@
       $("#to-login").hidden = !show;
       $("#login h2").textContent = show ? "Skapa konto" : "Logga in";
       setMessage("");
-      (show ? $("#signup-email") : $("#email")).focus();
+      const email = $("#signup-email");
+      if (show) {
+        if (email.readOnly) email.value = "";
+        email.readOnly = false;
+        if (invitedEmail) {
+          email.value = invitedEmail;
+          email.readOnly = Boolean(email.value) && !email.validity.typeMismatch;
+          if (!email.readOnly) email.value = "";
+        }
+      }
+      (show ? $(email.readOnly ? "#signup-passphrase" : "#signup-email") : $("#email")).focus();
     }
-    $("#show-signup").addEventListener("click", () => showSignup(true));
+    function openInvitationSignup() {
+      if (login.hidden) return false;
+      const [page, params] = location.hash.split("?");
+      if (page !== "#skapa-konto") return false;
+      showSignup(true, new URLSearchParams(params).get("email") || "");
+      return true;
+    }
+    window.addEventListener("hashchange", openInvitationSignup);
+    $("#show-signup").addEventListener("click", () => {
+      if (!openInvitationSignup()) showSignup(true);
+    });
     $("#show-login").addEventListener("click", () => showSignup(false));
     $("#signup").addEventListener("submit", async (event) => {
       event.preventDefault();
