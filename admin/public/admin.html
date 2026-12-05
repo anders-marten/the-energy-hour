@@ -68,8 +68,13 @@
     .ws-menu-foot { margin: 8px 10px 4px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 0.8rem; color: var(--muted); line-height: 1.4; }
     .ws-backdrop { display: none; }
     .crumb-sep { color: #6f6977; font-size: 1.3rem; font-weight: 300; }
-    #artist-picker { flex: 0 1 190px; min-width: 0; }
-    #artist-choice { width: 100%; margin: 0; min-height: 44px; padding: 5px 8px; }
+    /* The artist picker matches the workspace button beside it: a native
+       select (keyboard and phone pickers for free) with a drawn chevron. */
+    #artist-picker { position: relative; flex: 0 1 auto; min-width: 0; max-width: 260px; }
+    #artist-choice { -webkit-appearance: none; appearance: none; field-sizing: content; width: auto; min-width: 120px; max-width: 100%; margin: 0; min-height: 44px; padding: 4px 36px 4px 12px; border-radius: 10px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+    #artist-choice:hover { border-color: #4c4652; }
+    #artist-choice option { background: var(--field); color: var(--text); font-weight: 400; }
+    .picker-chevron { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
     .icon-button { width: 44px; min-height: 44px; padding: 0; }
     #message { min-height: 1.4em; margin: 0 0 10px; color: var(--muted); }
     #message.error { color: var(--bad); }
@@ -269,9 +274,9 @@
       .topbar h1 { flex: 1; }
       .crumbs { order: 10; flex: 1 0 100%; gap: 6px; }
       .crumbs::before { display: none; }
-      .ws { flex: 1 1 60%; }
-      .ws-button { width: 100%; }
-      #artist-picker { flex: 1 1 40%; }
+      /* Each takes the room its name needs; long names shrink with an ellipsis. */
+      .ws { flex: 0 1 auto; }
+      #artist-picker { flex: 0 1 auto; max-width: none; }
       #jobs-button { padding-inline: 10px; min-height: 44px; }
       /* A blurred header would hold the sheet inside itself. */
       .topbar:has(.ws-menu:not([hidden])) { -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -376,6 +381,7 @@
       <span class="crumb-sep" id="crumb-sep" aria-hidden="true" hidden>/</span>
       <div id="artist-picker" hidden>
         <select id="artist-choice" aria-label="Artist"></select>
+        <svg class="picker-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </div>
     </div>
     <button id="jobs-button" class="btn btn-quiet" type="button" hidden aria-label="Jobb">Jobb<span class="job-count" hidden></span></button>
