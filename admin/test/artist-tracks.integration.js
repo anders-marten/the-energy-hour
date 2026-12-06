@@ -263,6 +263,12 @@ test("database sign-in and workspace memberships scope the entire track workflow
     const artistTracks = await request("GET", "/api/tracks", own);
     assert.deepEqual(artistTracks.tracks.map(({ id }) => id), [trackId]);
     const upload = await request("POST", path + "/upload-url", { ...own, body: uploadBody });
+    // The media job's limiter is on unless the upload switches it off.
+    const optedOut = await request("POST", path + "/upload-url", { ...own, body: { ...uploadBody, limiter: false } });
+    const { rows: limiterRows } = await owner.query(
+      "SELECT id, limiter FROM energy_hour.track_upload WHERE id = ANY($1)", [[upload.uploadId, optedOut.uploadId]]);
+    assert.equal(limiterRows.find((row) => row.id === upload.uploadId).limiter, true);
+    assert.equal(limiterRows.find((row) => row.id === optedOut.uploadId).limiter, false);
     const mismatchedArtist = { artist: THE_ENERGY_HOUR, status: 404 };
     await request("PATCH", path, { ...mismatchedArtist, body: { title: "Wrong artist" } });
     await request("POST", path + "/upload-url", { ...mismatchedArtist, body: uploadBody });

@@ -257,6 +257,14 @@ test("run() swaps a published track's cover, then its audio, keeping what was no
     assert.match(replaced.energy_object_key, /-energy-[0-9a-f]{8}\.json$/);
     assert.notEqual(replaced.energy_object_key, energyKey);
     assert.equal(replaced.cover_object_key, covered.cover_object_key, "a new audio file keeps the new cover");
+    // The loudness report is kept on the audio upload (see loudness.js).
+    const { rows: [{ audio_processing: report }] } = await owner.query(
+      "SELECT audio_processing FROM energy_hour.track_upload WHERE id=$1", [audioUpload]);
+    assert.equal(report.limitedBy, "loudness");
+    assert.ok(report.gainDb > 0, `a -18 dBFS sine is raised, got ${report.gainDb} dB`);
+    assert.ok(Math.abs(report.output.integratedLufs - report.targetLufs) <= 0.5);
+    assert.ok(report.output.truePeakDbtp <= report.ceilingDbtp + 0.05);
+    assert.ok(report.timingsMs.download >= 0 && report.timingsMs.total >= report.timingsMs.measure);
 
     const playlist = JSON.parse(Buffer.from(await (await s3.send(new GetObjectCommand({ Bucket: TARGET_BUCKET, Key: "playlist.json" }))).Body.transformToByteArray()).toString("utf8"));
     const entry = playlist.find((item) => item.id === id);

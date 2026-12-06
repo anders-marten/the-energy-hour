@@ -29,15 +29,121 @@ export function planAudioAction(contentType) {
     case "audio/wav":
     case "audio/aiff":
     case "audio/x-aiff":
-      return { mode: "encode", format: "m4a", contentType: "audio/mp4" };
+    // Compressed sources are re-encoded too: loudness normalisation changes
+    // every sample, so a stream copy is no longer possible. At 256 kbps the
+    // extra generation is inaudible, and every track ends up as AAC m4a.
     case "audio/mp4":
     case "audio/x-m4a":
-      return { mode: "remux", format: "m4a", contentType: "audio/mp4" };
     case "audio/mpeg":
-      return { mode: "remux", format: "mp3", contentType: "audio/mpeg" };
+      return { mode: "encode", format: "m4a", contentType: "audio/mp4" };
     default:
       throw new ProcessingError(`Unsupported audio content type: ${contentType}`);
   }
+}
+
+// --- Loudness normalisation ------------------------------------------------
+//
+// One static gain for the whole track (ffmpeg's "volume" filter): the
+// master's own dynamics are left alone. The gain reaches the loudness target
+// unless that would push the true peak over the ceiling; then the track
+// stays quieter than the target. With the limiter (on unless the upload
+// opted out), the gain may push the peaks up to LIMITER_ALLOWANCE_DB over
+// the ceiling, and a true-peak limiter brings just those peaks back down.
+
+export const LOUDNESS_TARGET_LUFS = -14;
+export const TRUE_PEAK_CEILING_DBTP = -1;
+// At or below this the measurement is meaningless (EBU R128's absolute
+// gate is -70 LUFS, which ebur128 reports for silence): the file is silent
+// or has no usable audio.
+export const SILENCE_LUFS = -70;
+// The encoded file may land this far over the ceiling before it is
+// re-encoded; ebur128 reports the peak to 0.1 dB.
+export const TRUE_PEAK_TOLERANCE_DB = 0.05;
+// Extra headroom taken off on each re-encode, so one retry is usually enough.
+export const TRUE_PEAK_RETRY_MARGIN_DB = 0.1;
+export const MAX_ENCODE_ATTEMPTS = 3;
+// How far the limiter may pull the loudest peaks down (Anders' choice after
+// a listening test, 2026-12-05: no audible artefacts at 2 dB).
+export const LIMITER_ALLOWANCE_DB = 2;
+// The limiter's threshold sits this far below the ceiling: resampling back
+// from 4x and the AAC encode add a little to the peaks.
+export const LIMITER_HEADROOM_DB = 0.2;
+
+function decibels(value) {
+  const number = Number.parseFloat(value);
+  return Number.isFinite(number) ? number : -Infinity; // "-inf" for silence
+}
+
+/**
+ * Reads the summary ffmpeg's ebur128 filter (peak=true) prints at the end of
+ * its log: integrated loudness (LUFS), true peak (dBTP, measured on 4x
+ * oversampled audio) and loudness range (LU), each to 0.1 dB. Silence reads
+ * as -70 LUFS and a -Infinity peak. Same EBU R128 measurement as loudnorm,
+ * about seven times faster.
+ */
+export function parseEbur128Summary(log) {
+  const text = String(log);
+  const start = text.lastIndexOf("Summary:");
+  const summary = start === -1 ? "" : text.slice(start);
+  const integrated = summary.match(/Integrated loudness:\s+I:\s+(\S+) LUFS/);
+  const peak = summary.match(/True peak:\s+Peak:\s+(\S+) dBFS/);
+  const range = summary.match(/Loudness range:\s+LRA:\s+(\S+) LU/);
+  if (!integrated || !peak) throw new ProcessingError("Ljudfilen gick inte att mäta: hittade inget användbart ljudspår.");
+  return {
+    integratedLufs: decibels(integrated[1]),
+    truePeakDbtp: decibels(peak[1]),
+    loudnessRangeLu: range ? Number.parseFloat(range[1]) : null
+  };
+}
+
+const roundDb = (value) => Math.round(value * 100) / 100;
+
+/**
+ * gainDb = min(target - measured loudness, ceiling - measured true peak + allowance),
+ * where allowance is LIMITER_ALLOWANCE_DB with the limiter and 0 without.
+ * limiterDbtp is the limiter's threshold when the gain pushes the peaks over
+ * the ceiling, and null when no limiting is needed (then no limiter runs).
+ * Throws for a silent track, which no gain can fix.
+ */
+export function planLoudnessGain(measured, {
+  targetLufs = LOUDNESS_TARGET_LUFS, ceilingDbtp = TRUE_PEAK_CEILING_DBTP, limiter = false
+} = {}) {
+  const { integratedLufs, truePeakDbtp } = measured;
+  if (!Number.isFinite(integratedLufs) || integratedLufs <= SILENCE_LUFS || !Number.isFinite(truePeakDbtp)) {
+    throw new ProcessingError("Ljudfilen är tyst eller saknar ett användbart ljudspår.");
+  }
+  const toTarget = targetLufs - integratedLufs;
+  const toCeiling = ceilingDbtp - truePeakDbtp + (limiter ? LIMITER_ALLOWANCE_DB : 0);
+  const gainDb = roundDb(Math.min(toTarget, toCeiling));
+  const peakAfterGain = truePeakDbtp + gainDb;
+  return {
+    gainDb,
+    limitedBy: toCeiling < toTarget ? "true-peak" : "loudness",
+    limiterDbtp: limiter && peakAfterGain > ceilingDbtp ? roundDb(ceilingDbtp - LIMITER_HEADROOM_DB) : null
+  };
+}
+
+/**
+ * After encoding: null when the encoded true peak is within the ceiling,
+ * otherwise the lower gain to re-encode the original with. AAC can add a
+ * few tenths of a dB of inter-sample peaks that the source did not have.
+ */
+export function gainAfterOvershoot(gainDb, encodedTruePeakDbtp, { ceilingDbtp = TRUE_PEAK_CEILING_DBTP } = {}) {
+  const overshoot = encodedTruePeakDbtp - ceilingDbtp;
+  if (overshoot <= TRUE_PEAK_TOLERANCE_DB) return null;
+  return roundDb(gainDb - overshoot - TRUE_PEAK_RETRY_MARGIN_DB);
+}
+
+/**
+ * The next render after an encode that went over the ceiling, or null when
+ * it did not. With the limiter running, its threshold is lowered and the
+ * loudness kept; otherwise the gain is lowered (see gainAfterOvershoot).
+ */
+export function renderAfterOvershoot({ gainDb, limiterDbtp }, encodedTruePeakDbtp, { ceilingDbtp = TRUE_PEAK_CEILING_DBTP } = {}) {
+  const overshoot = encodedTruePeakDbtp - ceilingDbtp;
+  if (overshoot <= TRUE_PEAK_TOLERANCE_DB) return null;
+  if (limiterDbtp !== null) return { gainDb, limiterDbtp: roundDb(limiterDbtp - overshoot - TRUE_PEAK_RETRY_MARGIN_DB) };
+  return { gainDb: gainAfterOvershoot(gainDb, encodedTruePeakDbtp, { ceilingDbtp }), limiterDbtp: null };
 }
 
 export function sha256Hex(buffer) {

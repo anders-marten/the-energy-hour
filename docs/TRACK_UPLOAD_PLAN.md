@@ -311,9 +311,24 @@ användarvänlig åtgärd visas i admin.
 
 En Scaleway Serverless Job tar över:
 
-- WAV/AIFF: AAC-LC 256 kbps med kontrollerad VBR
-- Befintlig AAC: lossless remux till M4A
-- MP3: lossless remux
+- Alla format (WAV/AIFF, AAC/M4A, MP3) kodas till AAC-LC 256 kbps i M4A
+- Ljudstyrkan normaliseras (media-job/src/loudness.js): `ebur128` mäter
+  integrerad ljudstyrka och true peak, sedan läggs en fast gain på hela låten
+  med `volume`, `gainDb = min(-14 - LUFS, -1 - dBTP + 2)`. Lätt mastering
+  (på som standard, kan stängas av per uppladdning i admin,
+  `track_upload.limiter`) låter gainen lyfta topparna upp till 2 dB över
+  taket, och en true peak-limiter (`alimiter` på 4x översamplat ljud,
+  tröskel -1,2 dBTP) tar ned just de topparna. Utan lätt mastering är
+  tillägget 0 och ingen limiter körs. Topptaket går före loudnessmålet, så en
+  dynamisk låt kan hamna under -14 LUFS. Den kodade filens true peak
+  kontrollmäts; ligger den över taket kodas originalet om med lägre
+  limitertröskel, eller lägre gain utan limiter (högst tre försök). Ingen EQ
+  eller kompression.
+- AAC-kodaren är Fraunhofers libfdk_aac (egen ffmpeg-build i
+  media-job/Dockerfile): ffmpegs inbyggda kodare lade till oförutsägbara
+  toppar på 2-4 dB
+- Mätvärden, gain och tid per pass sparas i `track_upload.audio_processing`
+- Originaluppladdningen ändras aldrig
 - `moov` atom placerad först
 - Metadata rensas
 - Längden kontrolleras mot originalet

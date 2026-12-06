@@ -524,6 +524,8 @@
           <input id="audio-file" type="file" accept="audio/*">
           <progress id="audio-progress" value="0" max="100" hidden></progress>
         </div>
+        <label class="check"><input id="audio-limiter" type="checkbox" checked> Lätt mastering</label>
+        <p class="hint">Ljudstyrkan jämnas alltid ut till samma nivå som övriga låtar. Med lätt mastering får tysta låtar bli upp till 2 dB starkare genom att de högsta topparna dämpas. Stäng av om låten ska behålla sina toppar orörda.</p>
       </div>
 
       <div id="metadata" hidden>
@@ -611,6 +613,7 @@
             <input id="replace-audio-file" type="file" accept="audio/*">
             <progress id="replace-audio-progress" value="0" max="100" hidden></progress>
           </div>
+          <label class="check" id="replace-audio-limiter-field" hidden><input id="replace-audio-limiter" type="checkbox" checked> Lätt mastering</label>
           <div id="featured-fields">
             <div class="section-title">I appen <span class="save-state" aria-live="polite"></span></div>
             <label class="check"><input id="featured" type="checkbox"> Utvald låt</label>
@@ -2014,6 +2017,7 @@
       titleReq.hidden = selectedTrackPublished;
       coverLocked.hidden = !selectedTrackPublished;
       replaceAudioDrop.hidden = !selectedTrackPublished;
+      $("#replace-audio-limiter-field").hidden = !selectedTrackPublished;
       cancelButton.hidden = selectedTrackPublished || !currentTrackId;
       deleteTrackButton.hidden = !selectedTrackPublished;
       dangerText.textContent = selectedTrackPublished
@@ -2151,11 +2155,13 @@
     // validering"). Thumbnail and lyrics files never go through here - the
     // thumbnail is derived from the cover by media-job, and a lyrics .txt
     // file is only ever read locally in the browser (see the lyrics tab).
-    async function uploadAndValidate(kind, file, progressEl) {
+    // options.limiter: whether media-job may use its limiter on this audio
+    // upload (see media-job/src/loudness.js); on unless switched off.
+    async function uploadAndValidate(kind, file, progressEl, options = {}) {
       const trackId = await ensureTrack();
       const data = await api(`/api/tracks/${encodeURIComponent(trackId)}/upload-url`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, contentType: file.type || "application/octet-stream" })
+        body: JSON.stringify({ kind, contentType: file.type || "application/octet-stream", ...options })
       });
       progressEl.hidden = false;
       progressEl.value = 0;
@@ -2176,7 +2182,7 @@
       const finish = beginTrackWork();
       try {
         setMessage("Laddar upp ljudfil...");
-        const validated = await uploadAndValidate("audio", file, audioProgress);
+        const validated = await uploadAndValidate("audio", file, audioProgress, { limiter: $("#audio-limiter").checked });
         audioValidated = true;
         currentTrack.audio_object_key = "uploaded";
         audioDropLabel.textContent = `Ljudfil uppladdad: ${file.name}`;
@@ -2294,7 +2300,7 @@
       const finish = beginTrackWork();
       try {
         setGlobalState("Laddar upp ljudfil…");
-        const validated = await uploadAndValidate("audio", file, replaceAudioProgress);
+        const validated = await uploadAndValidate("audio", file, replaceAudioProgress, { limiter: $("#replace-audio-limiter").checked });
         replaceAudioLabel.textContent = `Ny ljudfil uppladdad: ${file.name}`;
         const seconds = validated.durationSeconds ? ` (${Math.round(validated.durationSeconds)} s)` : "";
         markReplacementQueued(`Den nya ljudfilen är validerad${seconds} och bearbetas.`);
