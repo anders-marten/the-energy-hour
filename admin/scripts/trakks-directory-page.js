@@ -146,11 +146,7 @@ export function homeSchema(artists) {
         itemListElement: artists.map((artist, index) => ({ "@type": "ListItem", position: index + 1, item: { "@id": artistId(artist) } }))
       }
     },
-    ...artists.map((artist) => ({
-      "@type": "MusicGroup", "@id": artistId(artist), name: artist.name, url: absolute(artist.href),
-      description: firstParagraph(artist) || undefined,
-      track: (artist.tracks || []).map((track) => ({ "@id": `${track.page}#recording` }))
-    })),
+    ...artists.map((artist) => musicGroup(artist, artistId(artist), absolute(artist.href))),
     ...artists.flatMap((artist) => (artist.tracks || []).map((track) => ({
       "@type": "MusicRecording", "@id": `${track.page}#recording`, name: track.title, url: track.page,
       byArtist: { "@id": artistId(artist) }, image: track.cover, duration: isoDuration(track.duration),
@@ -235,10 +231,33 @@ const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 /** What search engines and link previews show for an artist's page. */
 export function artistDescription(artist) {
-  const count = artist.tracks?.length || 0;
-  const about = firstParagraph(artist);
+  const tracks = `${artist.tracks?.length || 0} spår med berättelser och låttexter`;
+  const about = summaryOf(artist);
+  if (!about) return `Lyssna på ${artist.name} på Trakks: ${tracks}.`;
+  // The artist's own words lead, since they are what a search snippet shows.
   const short = about.length > 160 ? `${about.slice(0, 157).replace(/\s+\S*$/, "")}…` : about;
-  return `Lyssna på ${artist.name} på Trakks: ${count} ${count === 1 ? "spår" : "spår"} med berättelser och låttexter.${short ? ` ${short}` : ""}`;
+  return `${short} ${tracks} på Trakks.`;
+}
+
+/** How search engines describe the artist: the summary, else the bio's start. */
+const summaryOf = (artist) => (artist.summary || "").trim() || firstParagraph(artist);
+
+/** The title of an artist's page. */
+export const artistTitle = (artist) => `${artist.name} – musik, berättelser och låttexter | Trakks`;
+
+/** Who the artist is, for structured data: text, genres, people, links. */
+function musicGroup(artist, id, url) {
+  const links = (artist.links || []).filter((link) => /^https:\/\//.test(link));
+  return {
+    "@type": "MusicGroup", "@id": id, name: artist.name, url,
+    description: summaryOf(artist) || undefined,
+    image: artist.tracks?.[0]?.cover || undefined,
+    genre: artist.genres?.length ? artist.genres : undefined,
+    foundingLocation: artist.location ? { "@type": "Place", name: artist.location } : undefined,
+    member: artist.person ? { "@type": "Person", name: artist.person } : undefined,
+    sameAs: links.length ? links : undefined,
+    track: (artist.tracks || []).map((track) => ({ "@id": `${track.page}#recording` }))
+  };
 }
 
 /** Structured data for an artist's page: the page, the artist and its tracks. */
@@ -250,17 +269,14 @@ export function artistSchema(artist) {
     "@graph": [
       { "@type": "WebSite", "@id": `${SITE}#website`, url: SITE, name: "Trakks", inLanguage: "sv" },
       {
-        "@type": "ProfilePage", "@id": `${url}#webpage`, url, name: `${artist.name} – Trakks`, inLanguage: "sv",
+        "@type": "ProfilePage", "@id": `${url}#webpage`, url, name: artistTitle(artist), inLanguage: "sv",
         isPartOf: { "@id": `${SITE}#website` }, mainEntity: { "@id": id },
         breadcrumb: { "@type": "BreadcrumbList", itemListElement: [
           { "@type": "ListItem", position: 1, name: "Trakks", item: SITE },
           { "@type": "ListItem", position: 2, name: artist.name, item: url }
         ] }
       },
-      {
-        "@type": "MusicGroup", "@id": id, name: artist.name, url, description: firstParagraph(artist) || undefined,
-        track: (artist.tracks || []).map((track) => ({ "@id": `${track.page}#recording` }))
-      },
+      musicGroup(artist, id, url),
       ...(artist.tracks || []).map((track) => ({
         "@type": "MusicRecording", "@id": `${track.page}#recording`, name: track.title, url: track.page,
         byArtist: { "@id": id }, image: track.cover, duration: isoDuration(track.duration),
@@ -295,7 +311,7 @@ export async function renderDirectoryPage(artists, slug = null) {
   const everyone = `Alla ${count(artists.length, "artist", "artister")}`;
   const url = current ? absolute(current.href) : SITE;
   const description = current ? artistDescription(current) : homeDescription(artists);
-  const title = current ? `${current.name} – Trakks` : HOME_TITLE;
+  const title = current ? artistTitle(current) : HOME_TITLE;
   const image = current?.tracks?.[0]?.cover || `${SITE}og-image.jpg`;
   const schema = current ? artistSchema(current) : homeSchema(sorted);
   const hidden = (show) => (show ? "" : " hidden");

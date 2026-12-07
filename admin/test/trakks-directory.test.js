@@ -338,7 +338,8 @@ test("the page and manifest use the icons' own names, and the deploy publishes e
 test("an artist's page is the homepage with that artist chosen", async () => {
   const { artistSchema, renderSiteFiles } = await import("../scripts/trakks-directory-page.js");
   const teh = { slug: "the-energy-hour", name: "The Energy Hour", bio: "From outer space.\n\nMore.",
-    href: "/the-energy-hour/" };
+    href: "/the-energy-hour/", genres: ["Electronic"], person: "Anders Mårtén", location: "Stockholm, Sweden",
+    links: ["https://musicbrainz.org/artist/c4079535-c5f4-44b2-92fa-196476d36ce9", "javascript:alert(1)"] };
   teh.tracks = normalizeTracks([{ id: "1", slug: "tokyo", title: "Tokyo", cover: `${MEDIA}/t.jpg`, audio: `${MEDIA}/t.m4a`, release: { date: "2026-11-28" } }], teh, MEDIA);
   const funkma = { slug: "funkma", name: "FUNKMA", tagline: "Funk", href: "/funkma/", site: "/funkma/" };
   funkma.tracks = normalizeTracks([{ id: "2", slug: "t-funk", title: "T Funk", cover: `${MEDIA}/f.jpg`, audio: `${MEDIA}/f.m4a`, release: { date: "2026-10-01" } }], funkma, MEDIA);
@@ -347,7 +348,9 @@ test("an artist's page is the homepage with that artist chosen", async () => {
   assert.equal(teh.tracks[0].page, "https://trakks.org/the-energy-hour/tracks/tokyo/");
   const html = await renderDirectoryPage(artists, "the-energy-hour");
   assert.match(html, /<link rel="canonical" href="https:\/\/trakks.org\/the-energy-hour\/">/);
-  assert.match(html, /<title>The Energy Hour – Trakks<\/title>/);
+  assert.match(html, /<title>The Energy Hour – musik, berättelser och låttexter \| Trakks<\/title>/);
+  assert.match(html, /<meta name="description" content="From outer space. 1 spår med berättelser och låttexter på Trakks.">/,
+    "the artist's own words lead the description");
   assert.match(html, /<body data-artist="the-energy-hour"/);
   assert.match(html, /<h1 class="artist-name">The Energy Hour<\/h1>/, "the artist's name is the page heading");
   assert.match(html, /<p class="wordmark">/, "the wordmark is not a second h1");
@@ -373,7 +376,15 @@ test("an artist's page is the homepage with that artist chosen", async () => {
 
   const schema = artistSchema(teh);
   assert.deepEqual([...new Set(schema["@graph"].map((node) => node["@type"]))], ["WebSite", "ProfilePage", "MusicGroup", "MusicRecording"]);
-  assert.equal(schema["@graph"][2].url, "https://trakks.org/the-energy-hour/");
+  const group = schema["@graph"][2];
+  assert.equal(group.url, "https://trakks.org/the-energy-hour/");
+  assert.equal(group.description, "From outer space.");
+  assert.deepEqual(group.genre, ["Electronic"]);
+  assert.equal(group.member.name, "Anders Mårtén");
+  assert.equal(group.image, teh.tracks[0].cover);
+  assert.deepEqual(group.sameAs, ["https://musicbrainz.org/artist/c4079535-c5f4-44b2-92fa-196476d36ce9"], "only https links are kept");
+  assert.equal(artistSchema({ ...teh, summary: "A band." })["@graph"][2].description, "A band.", "a summary wins over the bio");
+  assert.equal(artistSchema(funkma)["@graph"][2].sameAs, undefined, "an artist without links has no sameAs");
 
   const files = renderSiteFiles(artists, "2026-12-01");
   assert.match(files["sitemap.xml"], /<loc>https:\/\/trakks.org\/the-energy-hour\/<\/loc>/, "every artist page is in the sitemap");

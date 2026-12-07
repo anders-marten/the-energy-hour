@@ -12,23 +12,38 @@ await client.connect();
 let profiles;
 try {
   ({ rows: profiles } = await client.query(
-    "SELECT slug, name, tagline, bio, accent_color FROM energy_hour.artist WHERE build_enabled ORDER BY slug"
+    "SELECT slug, name, tagline, bio, links, accent_color FROM energy_hour.artist WHERE build_enabled ORDER BY slug"
   ));
 } finally {
   await client.end();
 }
 
-// The accent the artist's own page uses (see scripts/site-content.js): the
-// profile's colour, else the checked-in artist.json, else the default.
-async function accentFor(profile) {
-  if (profile.accent_color) return profile.accent_color;
+// The checked-in artist.json (artists/<slug>/), when there is one. It fills
+// in what the profile leaves empty: accent, bio, links and the facts the
+// artist's structured data uses (genres, member, location).
+async function configFor(slug) {
   try {
-    const config = JSON.parse(await readFile(new URL(`../../artists/${profile.slug}/artist.json`, import.meta.url), "utf8"));
-    return config.accentColor || null;
+    return JSON.parse(await readFile(new URL(`../../artists/${slug}/artist.json`, import.meta.url), "utf8"));
   } catch (error) {
-    if (error.code === "ENOENT") return null;
+    if (error.code === "ENOENT") return {};
     throw error;
   }
+}
+
+function withConfig(profile, config) {
+  const links = profile.links?.length ? profile.links : config.sameAs || [];
+  return {
+    ...profile,
+    // The profile's colour, else artist.json, else the default (see scripts/site-content.js).
+    accent: profile.accent_color || config.accentColor || null,
+    bio: profile.bio || (config.bio || []).join("\n\n") || null,
+    // A short third-person summary for search snippets (artist.json description).
+    summary: config.description || null,
+    links: links.filter((link) => /^https:\/\//.test(link)),
+    genres: config.genres || [],
+    person: config.person || null,
+    location: config.location || null
+  };
 }
 
 const artists = (await Promise.all(profiles.map(async (profile) => {
@@ -43,7 +58,7 @@ const artists = (await Promise.all(profiles.map(async (profile) => {
   if (!response.ok || !/^[a-f0-9]{64}$/.test((await response.text()).trim())) {
     throw new Error(`Invalid publication marker for ${slug} (HTTP ${response.status})`);
   }
-  const artist = { ...profile, href: path, accent: await accentFor(profile) };
+  const artist = { ...withConfig(profile, await configFor(slug)), href: path };
   return { ...artist, tracks: await fetchArtistTracks(artist, mediaOrigin) };
 }))).filter(Boolean);
 
