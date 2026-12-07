@@ -82,11 +82,20 @@ for (const track of tracks) {
   written += 1;
 }
 
-const sitemapUrls = [`${SITE_URL}/`, ...tracks.map((track) => trackUrl(slugs.get(track.id)))];
+// lastmod: a track page's release date, and for the home page the newest
+// release (the page changes when a track is added). Left out when unknown.
+const isDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value || "");
+const releaseDate = (track) => (isDate(track.release?.date) ? track.release.date : "");
+const newestRelease = tracks.map(releaseDate).filter(Boolean).sort().pop() || "";
+const sitemapEntries = [
+  [`${SITE_URL}/`, newestRelease],
+  ...tracks.map((track) => [trackUrl(slugs.get(track.id)), releaseDate(track)])
+];
+const sitemapUrls = sitemapEntries.map(([url]) => url);
 fs.writeFileSync(path.join(distDir, "sitemap.xml"),
   `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${sitemapUrls.map((url) => `  <url><loc>${url}</loc></url>`).join("\n")}
+${sitemapEntries.map(([url, date]) => `  <url><loc>${url}</loc>${date ? `<lastmod>${date}</lastmod>` : ""}</url>`).join("\n")}
 </urlset>
 `);
 
