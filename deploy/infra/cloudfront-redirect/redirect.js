@@ -1,3 +1,17 @@
+// Other Trakks artists reachable as the-energy-hour.com/<slug>/, sent to their
+// own Trakks page instead of a path under The Energy Hour. Add new artist slugs
+// here; every other path keeps going to The Energy Hour's Trakks page.
+const OTHER_ARTISTS = ["funkma", "hjalmar"];
+
+function destinationPath(uri) {
+  const first = uri.split("/")[1];
+  if (OTHER_ARTISTS.indexOf(first) !== -1) {
+    const rest = uri.slice(first.length + 1);
+    return "/" + first + (rest || "/");
+  }
+  return "/the-energy-hour" + uri;
+}
+
 function handler(event) {
   const request = event.request;
   const host = request.headers.host.value;
@@ -20,7 +34,7 @@ function handler(event) {
     statusDescription: "Moved Permanently",
     headers: {
       location: {
-        value: "https://trakks.org/the-energy-hour" + request.uri + (pairs.length ? "?" + pairs.join("&") : "")
+        value: "https://trakks.org" + destinationPath(request.uri) + (pairs.length ? "?" + pairs.join("&") : "")
       },
       "cache-control": { value: "no-cache" }
     }
