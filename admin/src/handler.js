@@ -794,7 +794,10 @@ async function listTracks(artist) {
   const { rows } = await getPool().query(`
     SELECT t.*, a.slug AS artist_slug,
       coalesce((SELECT json_object_agg(platform,url) FROM energy_hour.track_link l WHERE l.track_id=t.id),'{}'::json) AS links,
-      r.release_type,r.release_date,r.label,r.isrc,r.barcode
+      r.release_type,r.release_date,r.label,r.isrc,r.barcode,
+      (SELECT u.audio_processing FROM energy_hour.track_upload u
+       WHERE u.track_id=t.id AND u.kind='audio' AND u.state='processed'
+       ORDER BY u.updated_at DESC, u.created_at DESC, u.id DESC LIMIT 1) AS audio_processing
     FROM energy_hour.track t
     JOIN energy_hour.artist a ON a.id=t.artist_id
     LEFT JOIN energy_hour.track_release r ON r.track_id=t.id

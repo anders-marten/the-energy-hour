@@ -215,6 +215,13 @@
     .field-grid label { margin-top: 14px; }
     .check { display: flex; justify-content: flex-start; align-items: center; gap: 10px; margin-top: 10px; color: var(--text); font-size: 1rem; }
     .check input { width: auto; margin: 0; accent-color: var(--accent); }
+    .audio-report-title { align-items: center; }
+    .audio-report-info { min-width: 44px; min-height: 44px; }
+    .audio-report-values { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; }
+    .audio-report-values dt { color: var(--muted); }
+    .audio-report-values dd { margin: 0; }
+    #audio-report-dialog { width: min(460px, calc(100% - 24px)); padding: 18px; color: var(--text); background: var(--field); }
+    #audio-report-dialog::backdrop { background: rgb(0 0 0 / 65%); }
     .checklist { list-style: none; margin: 0; padding: 0; }
     .checklist li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 8px; margin: 0 -8px; border-top: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
     .checklist li:hover { background: #1f1c24; }
@@ -614,6 +621,18 @@
             <progress id="replace-audio-progress" value="0" max="100" hidden></progress>
           </div>
           <label class="check" id="replace-audio-limiter-field" hidden><input id="replace-audio-limiter" type="checkbox" checked> Lätt mastering</label>
+          <section id="audio-report" hidden aria-labelledby="audio-report-title">
+            <h3 id="audio-report-title" class="section-title audio-report-title">Ljudjusteringar
+              <button id="audio-report-info" class="btn audio-report-info" type="button" aria-label="Vad betyder ljudjusteringarna?" aria-haspopup="dialog">i</button>
+            </h3>
+            <p class="hint" id="audio-report-missing" hidden>Det finns ingen rapport för den här ljudfilen.</p>
+            <dl class="audio-report-values" id="audio-report-values" hidden>
+              <dt>Volymjustering</dt><dd id="audio-report-gain"></dd>
+              <dt>Ljudstyrka</dt><dd id="audio-report-loudness"></dd>
+              <dt>Högsta ljudtopp</dt><dd id="audio-report-peak"></dd>
+              <dt>Lätt mastering</dt><dd id="audio-report-limiter"></dd>
+            </dl>
+          </section>
           <div id="featured-fields">
             <div class="section-title">I appen <span class="save-state" aria-live="polite"></span></div>
             <label class="check"><input id="featured" type="checkbox"> Utvald låt</label>
@@ -629,6 +648,14 @@
       </div>
     </div>
   </section>
+
+  <dialog id="audio-report-dialog" class="card" aria-labelledby="audio-report-dialog-title">
+    <h2 id="audio-report-dialog-title">Vad betyder ljudjusteringarna?</h2>
+    <p><strong>Volymjustering</strong> visar hur mycket hela låten höjdes eller sänktes. Trakks gör det för att låtar ska upplevas ungefär lika starka i spelaren.</p>
+    <p><strong>Ljudstyrka (LUFS)</strong> beskriver hur stark hela låten upplevs. <strong>Högsta ljudtopp (dBTP)</strong> mäter låtens starkaste ögonblick. När topparna sätter gränsen kan låten bli lite tystare för att undvika distorsion.</p>
+    <p><strong>Lätt mastering</strong> kan dämpa korta toppar vid behov, så att resten av låten kan ligga närmare den önskade ljudstyrkan. Trakks sparar den uppladdade originalfilen utan ändringar.</p>
+    <form method="dialog"><button class="btn" autofocus>Stäng</button></form>
+  </dialog>
 
   <dialog id="publish-dialog" class="card" aria-labelledby="publish-dialog-title">
     <form id="publish-form">
@@ -2004,6 +2031,33 @@
     }
     lyricsInput.addEventListener("input", fitLyrics);
 
+    $("#audio-report-info").addEventListener("click", () => $("#audio-report-dialog").showModal());
+
+    function renderAudioReport(track) {
+      $("#audio-report").hidden = !track.audio_object_key;
+      const report = track.audio_processing;
+      $("#audio-report-values").hidden = !report;
+      $("#audio-report-missing").hidden = Boolean(report);
+      if (!report) return;
+
+      const number = new Intl.NumberFormat("sv-SE", { maximumFractionDigits: 1 });
+      const signed = new Intl.NumberFormat("sv-SE", { maximumFractionDigits: 1, signDisplay: "exceptZero" });
+      const measurement = (value) => Number.isFinite(value) ? number.format(value) : "—";
+      const beforeAfter = (before, after, unit) => `${measurement(before)} → ${measurement(after)} ${unit}`;
+      $("#audio-report-gain").textContent = Number.isFinite(report.gainDb) ? `${signed.format(report.gainDb)} dB` : "—";
+      $("#audio-report-loudness").textContent = beforeAfter(report.input?.integratedLufs, report.output?.integratedLufs, "LUFS");
+      $("#audio-report-peak").textContent = beforeAfter(report.input?.truePeakDbtp, report.output?.truePeakDbtp, "dBTP");
+      const limiter = report.limiter;
+      let limiterText = "Uppgift saknas i rapporten";
+      if (limiter?.enabled === false) limiterText = "Av";
+      if (limiter?.enabled === true) {
+        limiterText = Number.isFinite(limiter.thresholdDbtp)
+          ? `På · ljudtoppar dämpades (gräns ${measurement(limiter.thresholdDbtp)} dBTP)`
+          : "På · ingen toppdämpning behövdes";
+      }
+      $("#audio-report-limiter").textContent = limiterText;
+    }
+
     // Before a track has audio only the file picker shows; afterwards the
     // tabs. A published track's title, audio and cover are fixed.
     function showEditorMode() {
@@ -2057,6 +2111,7 @@
       }
 
       showEditorMode();
+      renderAudioReport(track);
       // A draft opens where the work is (the text, with the title); a
       // published track on the overview of what is left to add.
       selectTab(selectedTrackPublished ? "overview" : "text");
