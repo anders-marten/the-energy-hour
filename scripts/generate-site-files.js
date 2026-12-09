@@ -144,7 +144,9 @@ async function writeDomainPage() {
     person: ARTIST_PERSON || null,
     location: ARTIST.location || null,
     label: ARTIST.label || null,
-    accent: ARTIST.accentColor || null
+    accent: ARTIST.accentColor || null,
+    // The artist's wide share image, e.g. /images/og-image-2.jpg.
+    ogImage: ARTIST.ogImage ? new URL(ARTIST.ogImage, site).href : null
   };
   const playlist = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "public", "playlist.json"), "utf8"));
   artist.tracks = normalizeTracks(playlist, artist, ARTIST.mediaBaseUrl);

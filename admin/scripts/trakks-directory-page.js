@@ -349,7 +349,9 @@ const SV = {
   homeLabel: "Trakks, alla artister", showArtists: "Visa artister", closeArtists: "Stäng artister", artistsLabel: "Artister",
   newestFirst: "Senast släppt först", allArtists: "Alla artister", tracksLabel: "Spår",
   catalogArtist: "Spår med länkar till låtarnas egna sidor", catalogAll: "Alla spår med länkar till låtarnas egna sidor",
-  moreArtists: "Fler artister på Trakks", moreOnTrakks: "Fler artister på Trakks"
+  moreArtists: "Fler artister på Trakks", moreOnTrakks: "Fler artister på Trakks",
+  noArtists: "Här visas artisterna när deras musik är publicerad.", story: "Berättelse", seek: "Position i spåret",
+  playback: "Uppspelning", previous: "Föregående spår", play: "Spela", next: "Nästa spår", discover: "Upptäck historien"
 };
 const EN = {
   lang: "en", locale: "en_US", latest: "latest", eyebrow: "Artist on Trakks", cover: "Cover",
@@ -357,7 +359,9 @@ const EN = {
   homeLabel: "Trakks, all artists", showArtists: "Show artists", closeArtists: "Close artists", artistsLabel: "Artists",
   newestFirst: "Newest release first", allArtists: "All artists on Trakks", tracksLabel: "Tracks",
   catalogArtist: "Tracks, with links to each track's own page", catalogAll: "All tracks, with links to each track's own page",
-  moreArtists: "More artists from the label on Trakks", moreOnTrakks: "More artists from the label on Trakks"
+  moreArtists: "More artists from the label on Trakks", moreOnTrakks: "More artists from the label on Trakks",
+  noArtists: "Artists appear here once their music is published.", story: "Story", seek: "Position in the track",
+  playback: "Playback", previous: "Previous track", play: "Play", next: "Next track", discover: "Discover the story"
 };
 
 /**
@@ -387,7 +391,11 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   const url = domain ? current.site : current ? absolute(current.href) : SITE;
   const description = domain ? domainDescription(current) : current ? artistDescription(current) : homeDescription(artists);
   const title = domain ? current.name : current ? artistTitle(current) : HOME_TITLE;
-  const image = current?.tracks?.[0]?.cover || `${SITE}og-image.jpg`;
+  // A wide share image (1200×630): Trakks' own, or on an artist's domain the
+  // artist's (artist.json "ogImage"); an artist's page on Trakks shows its
+  // latest cover.
+  const shareImage = domain ? current.ogImage || null : current ? null : `${SITE}og-image.jpg`;
+  const image = shareImage || current?.tracks?.[0]?.cover || `${SITE}og-image.jpg`;
   const schema = domain ? domainSchema(current) : current ? artistSchema(current) : homeSchema(sorted);
   const hidden = (show) => (show ? "" : " hidden");
   const cover = (track) => `<img src="${escape(track.cover)}" alt="" loading="lazy" decoding="async">`;
@@ -458,10 +466,10 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   <meta property="og:title" content="${escape(title)}">
   <meta property="og:description" content="${escape(description)}">
   <meta property="og:image" content="${escape(image)}">
-  ${current ? "" : `<meta property="og:image:width" content="1200">
+  ${!shareImage ? "" : `<meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  `}<meta property="og:image:alt" content="${escape(current ? `${t.cover}: ${current.tracks?.[0]?.title || current.name}` : "Trakks: omslag från artisternas spår")}">
-  <meta name="twitter:card" content="${current ? "summary" : "summary_large_image"}">
+  `}<meta property="og:image:alt" content="${escape(domain && shareImage ? current.name : current ? `${t.cover}: ${current.tracks?.[0]?.title || current.name}` : "Trakks: omslag från artisternas spår")}">
+  <meta name="twitter:card" content="${shareImage ? "summary_large_image" : "summary"}">
   <meta name="twitter:title" content="${escape(title)}">
   <meta name="twitter:description" content="${escape(description)}">
   <meta name="twitter:image" content="${escape(image)}">
@@ -815,20 +823,20 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
       ${artists.length ? `<ul>
         <li data-artist=""${hidden(current && !domain)}><a href="${trakksHome}"><span class="name">${t.allArtists}</span><span class="about">${escape(totals)}</span></a></li>
         ${artistItems}
-      </ul>` : "<p>Här visas artisterna när deras musik är publicerad.</p>"}
+      </ul>` : `<p>${t.noArtists}</p>`}
     </section>
   </main>
-  <section id="story-page" aria-label="Berättelse" hidden></section>
+  <section id="story-page" aria-label="${t.story}" hidden></section>
   <footer class="player" id="player" hidden>
-    <div class="player-progress"><span class="player-elapsed">0:00</span><span class="player-seek-wrap"><canvas class="player-wave" aria-hidden="true"></canvas><input class="player-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position i spåret" disabled></span><span class="player-length">0:00</span></div>
+    <div class="player-progress"><span class="player-elapsed">0:00</span><span class="player-seek-wrap"><canvas class="player-wave" aria-hidden="true"></canvas><input class="player-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="${t.seek}" disabled></span><span class="player-length">0:00</span></div>
     <a class="player-now" href="/"><img alt=""><span class="player-title"></span><span class="player-artist"></span></a>
-    <div class="player-controls" role="group" aria-label="Uppspelning">
-      <button class="player-skip player-prev" type="button" aria-label="Föregående spår"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="2.5" height="14" rx="1"/><path d="M19 5.8v12.4a1 1 0 0 1-1.5.86L9 13.86a1 1 0 0 1 0-1.72l8.5-5.2A1 1 0 0 1 19 5.8z"/></svg></button>
-      <button class="player-play" type="button" aria-label="Spela"></button>
-      <button class="player-skip player-next" type="button" aria-label="Nästa spår"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16.5" y="5" width="2.5" height="14" rx="1"/><path d="M5 5.8v12.4a1 1 0 0 0 1.5.86L15 13.86a1 1 0 0 0 0-1.72l-8.5-5.2A1 1 0 0 0 5 5.8z"/></svg></button>
+    <div class="player-controls" role="group" aria-label="${t.playback}">
+      <button class="player-skip player-prev" type="button" aria-label="${t.previous}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="2.5" height="14" rx="1"/><path d="M19 5.8v12.4a1 1 0 0 1-1.5.86L9 13.86a1 1 0 0 1 0-1.72l8.5-5.2A1 1 0 0 1 19 5.8z"/></svg></button>
+      <button class="player-play" type="button" aria-label="${t.play}"></button>
+      <button class="player-skip player-next" type="button" aria-label="${t.next}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16.5" y="5" width="2.5" height="14" rx="1"/><path d="M5 5.8v12.4a1 1 0 0 0 1.5.86L15 13.86a1 1 0 0 0 0-1.72l-8.5-5.2A1 1 0 0 0 5 5.8z"/></svg></button>
     </div>
   </footer>
-  <button class="player-peek" type="button" aria-label="Upptäck historien" tabindex="-1"></button>
+  <button class="player-peek" type="button" aria-label="${t.discover}" tabindex="-1"></button>
   <script type="application/json" id="trakks-tracks">${scriptJson(tracks)}</script>
   <script type="application/json" id="trakks-artists">${scriptJson(artistCards)}</script>
   <script type="module">

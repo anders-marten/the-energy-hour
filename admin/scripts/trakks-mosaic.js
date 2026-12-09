@@ -23,6 +23,11 @@ const metaPadding = (insets, open) => `padding:0 ${insets.right}px ${insets.bott
 const WAVE_BAR = 3;
 const WAVE_GAP = 2;
 
+// The page's language: Swedish on trakks.org, English on an artist's own
+// domain (<html lang="en">, see trakks-directory-page.js).
+const english = typeof document !== "undefined" && document.documentElement.lang === "en";
+const say = (sv, en) => (english ? en : sv);
+
 export function formatTime(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const whole = Math.floor(seconds);
@@ -87,7 +92,7 @@ function boot() {
     article.append(image);
 
     if (!open && isNew(track, now)) {
-      const badge = text("span", "new", "Ny");
+      const badge = text("span", "new", say("Ny", "New"));
       badge.style.cssText = `top:${insets.badgeTop}px;left:${insets.badgeLeft}px`;
       article.append(badge);
     }
@@ -110,7 +115,7 @@ function boot() {
         discover.type = "button";
         discover.className = "discover";
         const teaser = text("span", "teaser", track.teaser ? `${track.teaser} ` : "");
-        teaser.append(text("span", "discover-link", "Läs mer..."));
+        teaser.append(text("span", "discover-link", say("Läs mer...", "Read more...")));
         discover.append(teaser);
         copy.append(discover);
       } else if (track.teaser) copy.append(text("span", "teaser", track.teaser));
@@ -118,7 +123,7 @@ function boot() {
       progress.className = "tile-progress";
       progress.innerHTML = '<span class="tile-elapsed">0:00</span><span class="seek-wrap"><canvas class="wave" aria-hidden="true"></canvas>' +
         '<input class="seek" type="range" min="0" max="0" step="0.1" value="0" disabled></span><span class="tile-length">0:00</span>';
-      progress.querySelector(".seek").setAttribute("aria-label", `Position i ${track.title}`);
+      progress.querySelector(".seek").setAttribute("aria-label", say(`Position i ${track.title}`, `Position in ${track.title}`));
       // The controls, waveform and play button, come first, above the text.
       const controls = document.createElement("div");
       controls.className = "tile-controls";
@@ -198,11 +203,13 @@ function boot() {
       const track = tracks.find((item) => item.id === tile.dataset.id);
       const button = tile.querySelector(".play");
       button.innerHTML = isCurrent && playing ? PAUSE_ICON : PLAY_ICON;
-      button.setAttribute("aria-label", `${isCurrent && playing ? "Pausa" : "Spela"} ${track.title} med ${track.artist}`);
+      button.setAttribute("aria-label", isCurrent && playing
+        ? say(`Pausa ${track.title} med ${track.artist}`, `Pause ${track.title} by ${track.artist}`)
+        : say(`Spela ${track.title} med ${track.artist}`, `Play ${track.title} by ${track.artist}`));
       tile.classList.toggle("playing", isCurrent && playing);
     }
     toggleButton.innerHTML = playing ? PAUSE_ICON : PLAY_ICON;
-    toggleButton.setAttribute("aria-label", playing ? "Pausa" : "Spela");
+    toggleButton.setAttribute("aria-label", playing ? say("Pausa", "Pause") : say("Spela", "Play"));
   }
 
   function seeks() {
@@ -348,7 +355,7 @@ function boot() {
     if (!year) return "";
     if (!month) return String(year);
     return new Date(Date.UTC(year, month - 1, day || 1))
-      .toLocaleDateString("sv-SE", { timeZone: "UTC", year: "numeric", month: "long", ...(day ? { day: "numeric" } : {}) });
+      .toLocaleDateString(say("sv-SE", "en-GB"), { timeZone: "UTC", year: "numeric", month: "long", ...(day ? { day: "numeric" } : {}) });
   }
 
   function section(name, heading) {
@@ -374,9 +381,9 @@ function boot() {
     const turn = document.createElement("button");
     turn.type = "button";
     turn.className = page ? "back-grip" : "back-turn";
-    turn.setAttribute("aria-label", page ? "Stäng" : "Vänd tillbaka");
+    turn.setAttribute("aria-label", page ? say("Stäng", "Close") : say("Vänd tillbaka", "Turn back"));
     if (!page) {
-      turn.title = "Vänd tillbaka";
+      turn.title = say("Vänd tillbaka", "Turn back");
       turn.innerHTML = TURN_ICON;
     }
     turn.addEventListener("click", closeStory);
@@ -409,12 +416,12 @@ function boot() {
 
     if (track.teaser) scroller.append(text("p", "back-teaser", track.teaser));
 
-    const story = section("story", "Berättelse");
+    const story = section("story", say("Berättelse", "Story"));
     const storyText = document.createElement("div");
     paragraphs(storyText, track.story);
     story.append(storyText);
     story.hidden = !track.story;
-    const lyrics = section("lyrics", "Text");
+    const lyrics = section("lyrics", say("Text", "Lyrics"));
     const lyricsText = document.createElement("div");
     lyricsText.className = "back-lyrics";
     lyrics.append(lyricsText);
@@ -425,8 +432,8 @@ function boot() {
     facts.className = "back-facts";
     const release = track.release || {};
     const rows = [
-      ["Släppt", [releaseDate(release.date), release.type].filter(Boolean).join(" · ")],
-      ["Bolag", release.label], ["Upphov", track.credits], ["ISRC", release.isrc]
+      [say("Släppt", "Released"), [releaseDate(release.date), release.type].filter(Boolean).join(" · ")],
+      [say("Bolag", "Label"), release.label], [say("Upphov", "Credits"), track.credits], ["ISRC", release.isrc]
     ].filter(([, value]) => value);
     for (const [term, value] of rows) facts.append(text("dt", "", term), text("dd", "", value));
     const links = document.createElement("div");
@@ -455,7 +462,7 @@ function boot() {
       button.type = "button";
       button.className = "back-strip-item";
       button.dataset.id = other.id;
-      button.setAttribute("aria-label", `Spela ${other.title}`);
+      button.setAttribute("aria-label", say(`Spela ${other.title}`, `Play ${other.title}`));
       const image = document.createElement("img");
       image.src = other.cover;
       image.alt = "";
@@ -467,7 +474,7 @@ function boot() {
     const more = text("a", "back-strip-more", "…");
     more.href = artist?.href || `/${track.artistSlug}/`;
     more.dataset.artist = track.artistSlug;
-    more.setAttribute("aria-label", `Alla spår av ${track.artist}`);
+    more.setAttribute("aria-label", say(`Alla spår av ${track.artist}`, `All tracks by ${track.artist}`));
     strip.append(more);
     card.append(strip);
     scroller.append(story, lyrics, info, card);
@@ -939,8 +946,11 @@ function boot() {
 
   // An artist's page carries only its own head and track list; those of the
   // other artists are built from the embedded data when they are first shown.
+  // On an artist's own domain (data-home on <body>) the site root is that
+  // artist's page, not the Trakks homepage.
+  const homeArtist = document.body.dataset.home || null;
   const tracksOf = (slug) => tracks.filter((track) => track.artistSlug === slug);
-  const tally = (n) => `${n} spår`;
+  const tally = (n) => say(`${n} spår`, `${n} ${n === 1 ? "track" : "tracks"}`);
 
   function ensureHead(artist) {
     if (document.querySelector(`.artist-head[data-artist="${CSS.escape(artist.slug)}"]`)) return;
@@ -950,9 +960,9 @@ function boot() {
     head.dataset.artist = artist.slug;
     head.hidden = true;
     head.style.setProperty("--cover-color", own[0]?.color || "#26222d");
-    head.append(text("p", "artist-eyebrow", "Artist på Trakks"), text("h2", "artist-name", artist.name));
+    head.append(text("p", "artist-eyebrow", say("Artist på Trakks", "Artist on Trakks")), text("h2", "artist-name", artist.name));
     if (artist.about) head.append(text("p", "artist-about", artist.about));
-    head.append(text("p", "artist-stats", tally(own.length) + (own[0] ? ` · senast ${own[0].title}` : "")));
+    head.append(text("p", "artist-stats", tally(own.length) + (own[0] ? ` · ${say("senast", "latest")} ${own[0].title}` : "")));
     root.before(head);
   }
 
@@ -992,7 +1002,8 @@ function boot() {
       artists.forEach(ensureCatalog);
     }
     document.body.dataset.artist = filter || "";
-    document.title = artist ? `${artist.name} – Trakks` : homeTitle;
+    // On an artist's own domain its page title is just its name.
+    document.title = artist ? (artist.slug === homeArtist ? artist.name : `${artist.name} – Trakks`) : homeTitle;
     for (const count of document.querySelectorAll(".bar-count")) count.hidden = Boolean(artist);
     for (const name of document.querySelectorAll(".bar-artist")) {
       name.hidden = !artist;
@@ -1012,10 +1023,13 @@ function boot() {
     }
     for (const item of document.querySelectorAll(".artists li")) item.hidden = (item.dataset.artist || null) === filter;
     const heading = document.getElementById("artists-heading");
-    if (heading) heading.textContent = artist ? "Fler artister på Trakks" : "Artister";
+    if (heading) heading.textContent = artist
+      ? say("Fler artister på Trakks", "More artists from the label on Trakks") : say("Artister", "Artists");
     for (const part of document.querySelectorAll(".catalog-artist")) part.hidden = Boolean(artist) && part.dataset.artist !== filter;
     const catalogHeading = document.getElementById("catalog-heading");
-    if (catalogHeading) catalogHeading.textContent = artist ? "Spår med länkar till låtarnas egna sidor" : "Alla spår med länkar till låtarnas egna sidor";
+    if (catalogHeading) catalogHeading.textContent = artist
+      ? say("Spår med länkar till låtarnas egna sidor", "Tracks, with links to each track's own page")
+      : say("Alla spår med länkar till låtarnas egna sidor", "All tracks, with links to each track's own page");
   }
 
   function setFilter(slug, remember) {
@@ -1040,9 +1054,6 @@ function boot() {
 
   // The artist a path on this site points to: null for the homepage,
   // undefined for anything else.
-  // On an artist's own domain (data-home on <body>) the site root is that
-  // artist's page, not the Trakks homepage.
-  const homeArtist = document.body.dataset.home || null;
   function artistAt(path) {
     if (path === "/" || path === "/index.html") return homeArtist;
     const slug = /^\/([a-z0-9]+(?:-[a-z0-9]+)*)\/(?:index\.html)?$/.exec(path)?.[1];

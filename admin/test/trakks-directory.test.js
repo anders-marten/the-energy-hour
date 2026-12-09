@@ -402,7 +402,10 @@ test("an artist with its own domain gets its page there, in English", async () =
   assert.equal(teh.tracks[0].page, "https://the-energy-hour.com/tracks/tokyo/", "track pages live on the domain");
   assert.equal(teh.tracks[0].href, "https://the-energy-hour.com/?track=1");
 
-  const html = await renderDirectoryPage([teh], "the-energy-hour", { domain: true, icons: { icon32: "/i32.png", icon192: "/i192.png", apple: "/a.png" } });
+  const html = await renderDirectoryPage([{ ...teh, ogImage: "https://the-energy-hour.com/images/og.jpg" }], "the-energy-hour", { domain: true, icons: { icon32: "/i32.png", icon192: "/i192.png", apple: "/a.png" } });
+  assert.match(html, /<meta property="og:image" content="https:\/\/the-energy-hour.com\/images\/og.jpg">/, "the artist's own share image");
+  assert.match(html, /<meta name="twitter:card" content="summary_large_image">/);
+  assert.match(html, /aria-label="Next track"/, "the player speaks English too");
   assert.match(html, /<html lang="en">/);
   assert.match(html, /<title>The Energy Hour<\/title>/);
   assert.match(html, /<link rel="canonical" href="https:\/\/the-energy-hour.com\/">/);
