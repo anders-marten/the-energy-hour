@@ -18,7 +18,7 @@ provider "aws" {
 resource "aws_cloudfront_function" "legacy_redirect" {
   name    = "the-energy-hour-trakks-redirect"
   runtime = "cloudfront-js-2.0"
-  comment = "Redirect the old The Energy Hour website to its Trakks path"
+  comment = "Send other Trakks artists and www on the-energy-hour.com to their canonical pages"
   publish = true
   code    = file("${path.module}/redirect.js")
 }

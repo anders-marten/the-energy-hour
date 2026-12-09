@@ -116,7 +116,7 @@ const mosaicScript = async () => {
     .replace(/^import [^;]+;\n/gm, "")
     .replace(/^export /gm, "");
   const listening = (await read("../../src/listening-stats.js"))
-    .replace("import.meta.env.VITE_STATS_URL", "location.origin === 'https://trakks.org' ? 'https://stats.the-energy-hour.com' : ''");
+    .replace("import.meta.env.VITE_STATS_URL", "['https://trakks.org', 'https://the-energy-hour.com'].includes(location.origin) ? 'https://stats.the-energy-hour.com' : ''");
   return `${await read("../../src/mosaic.js")}\n${listening}\n${await read("./trakks-mosaic.js")}`;
 };
 
@@ -146,11 +146,7 @@ export function homeSchema(artists) {
         itemListElement: artists.map((artist, index) => ({ "@type": "ListItem", position: index + 1, item: { "@id": artistId(artist) } }))
       }
     },
-    ...artists.map((artist) => ({
-      "@type": "MusicGroup", "@id": artistId(artist), name: artist.name, url: absolute(artist.href),
-      description: firstParagraph(artist) || undefined,
-      track: (artist.tracks || []).map((track) => ({ "@id": `${track.page}#recording` }))
-    })),
+    ...artists.map((artist) => musicGroup(artist, artistId(artist), absolute(artist.href))),
     ...artists.flatMap((artist) => (artist.tracks || []).map((track) => ({
       "@type": "MusicRecording", "@id": `${track.page}#recording`, name: track.title, url: track.page,
       byArtist: { "@id": artistId(artist) }, image: track.cover, duration: isoDuration(track.duration),
@@ -235,10 +231,79 @@ const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 /** What search engines and link previews show for an artist's page. */
 export function artistDescription(artist) {
-  const count = artist.tracks?.length || 0;
-  const about = firstParagraph(artist);
+  const tracks = `${artist.tracks?.length || 0} spår med berättelser och låttexter`;
+  const about = summaryOf(artist);
+  if (!about) return `Lyssna på ${artist.name} på Trakks: ${tracks}.`;
+  // The artist's own words lead, since they are what a search snippet shows.
   const short = about.length > 160 ? `${about.slice(0, 157).replace(/\s+\S*$/, "")}…` : about;
-  return `Lyssna på ${artist.name} på Trakks: ${count} ${count === 1 ? "spår" : "spår"} med berättelser och låttexter.${short ? ` ${short}` : ""}`;
+  return `${short} ${tracks} på Trakks.`;
+}
+
+/** How search engines describe the artist: the summary, else the bio's start. */
+const summaryOf = (artist) => (artist.summary || "").trim() || firstParagraph(artist);
+
+/** The title of an artist's page. */
+export const artistTitle = (artist) => `${artist.name} – musik, berättelser och låttexter | Trakks`;
+
+/** Who the artist is, for structured data: text, genres, people, links. */
+function musicGroup(artist, id, url) {
+  const links = (artist.links || []).filter((link) => /^https:\/\//.test(link));
+  return {
+    "@type": "MusicGroup", "@id": id, name: artist.name, url,
+    description: summaryOf(artist) || undefined,
+    image: artist.tracks?.[0]?.cover || undefined,
+    genre: artist.genres?.length ? artist.genres : undefined,
+    foundingLocation: artist.location ? { "@type": "Place", name: artist.location } : undefined,
+    member: artist.person ? { "@type": "Person", name: artist.person } : undefined,
+    sameAs: links.length ? links : undefined,
+    track: (artist.tracks || []).map((track) => ({ "@id": `${track.page}#recording` }))
+  };
+}
+
+/** The artist's own label (artist.json "label") as an organisation on its site. */
+function labelNode(artist, url) {
+  const label = artist.label;
+  if (!label?.name) return null;
+  const sameAs = (label.sameAs || []).filter((link) => /^https:\/\//.test(link));
+  return { "@type": "Organization", "@id": `${url}#label`, name: label.name, url, ...(sameAs.length ? { sameAs } : {}) };
+}
+
+/**
+ * Structured data for an artist's page on the artist's own domain: the site
+ * is the artist's, and the label is an organisation of its own that the
+ * artist and the releases point to (the track pages use the same @ids).
+ */
+export function domainSchema(artist) {
+  const url = artist.site;
+  const id = `${url}#artist`;
+  const label = labelNode(artist, url);
+  const group = musicGroup(artist, id, url);
+  if (label) group.recordLabel = { "@id": label["@id"] };
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "WebSite", "@id": `${url}#website`, url, name: artist.name, inLanguage: "en", publisher: label ? { "@id": label["@id"] } : undefined },
+      {
+        "@type": "ProfilePage", "@id": `${url}#webpage`, url, name: artist.name, inLanguage: "en",
+        isPartOf: { "@id": `${url}#website` }, mainEntity: { "@id": id }
+      },
+      group,
+      ...(label ? [label] : []),
+      ...(artist.tracks || []).map((track) => ({
+        "@type": "MusicRecording", "@id": `${track.page}#recording`, name: track.title, url: track.page,
+        byArtist: { "@id": id }, image: track.cover, duration: isoDuration(track.duration),
+        datePublished: track.date || undefined, description: track.teaser || undefined
+      }))
+    ]
+  };
+}
+
+/** What search engines show for an artist's page on its own domain. */
+export function domainDescription(artist) {
+  const about = summaryOf(artist);
+  const n = artist.tracks?.length || 0;
+  const tracks = `Listen to ${n} ${n === 1 ? "track" : "tracks"} with stories and lyrics.`;
+  return about ? `${about} ${tracks}` : `${artist.name}. ${tracks}`;
 }
 
 /** Structured data for an artist's page: the page, the artist and its tracks. */
@@ -250,17 +315,14 @@ export function artistSchema(artist) {
     "@graph": [
       { "@type": "WebSite", "@id": `${SITE}#website`, url: SITE, name: "Trakks", inLanguage: "sv" },
       {
-        "@type": "ProfilePage", "@id": `${url}#webpage`, url, name: `${artist.name} – Trakks`, inLanguage: "sv",
+        "@type": "ProfilePage", "@id": `${url}#webpage`, url, name: artistTitle(artist), inLanguage: "sv",
         isPartOf: { "@id": `${SITE}#website` }, mainEntity: { "@id": id },
         breadcrumb: { "@type": "BreadcrumbList", itemListElement: [
           { "@type": "ListItem", position: 1, name: "Trakks", item: SITE },
           { "@type": "ListItem", position: 2, name: artist.name, item: url }
         ] }
       },
-      {
-        "@type": "MusicGroup", "@id": id, name: artist.name, url, description: firstParagraph(artist) || undefined,
-        track: (artist.tracks || []).map((track) => ({ "@id": `${track.page}#recording` }))
-      },
+      musicGroup(artist, id, url),
       ...(artist.tracks || []).map((track) => ({
         "@type": "MusicRecording", "@id": `${track.page}#recording`, name: track.title, url: track.page,
         byArtist: { "@id": id }, image: track.cover, duration: isoDuration(track.duration),
@@ -275,14 +337,43 @@ const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const latestDate = (artist) => (artist.tracks || []).reduce((latest, track) => (track.date || "") > latest ? track.date : latest, "");
 const WORDMARK = '<span>Trakks</span><span aria-hidden="true">Trakks</span>';
 
+/** Trakks' own icons; an artist's domain passes its own (see scripts/generate-site-files.js). */
+export const TRAKKS_ICONS = { icon32: "/favicon-snitt-t-32.png", icon192: "/icon-snitt-t-192.png", apple: "/apple-touch-icon-snitt-t.png" };
+
+// The words the page itself writes: Swedish on trakks.org, English on an
+// artist's own domain. (The script's texts, such as the story sheet, stay
+// Swedish for now.)
+const SV = {
+  lang: "sv", locale: "sv_SE", latest: "senast", eyebrow: "Artist på Trakks", cover: "Omslag",
+  tracks: (n) => count(n, "spår", "spår"), artists: (n) => count(n, "artist", "artister"), everyone: (n) => `Alla ${count(n, "artist", "artister")}`,
+  homeLabel: "Trakks, alla artister", showArtists: "Visa artister", closeArtists: "Stäng artister", artistsLabel: "Artister",
+  newestFirst: "Senast släppt först", allArtists: "Alla artister", tracksLabel: "Spår",
+  catalogArtist: "Spår med länkar till låtarnas egna sidor", catalogAll: "Alla spår med länkar till låtarnas egna sidor",
+  moreArtists: "Fler artister på Trakks", moreOnTrakks: "Fler artister på Trakks"
+};
+const EN = {
+  lang: "en", locale: "en_US", latest: "latest", eyebrow: "Artist on Trakks", cover: "Cover",
+  tracks: (n) => count(n, "track", "tracks"), artists: (n) => count(n, "artist", "artists"), everyone: (n) => `All ${count(n, "artist", "artists")}`,
+  homeLabel: "Trakks, all artists", showArtists: "Show artists", closeArtists: "Close artists", artistsLabel: "Artists",
+  newestFirst: "Newest release first", allArtists: "All artists on Trakks", tracksLabel: "Tracks",
+  catalogArtist: "Tracks, with links to each track's own page", catalogAll: "All tracks, with links to each track's own page",
+  moreArtists: "More artists from the label on Trakks", moreOnTrakks: "More artists from the label on Trakks"
+};
+
 /**
  * The homepage, or with `slug` the page of one artist. Both are the same
  * page: every artist's tracks are embedded, and the script switches between
  * them in place (see trakks-mosaic.js), so the music keeps playing.
  */
-export async function renderDirectoryPage(artists, slug = null) {
+export async function renderDirectoryPage(artists, slug = null, { domain = false, icons = TRAKKS_ICONS } = {}) {
   const current = slug ? artists.find((artist) => artist.slug === slug) : null;
   if (slug && !current) throw new Error("Unknown artist: " + slug);
+  // On the artist's own domain (e.g. the-energy-hour.com) the page is the
+  // artist's: its own canonical, title and language. Links to Trakks itself
+  // (the homepage, all artists) then go to trakks.org.
+  if (domain && !/^https:\/\//.test(current?.site || "")) throw new Error("A domain page needs an artist with an https site");
+  const t = domain ? EN : SV;
+  const trakksHome = domain ? SITE : "/";
   // The artist drawer and lists start with whoever released last.
   const sorted = [...artists].sort((a, b) => latestDate(b).localeCompare(latestDate(a)));
   const tracks = sorted.flatMap((artist) => artist.tracks || []);
@@ -291,13 +382,13 @@ export async function renderDirectoryPage(artists, slug = null) {
     slug, name, href, count: own.length,
     about: firstParagraph({ ...artist }).slice(0, 600)
   }));
-  const totals = `${count(tracks.length, "spår", "spår")} · ${count(artists.length, "artist", "artister")}`;
-  const everyone = `Alla ${count(artists.length, "artist", "artister")}`;
-  const url = current ? absolute(current.href) : SITE;
-  const description = current ? artistDescription(current) : homeDescription(artists);
-  const title = current ? `${current.name} – Trakks` : HOME_TITLE;
+  const totals = `${t.tracks(tracks.length)} · ${t.artists(artists.length)}`;
+  const everyone = t.everyone(artists.length);
+  const url = domain ? current.site : current ? absolute(current.href) : SITE;
+  const description = domain ? domainDescription(current) : current ? artistDescription(current) : homeDescription(artists);
+  const title = domain ? current.name : current ? artistTitle(current) : HOME_TITLE;
   const image = current?.tracks?.[0]?.cover || `${SITE}og-image.jpg`;
-  const schema = current ? artistSchema(current) : homeSchema(sorted);
+  const schema = domain ? domainSchema(current) : current ? artistSchema(current) : homeSchema(sorted);
   const hidden = (show) => (show ? "" : " hidden");
   const cover = (track) => `<img src="${escape(track.cover)}" alt="" loading="lazy" decoding="async">`;
 
@@ -308,7 +399,7 @@ export async function renderDirectoryPage(artists, slug = null) {
     const about = firstParagraph(artist);
     return `<li><a class="drawer-row" href="${escape(artist.href)}" data-artist="${escape(artist.slug)}"${artist === current ? ' aria-current="page"' : ""}>` +
       `<span class="stack">${own.slice(0, 3).map(cover).join("")}</span>` +
-      `<span class="drawer-text"><b>${escape(artist.name)}</b><span class="drawer-sub">${escape(count(own.length, "spår", "spår"))}${own[0] ? ` · senast ${escape(own[0].title)}` : ""}</span>` +
+      `<span class="drawer-text"><b>${escape(artist.name)}</b><span class="drawer-sub">${escape(t.tracks(own.length))}${own[0] ? ` · ${t.latest} ${escape(own[0].title)}` : ""}</span>` +
       `${about ? `<span class="drawer-about">${escape(about)}</span>` : ""}</span><span class="drawer-go" aria-hidden="true"></span></a></li>`;
   }).join("\n      ");
   // The head of an artist's page. Only the page's own artist is in the HTML,
@@ -318,10 +409,11 @@ export async function renderDirectoryPage(artists, slug = null) {
     const own = artist.tracks || [];
     const about = firstParagraph(artist);
     return `<section class="artist-head" data-artist="${escape(artist.slug)}" style="--cover-color:${own[0]?.color || "#26222d"}">
-      <p class="artist-eyebrow">Artist på Trakks</p>
+      <p class="artist-eyebrow">${t.eyebrow}</p>
       <h1 class="artist-name">${escape(artist.name)}</h1>
       ${about ? `<p class="artist-about">${escape(about)}</p>` : ""}
-      <p class="artist-stats">${escape(count(own.length, "spår", "spår"))}${own[0] ? ` · senast ${escape(own[0].title)}` : ""}</p>
+      <p class="artist-stats">${escape(t.tracks(own.length))}${own[0] ? ` · ${t.latest} ${escape(own[0].title)}` : ""}</p>${domain ? `
+      <p class="artist-more"><a href="${SITE}">${t.moreOnTrakks}</a></p>` : ""}
     </section>`;
   }).join("\n    ");
   const artistItems = sorted.map((artist) => {
@@ -341,7 +433,7 @@ export async function renderDirectoryPage(artists, slug = null) {
       </section>`).join("\n      ");
 
   return `<!doctype html>
-<html lang="sv">
+<html lang="${t.lang}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -350,30 +442,30 @@ export async function renderDirectoryPage(artists, slug = null) {
   <link rel="canonical" href="${escape(url)}">
   <title>${escape(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/favicon-snitt-t-32.png" sizes="32x32" type="image/png">
-  <link rel="icon" href="/icon-snitt-t-192.png" sizes="192x192" type="image/png">
+  <link rel="icon" href="${icons.icon32}" sizes="32x32" type="image/png">
+  <link rel="icon" href="${icons.icon192}" sizes="192x192" type="image/png">
   <link rel="preload" href="/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="apple-touch-icon" href="/apple-touch-icon-snitt-t.png" sizes="180x180">
+  <link rel="apple-touch-icon" href="${icons.apple}" sizes="180x180">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Trakks">
+  <meta name="apple-mobile-web-app-title" content="${escape(domain ? current.name : "Trakks")}">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta property="og:type" content="${current ? "profile" : "website"}">
-  <meta property="og:site_name" content="Trakks">
-  <meta property="og:locale" content="sv_SE">
+  <meta property="og:site_name" content="${escape(domain ? current.name : "Trakks")}">
+  <meta property="og:locale" content="${t.locale}">
   <meta property="og:url" content="${escape(url)}">
   <meta property="og:title" content="${escape(title)}">
   <meta property="og:description" content="${escape(description)}">
   <meta property="og:image" content="${escape(image)}">
   ${current ? "" : `<meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  `}<meta property="og:image:alt" content="${escape(current ? `Omslag: ${current.tracks?.[0]?.title || current.name}` : "Trakks: omslag från artisternas spår")}">
+  `}<meta property="og:image:alt" content="${escape(current ? `${t.cover}: ${current.tracks?.[0]?.title || current.name}` : "Trakks: omslag från artisternas spår")}">
   <meta name="twitter:card" content="${current ? "summary" : "summary_large_image"}">
   <meta name="twitter:title" content="${escape(title)}">
   <meta name="twitter:description" content="${escape(description)}">
   <meta name="twitter:image" content="${escape(image)}">
-  <link rel="alternate" type="text/plain" href="/llms.txt" title="Trakks för AI-assistenter">
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="${escape(domain ? `${current.name} for AI assistants` : "Trakks för AI-assistenter")}">
   <script type="application/ld+json">${scriptJson(schema)}</script>
   <style>
     :root { color-scheme: dark; --ink: #f8f5ef; --muted: #c1bbc4; --panel: #26222d; --panel-edge: #4a4453; --rule: #39343e;
@@ -476,6 +568,8 @@ export async function renderDirectoryPage(artists, slug = null) {
     .artist-name { margin: 0; font: 800 clamp(2.5rem, 8vw, 4.8rem)/.92 var(--display); letter-spacing: -.045em; overflow-wrap: anywhere; }
     .artist-about { margin: 4px 0 0; max-width: 60ch; color: #e4ddd6; line-height: 1.5; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
     .artist-stats { margin: 0; color: var(--muted); font-size: .8rem; }
+    .artist-more { margin: 4px 0 0; font-size: .8rem; }
+    .artist-more a { color: var(--ink); }
     #mosaic { position: relative; overflow: hidden; transition: height .45s cubic-bezier(.2,.8,.2,1); }
     .tile { position: absolute; overflow: hidden; background: #111; cursor: pointer;
       transition: left .45s cubic-bezier(.2,.8,.2,1), top .45s cubic-bezier(.2,.8,.2,1), width .45s cubic-bezier(.2,.8,.2,1),
@@ -693,33 +787,33 @@ export async function renderDirectoryPage(artists, slug = null) {
     @media (prefers-reduced-motion: reduce) { .tile, .tile > img, #mosaic, .player, .player.tucked { transition: none; } .playing .eq i { animation: none; height: 8px; } }
   </style>
 </head>
-<body data-artist="${escape(current?.slug || "")}" data-home-title="${escape(HOME_TITLE)}">
+<body data-artist="${escape(current?.slug || "")}" data-home-title="${escape(HOME_TITLE)}"${domain ? ` data-home="${escape(current.slug)}"` : ""}>
   <header class="bar">
-    <a class="bar-home" href="/" aria-label="Trakks, alla artister"><${current ? "p" : "h1"} class="wordmark">${WORDMARK}</${current ? "p" : "h1"}></a>
+    <a class="bar-home" href="${trakksHome}" aria-label="${t.homeLabel}"><${current ? "p" : "h1"} class="wordmark">${WORDMARK}</${current ? "p" : "h1"}></a>
     <p class="bar-count"${hidden(!current)}>${escape(everyone)}</p>
     <p class="bar-artist"${hidden(current)}>${escape(current?.name || "")}</p>
-    <button class="bar-grip" type="button" aria-controls="artist-drawer" aria-expanded="false" aria-label="Visa artister"></button>
+    <button class="bar-grip" type="button" aria-controls="artist-drawer" aria-expanded="false" aria-label="${t.showArtists}"></button>
   </header>
   <div class="drawer-scrim" hidden></div>
-  <nav class="drawer" id="artist-drawer" aria-label="Artister" hidden>
-    <p class="drawer-label"><span>Artister</span><span>Senast släppt först</span></p>
+  <nav class="drawer" id="artist-drawer" aria-label="${t.artistsLabel}" hidden>
+    <p class="drawer-label"><span>${t.artistsLabel}</span><span>${t.newestFirst}</span></p>
     <ul class="drawer-list">
       ${drawerRows}
     </ul>
-    <div class="drawer-foot"><span class="wordmark" aria-hidden="true">${WORDMARK}</span><span class="drawer-end"><span class="bar-count" aria-hidden="true"${hidden(!current)}>${escape(everyone)}</span><span class="bar-artist" aria-hidden="true"${hidden(current)}>${escape(current?.name || "")}</span><a class="drawer-all" href="/">Alla artister...</a></span></div>
-    <button class="drawer-grip" type="button" aria-label="Stäng artister"></button>
+    <div class="drawer-foot"><span class="wordmark" aria-hidden="true">${WORDMARK}</span><span class="drawer-end"><span class="bar-count" aria-hidden="true"${hidden(!current)}>${escape(everyone)}</span><span class="bar-artist" aria-hidden="true"${hidden(current)}>${escape(current?.name || "")}</span><a class="drawer-all" href="${trakksHome}">${t.allArtists}...</a></span></div>
+    <button class="drawer-grip" type="button" aria-label="${t.closeArtists}"></button>
   </nav>
   <main>
     ${heads}
-    <div id="mosaic" aria-label="Spår"></div>
+    <div id="mosaic" aria-label="${t.tracksLabel}"></div>
     ${hasTracks ? `<section class="catalog" aria-labelledby="catalog-heading">
-      <h2 id="catalog-heading">${current ? "Spår med länkar till låtarnas egna sidor" : "Alla spår med länkar till låtarnas egna sidor"}</h2>
+      <h2 id="catalog-heading">${current ? t.catalogArtist : t.catalogAll}</h2>
       ${catalog}
     </section>` : ""}
     <section class="artists" aria-labelledby="artists-heading">
-      <h2 id="artists-heading">${current ? "Fler artister på Trakks" : "Artister"}</h2>
+      <h2 id="artists-heading">${current ? t.moreArtists : t.artistsLabel}</h2>
       ${artists.length ? `<ul>
-        <li data-artist=""${hidden(current)}><a href="/"><span class="name">Alla artister</span><span class="about">${escape(totals)}</span></a></li>
+        <li data-artist=""${hidden(current && !domain)}><a href="${trakksHome}"><span class="name">${t.allArtists}</span><span class="about">${escape(totals)}</span></a></li>
         ${artistItems}
       </ul>` : "<p>Här visas artisterna när deras musik är publicerad.</p>"}
     </section>

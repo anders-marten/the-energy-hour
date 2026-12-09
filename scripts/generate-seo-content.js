@@ -22,6 +22,7 @@ const {
   isoDuration,
   lyricsFilePath
 } = require("./site-content");
+const { labelSchema } = require("./track-page");
 
 function escapeHtml(value) {
   return String(value)
@@ -275,7 +276,7 @@ function recordingSchema(track, slug, { withLyrics = false } = {}) {
         "@type": "MusicRelease",
         name: track.title,
         ...(release.date ? { datePublished: release.date } : {}),
-        ...(release.label ? { recordLabel: { "@type": "Organization", name: release.label } } : {}),
+        ...(release.label ? { recordLabel: labelSchema(release.label) } : {}),
         ...(release.barcode ? { gtin: release.barcode } : {}),
         ...(track.links.musicbrainz ? { sameAs: track.links.musicbrainz } : {})
       }

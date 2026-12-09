@@ -48,6 +48,30 @@ function paragraphsHtml(text) {
     .join("\n      ");
 }
 
+// The lyrics' language, from common words: "sv" for Swedish lyrics, else
+// "en". The track data has no language field, and the stories are in English
+// either way, so only the lyrics (and the composition) are marked with it.
+const SWEDISH_WORDS = new Set("och jag du det inte är en att på som med för har vi min mig dig vad när hem kommer ska kan".split(" "));
+const ENGLISH_WORDS = new Set("the and you to it my me of in is i a your we on that be".split(" "));
+function lyricsLanguage(text) {
+  let swedish = 0;
+  let english = 0;
+  for (const word of String(text || "").toLowerCase().match(/[a-zåäö]+/g) || []) {
+    if (SWEDISH_WORDS.has(word)) swedish += 1;
+    if (ENGLISH_WORDS.has(word)) english += 1;
+  }
+  return swedish >= 10 && swedish > 2 * english ? "sv" : "en";
+}
+
+// The record label. The artist's own label (artist.json "label") gets a
+// stable @id on the artist's site and its MusicBrainz link, so every release
+// points at the same organisation; any other label is named only.
+function labelSchema(name) {
+  const own = ARTIST.label;
+  if (!own || String(name).toLowerCase() !== String(own.name).toLowerCase()) return { "@type": "Organization", name };
+  return { "@type": "Organization", "@id": `${SITE_URL}/#label`, name: own.name, ...(own.sameAs?.length ? { sameAs: own.sameAs } : {}) };
+}
+
 function artistSchema() {
   return {
     "@type": "MusicGroup",
@@ -98,7 +122,7 @@ function recordingSchema(track, slug, lyricsText) {
         "@type": "MusicRelease",
         name: track.title,
         ...(release.date ? { datePublished: release.date } : {}),
-        ...(release.label ? { recordLabel: { "@type": "Organization", name: release.label } } : {}),
+        ...(release.label ? { recordLabel: labelSchema(release.label) } : {}),
         ...(release.barcode ? { gtin: release.barcode } : {}),
         ...(track.links?.musicbrainz ? { sameAs: track.links.musicbrainz } : {})
       }
@@ -108,7 +132,8 @@ function recordingSchema(track, slug, lyricsText) {
     recording.recordingOf = {
       "@type": "MusicComposition",
       name: track.title,
-      lyrics: { "@type": "CreativeWork", text: lyricsText }
+      inLanguage: lyricsLanguage(lyricsText),
+      lyrics: { "@type": "CreativeWork", inLanguage: lyricsLanguage(lyricsText), text: lyricsText }
     };
   }
   const links = track.links || {};
@@ -276,6 +301,8 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
     main { max-width: 640px; margin: 0 auto; padding: 32px 20px 64px; }
     .cover { display: block; width: 100%; max-width: 320px; height: auto; margin: 0 auto 24px; border-radius: 12px; }
     h1 { font-size: 1.6rem; margin: 0 0 4px; }
+    .byline { margin: 0 0 4px; color: #bbb; }
+    .byline a { color: inherit; }
     .teaser { color: #bbb; margin: 0 0 24px; }
     .player { display: flex; align-items: center; height: 56px; margin: 0 0 24px; }
     .player audio { width: 100%; }
@@ -311,14 +338,15 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
 </head>
 <body>
   <main>
-    ${image ? `<img class="cover" src="${escapeHtml(image)}" alt="" width="480" height="480">` : ""}
+    ${image ? `<img class="cover" src="${escapeHtml(image)}" alt="${escapeHtml(`${track.title} – cover art`)}" width="480" height="480">` : ""}
     <h1>${escapeHtml(track.title)}</h1>
+    <p class="byline">by <a href="${escapeHtml(SITE_HOME_URL)}">${escapeHtml(ARTIST_NAME)}</a></p>
     ${track.teaser ? `<p class="teaser">${escapeHtml(track.teaser)}</p>` : ""}
     ${audioSection}
     ${openAppHtml(track)}
     ${trackNavHtml(previous, next)}
     ${track.story ? `<h2>Story</h2>\n      ${paragraphsHtml(track.story)}` : ""}
-    ${lyricsText ? `<h2>Lyrics</h2>\n      ${paragraphsHtml(lyricsText)}` : ""}
+    ${lyricsText ? `<h2>Lyrics</h2>\n      <div class="lyrics" lang="${lyricsLanguage(lyricsText)}">${paragraphsHtml(lyricsText)}</div>` : ""}
     ${track.credits ? `<p class="credits">${escapeHtml(track.credits)}</p>` : ""}
     ${listenLinksHtml(track.links)}
   </main>
@@ -327,4 +355,4 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
 `;
 }
 
-module.exports = { escapeHtml, paragraphsHtml, trackPage };
+module.exports = { escapeHtml, paragraphsHtml, trackPage, lyricsLanguage, labelSchema };

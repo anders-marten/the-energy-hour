@@ -1,10 +1,12 @@
-function handler(event) {
-  const request = event.request;
-  const host = request.headers.host.value;
-  if (host !== "the-energy-hour.com" && host !== "www.the-energy-hour.com") return request;
+// the-energy-hour.com is The Energy Hour's own site: its pages are served
+// from the origin as they are. Only these cases are redirected:
+// - other Trakks artists reached as the-energy-hour.com/<slug>/ go to their
+//   Trakks page (add new artist slugs to OTHER_ARTISTS);
+// - www.the-energy-hour.com goes to the apex domain, the canonical host.
+const OTHER_ARTISTS = ["funkma", "hjalmar"];
 
+function queryString(query) {
   const pairs = [];
-  const query = request.querystring;
   const names = Object.keys(query);
   for (let i = 0; i < names.length; i++) {
     const name = names[i];
@@ -14,15 +16,33 @@ function handler(event) {
       pairs.push(name + "=" + entries[j].value);
     }
   }
+  return pairs.length ? "?" + pairs.join("&") : "";
+}
 
+function redirect(location) {
   return {
     statusCode: 301,
     statusDescription: "Moved Permanently",
     headers: {
-      location: {
-        value: "https://trakks.org/the-energy-hour" + request.uri + (pairs.length ? "?" + pairs.join("&") : "")
-      },
+      location: { value: location },
       "cache-control": { value: "no-cache" }
     }
   };
+}
+
+function handler(event) {
+  const request = event.request;
+  const host = request.headers.host.value;
+  if (host !== "the-energy-hour.com" && host !== "www.the-energy-hour.com") return request;
+
+  const uri = request.uri;
+  const first = uri.split("/")[1];
+  if (OTHER_ARTISTS.indexOf(first) !== -1) {
+    const rest = uri.slice(first.length + 1);
+    return redirect("https://trakks.org/" + first + (rest || "/") + queryString(request.querystring));
+  }
+  if (host === "www.the-energy-hour.com") {
+    return redirect("https://the-energy-hour.com" + uri + queryString(request.querystring));
+  }
+  return request;
 }

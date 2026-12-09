@@ -58,5 +58,11 @@
   "ogImage": "/images/og-image-2.jpg",
   "accentColor": "#ffa733",
   "accentHoverColor": "#ffb95c",
-  "themeColor": "#000000"
+  "themeColor": "#000000",
+  "label": {
+    "name": "THE ENERGY HOUR",
+    "sameAs": [
+      "https://musicbrainz.org/label/5a2a3c67-297c-4c1c-9c13-0b72cde7094e"
+    ]
+  }
 }
