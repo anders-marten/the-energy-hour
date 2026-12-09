@@ -63,6 +63,15 @@ function lyricsLanguage(text) {
   return swedish >= 10 && swedish > 2 * english ? "sv" : "en";
 }
 
+// The record label. The artist's own label (artist.json "label") gets a
+// stable @id on the artist's site and its MusicBrainz link, so every release
+// points at the same organisation; any other label is named only.
+function labelSchema(name) {
+  const own = ARTIST.label;
+  if (!own || String(name).toLowerCase() !== String(own.name).toLowerCase()) return { "@type": "Organization", name };
+  return { "@type": "Organization", "@id": `${SITE_URL}/#label`, name: own.name, ...(own.sameAs?.length ? { sameAs: own.sameAs } : {}) };
+}
+
 function artistSchema() {
   return {
     "@type": "MusicGroup",
@@ -113,7 +122,7 @@ function recordingSchema(track, slug, lyricsText) {
         "@type": "MusicRelease",
         name: track.title,
         ...(release.date ? { datePublished: release.date } : {}),
-        ...(release.label ? { recordLabel: { "@type": "Organization", name: release.label } } : {}),
+        ...(release.label ? { recordLabel: labelSchema(release.label) } : {}),
         ...(release.barcode ? { gtin: release.barcode } : {}),
         ...(track.links?.musicbrainz ? { sameAs: track.links.musicbrainz } : {})
       }
@@ -346,4 +355,4 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
 `;
 }
 
-module.exports = { escapeHtml, paragraphsHtml, trackPage, lyricsLanguage };
+module.exports = { escapeHtml, paragraphsHtml, trackPage, lyricsLanguage, labelSchema };

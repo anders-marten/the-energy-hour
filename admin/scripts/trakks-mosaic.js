@@ -1028,7 +1028,7 @@ function boot() {
     closeStory();
     filter = slug;
     order = orderFor(slug);
-    if (remember) history.pushState({ artist: slug }, "", slug ? `/${slug}/` : "/");
+    if (remember) history.pushState({ artist: slug }, "", slug && slug !== homeArtist ? `/${slug}/` : "/");
     showFilter();
     scrollTo({ top: 0 });
     glide = true;
@@ -1040,8 +1040,11 @@ function boot() {
 
   // The artist a path on this site points to: null for the homepage,
   // undefined for anything else.
+  // On an artist's own domain (data-home on <body>) the site root is that
+  // artist's page, not the Trakks homepage.
+  const homeArtist = document.body.dataset.home || null;
   function artistAt(path) {
-    if (path === "/" || path === "/index.html") return null;
+    if (path === "/" || path === "/index.html") return homeArtist;
     const slug = /^\/([a-z0-9]+(?:-[a-z0-9]+)*)\/(?:index\.html)?$/.exec(path)?.[1];
     return artists.some((artist) => artist.slug === slug) ? slug : undefined;
   }

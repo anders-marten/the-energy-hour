@@ -26,6 +26,7 @@ const {
   ARTIST_SUMMARY,
   ARTIST_BIO,
   ARTIST_SAME_AS,
+  ARTIST,
   trackSlugs,
   trackUrl
 } = require("./site-content");
@@ -121,4 +122,47 @@ const llms = [
 ].join("\n");
 fs.writeFileSync(path.join(distDir, "llms.txt"), llms);
 
-console.log(`Generated ${written} track pages, sitemap.xml (${sitemapUrls.length} URLs) and llms.txt.`);
+// On the artist's own domain (the root build, e.g. the-energy-hour.com) the
+// home page is the same artist page as on Trakks (the mosaic and its player,
+// admin/scripts/trakks-directory-page.js), with the domain as its canonical.
+// It replaces the app's index.html; the track pages, sitemap and llms.txt
+// above stay as they are. Trakks builds (base path /<slug>/) skip this.
+async function writeDomainPage() {
+  if (SITE_BASE_PATH !== "/") return false;
+  const { normalizeTracks, renderDirectoryPage, HOME_FONTS } = await import("../admin/scripts/trakks-directory-page.js");
+  const site = `${SITE_URL}/`;
+  const artist = {
+    slug: ARTIST.slug,
+    name: ARTIST_NAME,
+    href: "/",
+    site,
+    tagline: null,
+    bio: ARTIST_BIO.join("\n\n"),
+    summary: ARTIST.description || ARTIST_SUMMARY,
+    links: ARTIST_SAME_AS,
+    genres: ARTIST.genres || [],
+    person: ARTIST_PERSON || null,
+    location: ARTIST.location || null,
+    label: ARTIST.label || null,
+    accent: ARTIST.accentColor || null
+  };
+  const playlist = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "public", "playlist.json"), "utf8"));
+  artist.tracks = normalizeTracks(playlist, artist, ARTIST.mediaBaseUrl);
+  const html = await renderDirectoryPage([artist], artist.slug, {
+    domain: true,
+    icons: { icon32: "/images/favicon-32.png", icon192: "/images/icon-192.png", apple: "/images/icon-180.png" }
+  });
+  fs.writeFileSync(path.join(distDir, "index.html"), html);
+  // The page's self-hosted fonts are referenced from the site root.
+  for (const font of HOME_FONTS) {
+    fs.copyFileSync(path.resolve(__dirname, "..", "src", "fonts", font), path.join(distDir, font));
+  }
+  return true;
+}
+
+writeDomainPage().then((domainPage) => {
+  console.log(`Generated ${written} track pages, sitemap.xml (${sitemapUrls.length} URLs), llms.txt${domainPage ? " and the domain's artist page" : ""}.`);
+}).catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

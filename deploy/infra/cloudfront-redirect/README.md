@@ -4,6 +4,6 @@ This OpenTofu configuration owns the CloudFront Function only. The existing CDK 
 
 For rollback, remove only the viewer-request association for `the-energy-hour-trakks-redirect` and wait for CloudFront to report Deployed. The old origin stays available. This configuration uses local OpenTofu state. From a different checkout, import the existing function with `tofu import aws_cloudfront_function.legacy_redirect the-energy-hour-trakks-redirect` before planning.
 
-Paths starting with another Trakks artist's slug (`OTHER_ARTISTS` in `redirect.js`, e.g. `/hjalmar/`) go to that artist's own Trakks page; every other path goes under `/the-energy-hour`. Add a slug there when a new artist should be reachable this way.
+the-energy-hour.com is served from its origin (The Energy Hour's own site). The function only redirects paths starting with another Trakks artist's slug (`OTHER_ARTISTS` in `redirect.js`, e.g. `/hjalmar/`) to that artist's Trakks page, and `www.` to the apex domain. Add a slug there when a new artist should be reachable this way.
 
 CloudFront exposes query parameters as an object. The redirect keeps their encoded values, including repeated values and empty values. CloudFront may group repeats and reorder distinct parameter names.

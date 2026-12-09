@@ -32,8 +32,15 @@ async function configFor(slug) {
 
 function withConfig(profile, config) {
   const links = profile.links?.length ? profile.links : config.sameAs || [];
+  // An artist with a domain of its own (artist.json "siteUrl", e.g.
+  // https://the-energy-hour.com) is linked there from Trakks: its page,
+  // track pages, sitemap and llms.txt live on that domain.
+  const domain = /^https:\/\/[a-z0-9.-]+\/?$/.test(config.siteUrl || "") && !config.siteUrl.startsWith("https://trakks.org")
+    ? config.siteUrl.replace(/\/?$/, "/") : null;
   return {
     ...profile,
+    ...(domain ? { site: domain, domainHref: domain } : {}),
+    label: config.label || null,
     // The profile's colour, else artist.json, else the default (see scripts/site-content.js).
     accent: profile.accent_color || config.accentColor || null,
     bio: profile.bio || (config.bio || []).join("\n\n") || null,
@@ -58,7 +65,8 @@ const artists = (await Promise.all(profiles.map(async (profile) => {
   if (!response.ok || !/^[a-f0-9]{64}$/.test((await response.text()).trim())) {
     throw new Error(`Invalid publication marker for ${slug} (HTTP ${response.status})`);
   }
-  const artist = { ...withConfig(profile, await configFor(slug)), href: path };
+  const configured = withConfig(profile, await configFor(slug));
+  const artist = { ...configured, href: configured.domainHref || path };
   return { ...artist, tracks: await fetchArtistTracks(artist, mediaOrigin) };
 }))).filter(Boolean);
 

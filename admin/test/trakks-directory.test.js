@@ -391,3 +391,42 @@ test("an artist's page is the homepage with that artist chosen", async () => {
   assert.match(files["robots.txt"], /https:\/\/trakks.org\/the-energy-hour\/sitemap.xml/);
   assert.match(files["llms.txt"], /Mer: https:\/\/trakks.org\/the-energy-hour\/llms.txt/);
 });
+
+test("an artist with its own domain gets its page there, in English", async () => {
+  const { domainSchema, renderSiteFiles } = await import("../scripts/trakks-directory-page.js");
+  const site = "https://the-energy-hour.com/";
+  const teh = { slug: "the-energy-hour", name: "The Energy Hour", href: "/", site, bio: "From outer space.\n\nMore.",
+    summary: "The Energy Hour is an electronic music project.", links: ["https://www.wikidata.org/wiki/Q142282293"],
+    label: { name: "THE ENERGY HOUR", sameAs: ["https://musicbrainz.org/label/5a2a3c67-297c-4c1c-9c13-0b72cde7094e"] } };
+  teh.tracks = normalizeTracks([{ id: "1", slug: "tokyo", title: "Tokyo", cover: `${MEDIA}/t.jpg`, audio: `${MEDIA}/t.m4a`, release: { date: "2026-11-20" } }], teh, MEDIA);
+  assert.equal(teh.tracks[0].page, "https://the-energy-hour.com/tracks/tokyo/", "track pages live on the domain");
+  assert.equal(teh.tracks[0].href, "https://the-energy-hour.com/?track=1");
+
+  const html = await renderDirectoryPage([teh], "the-energy-hour", { domain: true, icons: { icon32: "/i32.png", icon192: "/i192.png", apple: "/a.png" } });
+  assert.match(html, /<html lang="en">/);
+  assert.match(html, /<title>The Energy Hour<\/title>/);
+  assert.match(html, /<link rel="canonical" href="https:\/\/the-energy-hour.com\/">/);
+  assert.match(html, /<meta property="og:locale" content="en_US">/);
+  assert.match(html, /<meta name="description" content="The Energy Hour is an electronic music project. Listen to 1 track with stories and lyrics.">/);
+  assert.match(html, /<p class="artist-about">From outer space.<\/p>/, "the bio shows");
+  assert.match(html, /<a href="https:\/\/trakks.org\/">More artists from the label on Trakks<\/a>/);
+  assert.match(html, /<a class="bar-home" href="https:\/\/trakks.org\/"/, "Trakks links go to trakks.org");
+  assert.match(html, /<body [^>]*data-home="the-energy-hour"/);
+  assert.match(html, /<link rel="icon" href="\/i32.png"/);
+  assert.doesNotMatch(html, /Trakks<\/title>/);
+
+  const graph = domainSchema(teh)["@graph"];
+  const byType = (type) => graph.find((node) => node["@type"] === type);
+  assert.equal(byType("MusicGroup")["@id"], "https://the-energy-hour.com/#artist", "the same @id as the track pages");
+  assert.deepEqual(byType("MusicGroup").recordLabel, { "@id": "https://the-energy-hour.com/#label" });
+  assert.equal(byType("Organization")["@id"], "https://the-energy-hour.com/#label");
+  assert.deepEqual(byType("Organization").sameAs, ["https://musicbrainz.org/label/5a2a3c67-297c-4c1c-9c13-0b72cde7094e"]);
+  assert.equal(byType("MusicRecording")["@id"], "https://the-energy-hour.com/tracks/tokyo/#recording");
+  await assert.rejects(renderDirectoryPage([{ ...teh, site: "/x/" }], "the-energy-hour", { domain: true }), /https site/);
+
+  // On Trakks the artist is linked to its domain and left out of Trakks' sitemap.
+  const files = renderSiteFiles([{ ...teh, href: site }], "2026-12-09");
+  assert.doesNotMatch(files["sitemap.xml"], /the-energy-hour/);
+  assert.doesNotMatch(files["robots.txt"], /the-energy-hour/);
+  assert.match(files["llms.txt"], /Mer: https:\/\/the-energy-hour.com\/llms.txt/);
+});
