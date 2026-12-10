@@ -596,6 +596,9 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
     .artist-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 0; padding: 0; list-style: none; font-size: .8rem; }
     .artist-links a { color: var(--ink); }
     #mosaic { position: relative; overflow: hidden; transition: height .45s cubic-bezier(.2,.8,.2,1); }
+    /* Until the script has laid out the covers, the mosaic holds the screen,
+       so the catalog below does not flash up first and then jump away. */
+    #mosaic:empty { min-height: 100vh; min-height: 100svh; }
     .tile { position: absolute; overflow: hidden; background: #111; cursor: pointer;
       transition: left .45s cubic-bezier(.2,.8,.2,1), top .45s cubic-bezier(.2,.8,.2,1), width .45s cubic-bezier(.2,.8,.2,1),
         height .45s cubic-bezier(.2,.8,.2,1), clip-path .45s cubic-bezier(.2,.8,.2,1); }
