@@ -653,7 +653,17 @@ jobs:
             slug=$(basename "$(dirname "$page")")
             [[ "$slug" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || { echo "Invalid artist page $slug" >&2; exit 1; }
             url="https://trakks.org/$slug/"
-            status=$(fetch_live 'compare existing artist page' "$url" -sS -w '%{http_code}')
+            # An artist with a domain of its own (The Energy Hour) has its
+            # Trakks paths redirected there by a Bunny edge rule; its page is
+            # then compared at the bucket's website origin, which Bunny serves
+            # for every other artist.
+            check="$url"
+            moved=$(curl -sS --max-time 15 -o /dev/null -w '%{redirect_url}' "$url")
+            if [ -n "$moved" ] && [[ "$moved" != https://trakks.org/* ]]; then
+              echo "$url redirects to $moved; checking its page at the origin"
+              check="https://trakks-and134-hjalmar-pilot.s3-website.fr-par.scw.cloud/published/$slug/"
+            fi
+            status=$(fetch_live 'compare existing artist page' "$check" -sS -w '%{http_code}')
             if [ "$status" = 200 ] && cmp -s "$page" "$live"; then echo "$slug/ is current."; continue; fi
             aws --endpoint-url https://s3.fr-par.scw.cloud s3api put-object \
               --bucket trakks-and134-hjalmar-pilot --key "published/$slug/index.html" --body "$page" \
@@ -663,7 +673,7 @@ jobs:
                 curl -fsS --max-time 30 --header @- --request POST --get \
                   --data-urlencode "url=$purge" --data-urlencode 'async=false' https://api.bunny.net/purge
             done
-            fetch_live 'verify artist page after purge' "$url" -fsS
+            fetch_live 'verify artist page after purge' "$check" -fsS
             cmp "$page" "$live"
             echo "Published $slug/."
           done
