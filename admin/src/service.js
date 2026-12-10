@@ -60,7 +60,11 @@ export function loginThrottled(recentFailures) {
  * script-src/style-src keep 'unsafe-inline' because admin.html is a single
  * file with an inline <script> and <style>.
  */
-export function securityHeaders({ adminOrigin, s3Endpoint, mediaOrigin = "https://media.the-energy-hour.com" }) {
+// Covers and audio load from media.trakks.org; playlists written before the
+// move still name media.the-energy-hour.com, which serves the same bucket.
+const MEDIA_ORIGINS = "https://media.trakks.org https://media.the-energy-hour.com";
+
+export function securityHeaders({ adminOrigin, s3Endpoint, mediaOrigin = MEDIA_ORIGINS }) {
   const s3Origin = s3Endpoint ? new URL(s3Endpoint).origin : "";
   const csp = [
     "default-src 'self'",

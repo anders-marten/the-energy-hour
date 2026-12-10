@@ -49,13 +49,17 @@ function listeningLinks(links) {
   }));
 }
 
+// Playlists written before the move to media.trakks.org name this origin,
+// which serves the same bucket.
+const LEGACY_MEDIA_ORIGIN = "https://media.the-energy-hour.com";
+
 /** Keeps only well-formed tracks whose media lives on the media origin. */
 export function normalizeTracks(playlist, artist, mediaOrigin) {
-  const origin = new URL(mediaOrigin).origin;
+  const origins = new Set([new URL(mediaOrigin).origin, LEGACY_MEDIA_ORIGIN]);
   const onMedia = (value) => {
     try {
       const url = new URL(value);
-      return url.protocol === "https:" && url.origin === origin ? url.href : null;
+      return url.protocol === "https:" && origins.has(url.origin) ? url.href : null;
     } catch {
       return null;
     }

@@ -53,3 +53,14 @@ test("validates against a different mediaBase for local testing, without weakeni
   // The real production base's own validation must stay unaffected.
   assert.deepEqual(validatePlaylistEntry(validEntry), []);
 });
+
+test("accepts media on media.trakks.org and on the old media.the-energy-hour.com", () => {
+  const onTrakks = Object.fromEntries(Object.entries(validEntry).map(([key, value]) => [
+    key, typeof value === "string" ? value.replace("https://media.the-energy-hour.com/", "https://media.trakks.org/") : value
+  ]));
+  assert.equal(onTrakks.audio, "https://media.trakks.org/test-track-cccccccc.m4a");
+  assert.deepEqual(validatePlaylistEntry(onTrakks), []);
+  assert.deepEqual(validatePlaylistEntry(onTrakks, "https://media.trakks.org"), []);
+  assert.deepEqual(validatePlaylistEntry(validEntry, "https://media.trakks.org"), []);
+  assert.ok(validatePlaylistEntry({ ...validEntry, audio: "https://media.trakks.org.evil.example/t-cccccccc.m4a" }).length > 0);
+});

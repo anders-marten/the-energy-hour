@@ -956,7 +956,7 @@ async function deleteTrack(trackId) {
       await playlistLock(lockClient, track, true);
       const key = playlistKey(track.artist_slug);
       const tracks = await fetchCurrentPlaylist(bucket, key);
-      const mediaBase = process.env.ADMIN_MEDIA_PUBLIC_BASE_URL || "https://media.the-energy-hour.com";
+      const mediaBase = process.env.ADMIN_MEDIA_PUBLIC_BASE_URL || "https://media.trakks.org";
       const { rows: [current] } = await lockClient.query(
         "SELECT lyrics, lyrics_object_key FROM energy_hour.track WHERE id=$1", [trackId]
       );
@@ -1092,7 +1092,7 @@ async function publishTrackEntry(trackId) {
     const isNew = !tracks.some((entry) => entry.id === trackId);
     const byId = new Map((isNew ? [[trackId, {}]] : []).concat(tracks.map((entry) => [entry.id, entry])));
     const existing = byId.get(trackId) || {};
-    const mediaBase = process.env.ADMIN_MEDIA_PUBLIC_BASE_URL || "https://media.the-energy-hour.com";
+    const mediaBase = process.env.ADMIN_MEDIA_PUBLIC_BASE_URL || "https://media.trakks.org";
     const lyrics = lyricsLocation(row, existing.lyrics, mediaBase);
     if (row.lyrics) {
       await getS3().send(new PutObjectCommand({
