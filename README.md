@@ -66,7 +66,7 @@ GitHub Actions kör samma urval som en byggmatris. The Energy Hour jämförs med
 | Bygge | Vite 7 | Bygger JS och CSS med hash i filnamnet. Inga andra plugins. |
 | Genererat innehåll | Node-skript i `scripts/` | Statisk HTML för låtlistan, sidor per spår, JSON-LD, sitemap och `llms.txt`, för sökmotorer och AI-crawlers. |
 | Data | Media-bucketen (`playlist.json`, `lyrics/`) | Appen hämtar detta direkt från media-bucketen vid varje sidladdning (`src/app.js`), och bygget hämtar en kopia till `public/` för de SEO-genererade statiska sidorna (`scripts/fetch-playlist-data.js`). Beskrivet av `public/playlist.schema.json`; bygget kontrollerar inte filen mot schemat. |
-| Ljud | Egen spelare på ett delat `<audio>`-element | AAC/MP3-filer på `media.the-energy-hour.com`. Ingen SoundCloud-widget. |
+| Ljud | Egen spelare på ett delat `<audio>`-element | AAC/MP3-filer på `media.trakks.org` (äldre länkar: `media.the-energy-hour.com`). Ingen SoundCloud-widget. |
 | Hosting | Scaleway Object Storage och Edge Services | Två buckets: sajten och ljudfilerna. |
 | Lyssnarsiffror | Scaleway Serverless Function (Node 24) och PostgreSQL 16 | Koden ligger i `stats/`, data i databasen `energy_hour` på den delade instansen `ungap-live-db`. Se [Lyssnarsiffror](#lyssnarsiffror). |
 | DNS och apex | AWS Route 53 och AWS CloudFront | CloudFront ligger framför Scaleway för att apexdomänen ska fungera. |
@@ -143,6 +143,11 @@ Besökare
   -> Scaleway Object Storage (ungap-the-energy-hour-prod)
 
 Spelaren
+  -> media.trakks.org (CNAME i Scaleway DNS, deploy/infra/media-trakks.tf)
+  -> Bunny pull zone trakks-media (deploy/bunny/pullzone-media.tf)
+  -> Scaleway Object Storage (the-energy-hour-media)
+
+Äldre länkar
   -> media.the-energy-hour.com (CNAME i Route 53)
   -> Scaleway Edge Services (pipeline för media)
   -> Scaleway Object Storage (the-energy-hour-media)

@@ -19,3 +19,10 @@ resource "scaleway_domain_record" "trakks_media" {
   data     = "${var.trakks_media_cname_target}."
   ttl      = 300
 }
+
+# The base URL admin writes into playlist.json. media-job defaults to the same
+# value in code (MEDIA_JOB_PUBLIC_BASE_URL in media-job/src/handler.js).
+variable "media_public_base_url" {
+  type    = string
+  default = "https://media.trakks.org"
+}

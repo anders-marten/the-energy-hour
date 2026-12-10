@@ -194,7 +194,7 @@ resource "scaleway_function" "admin" {
     # Same credentials as ADMIN_S3_*, just a different bucket - see
     # "AdminPublishStub" in deploy/infra/media.tf for the write grant.
     ADMIN_MEDIA_BUCKET          = scaleway_object_bucket.media.name
-    ADMIN_MEDIA_PUBLIC_BASE_URL = "https://${var.media_domain}"
+    ADMIN_MEDIA_PUBLIC_BASE_URL = var.media_public_base_url
     ADMIN_SITE_BUCKET           = scaleway_object_bucket.site.name
     # Hardcoded to match the existing precedent in stats.tf's
     # STATS_ALLOWED_ORIGINS - there is no separate site-domain variable.

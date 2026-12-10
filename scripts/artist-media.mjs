@@ -1,4 +1,8 @@
 export const LEGACY_ARTIST = "the-energy-hour";
+// Media is served from media.trakks.org. media.the-energy-hour.com serves the
+// same bucket and still appears in playlists written before the move.
+export const MEDIA_ORIGIN = "https://media.trakks.org";
+export const LEGACY_MEDIA_ORIGIN = "https://media.the-energy-hour.com";
 const PLAYLIST_LOCK_KEY = 1000000000000;
 const PLAYLIST_LOCK_NAMESPACE = 131;
 
@@ -48,11 +52,15 @@ export function lyricsLocation(track, existingUrl, mediaBase) {
 
   if (existingUrl) {
     const url = new URL(existingUrl);
-    const key = url.pathname.slice(basePath.length + 1);
-    if (url.origin !== base.origin || !url.pathname.startsWith(`${basePath}/`) || !validKey(key)) {
+    // A lyrics URL from before the move to media.trakks.org names the same
+    // object; it is republished on the current base.
+    const legacy = url.origin === LEGACY_MEDIA_ORIGIN && base.origin !== LEGACY_MEDIA_ORIGIN;
+    const path = legacy ? "" : basePath;
+    const key = url.pathname.slice(path.length + 1);
+    if ((url.origin !== base.origin && !legacy) || !url.pathname.startsWith(`${path}/`) || !validKey(key)) {
       throw new Error(`Invalid published lyrics URL for track ${track.id}`);
     }
-    return { key, url: existingUrl };
+    return { key, url: legacy ? `${mediaBase.replace(/\/$/, "")}/${key}` : existingUrl };
   }
 
   const key = track.lyrics_object_key || (track.lyrics
