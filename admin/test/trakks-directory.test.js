@@ -406,6 +406,8 @@ test("an artist with its own domain gets its page there, in English", async () =
   assert.match(html, /<meta property="og:image" content="https:\/\/the-energy-hour.com\/images\/og.jpg">/, "the artist's own share image");
   assert.match(html, /<meta name="twitter:card" content="summary_large_image">/);
   assert.match(html, /aria-label="Next track"/, "the player speaks English too");
+  assert.doesNotMatch(html, /All 1 artist|1 artist\b/, "no count of Trakks artists the domain page cannot know");
+  assert.match(html, /<span class="about">trakks.org<\/span>/);
   assert.match(html, /<html lang="en">/);
   assert.match(html, /<title>The Energy Hour<\/title>/);
   assert.match(html, /<link rel="canonical" href="https:\/\/the-energy-hour.com\/">/);
