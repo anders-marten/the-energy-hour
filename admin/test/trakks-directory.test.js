@@ -435,3 +435,14 @@ test("an artist with its own domain gets its page there, in English", async () =
   assert.doesNotMatch(files["robots.txt"], /the-energy-hour/);
   assert.match(files["llms.txt"], /Mer: https:\/\/the-energy-hour.com\/llms.txt/);
 });
+
+test("normalizeTracks keeps tracks still on the old media host", () => {
+  const artist = { slug: "funkma", name: "FUNKMA", href: "/funkma/" };
+  const old = "https://media.the-energy-hour.com";
+  const tracks = normalizeTracks([
+    { id: "new", title: "Ny", cover: "https://media.trakks.org/funkma/c.jpg", audio: "https://media.trakks.org/funkma/a.m4a" },
+    { id: "old", title: "Gammal", cover: `${old}/funkma/c.jpg`, audio: `${old}/funkma/a.m4a` }
+  ], artist, "https://media.trakks.org");
+  assert.deepEqual(tracks.map((t) => t.id), ["new", "old"]);
+  assert.equal(tracks[1].audio, `${old}/funkma/a.m4a`);
+});

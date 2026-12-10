@@ -5,7 +5,7 @@ import { fetchArtistTracks, renderDirectoryPage, renderSiteFiles, HOME_ASSETS, H
 
 const output = process.argv[2] || "dist-trakks";
 const trakksOrigin = process.env.TRAKKS_DIRECTORY_ARTIST_ORIGIN || "https://trakks.org";
-const mediaOrigin = process.env.TRAKKS_DIRECTORY_MEDIA_ORIGIN || "https://media.the-energy-hour.com";
+const mediaOrigin = process.env.TRAKKS_DIRECTORY_MEDIA_ORIGIN || "https://media.trakks.org";
 
 const client = createProfileClient();
 await client.connect();

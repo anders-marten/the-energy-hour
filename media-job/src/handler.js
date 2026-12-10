@@ -14,7 +14,7 @@ import { generateFallbackCover } from "./fallback-cover.js";
 import { validatePlaylistEntry } from "./playlist-validation.js";
 
 const BATCH_SIZE = Number(process.env.MEDIA_JOB_BATCH_SIZE || 5);
-const MEDIA_PUBLIC_BASE = process.env.MEDIA_JOB_PUBLIC_BASE_URL || "https://media.the-energy-hour.com";
+const MEDIA_PUBLIC_BASE = process.env.MEDIA_JOB_PUBLIC_BASE_URL || "https://media.trakks.org";
 const { LEGACY_ARTIST, playlistKey, playlistLock, playlistMirrorKey, lyricsLocation, writePlaylist } = await import(
   existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
 );

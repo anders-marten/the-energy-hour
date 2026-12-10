@@ -8,17 +8,18 @@ const schema = JSON.parse(readFileSync(new URL("./playlist-schema.json", import.
 
 const ajv = new Ajv2020({ allErrors: true });
 
-// The committed schema's cover/thumbnail/lyrics/audio patterns are anchored
-// to the real production media domain - that is also a genuine safety
-// check (an entry's URLs must point at wherever this deployment actually
-// publishes media, not some unrelated host), not just a hardcoded string
-// to satisfy. Retargeting the compiled validator's patterns to whatever
-// `mediaBase` is actually configured (see MEDIA_PUBLIC_BASE in
-// handler.js) keeps that same invariant true when testing locally against
-// a different (e.g. local RustFS) media base, without ever changing the
-// committed schema file itself - in production MEDIA_JOB_PUBLIC_BASE_URL
-// is unset, mediaBase equals PRODUCTION_MEDIA_BASE, and nothing changes.
-const PRODUCTION_MEDIA_BASE = "https://media.the-energy-hour.com";
+// The committed schema's cover/thumbnail/lyrics/audio/energy patterns are
+// anchored to the real production media hosts - media.trakks.org, and
+// media.the-energy-hour.com for entries written before the move. That is a
+// genuine safety check (an entry's URLs must point at wherever this
+// deployment actually publishes media), not just a hardcoded string.
+// Retargeting the compiled validator's patterns to whatever `mediaBase` is
+// configured (see MEDIA_PUBLIC_BASE in handler.js) keeps that invariant true
+// when testing locally against a different (e.g. local RustFS) media base,
+// without ever changing the committed schema file itself.
+const PRODUCTION_MEDIA_BASE = "https://media.trakks.org";
+const PRODUCTION_MEDIA_BASES = new Set([PRODUCTION_MEDIA_BASE, "https://media.the-energy-hour.com"]);
+const PRODUCTION_HOST_PATTERN = "https://media\\.(?:trakks\\.org|the-energy-hour\\.com)";
 const URL_PATTERN_PROPERTIES = ["cover", "thumbnail", "lyrics", "audio", "energy"];
 
 function escapeRegExp(value) {
@@ -26,13 +27,12 @@ function escapeRegExp(value) {
 }
 
 function retargetSchema(mediaBase) {
-  if (mediaBase === PRODUCTION_MEDIA_BASE) return schema;
-  const fromPattern = escapeRegExp(PRODUCTION_MEDIA_BASE);
+  if (PRODUCTION_MEDIA_BASES.has(mediaBase)) return schema;
   const toPattern = escapeRegExp(mediaBase);
   const retargeted = JSON.parse(JSON.stringify(schema));
   for (const key of URL_PATTERN_PROPERTIES) {
     const property = retargeted.items.properties[key];
-    if (property?.pattern) property.pattern = property.pattern.split(fromPattern).join(toPattern);
+    if (property?.pattern) property.pattern = property.pattern.split(PRODUCTION_HOST_PATTERN).join(toPattern);
   }
   return retargeted;
 }

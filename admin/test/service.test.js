@@ -289,6 +289,8 @@ test("securityHeaders pins CORS to the admin origin and locks down framing and i
   // Presigned PUT uploads go straight to the S3 endpoint.
   assert.match(csp, /connect-src 'self' https:\/\/s3\.fr-par\.scw\.cloud/);
   assert.match(csp, /img-src [^;]*https:\/\/media\.the-energy-hour\.com/);
+  assert.match(csp, /img-src [^;]*https:\/\/media\.trakks\.org/);
+  assert.match(csp, /media-src [^;]*https:\/\/media\.trakks\.org/);
 });
 
 test("loginThrottled trips at the failure limit", () => {
