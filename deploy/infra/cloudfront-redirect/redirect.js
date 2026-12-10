@@ -2,7 +2,8 @@
 // from the origin as they are. Only these cases are redirected:
 // - other Trakks artists reached as the-energy-hour.com/<slug>/ go to their
 //   Trakks page (add new artist slugs to OTHER_ARTISTS);
-// - www.the-energy-hour.com goes to the apex domain, the canonical host.
+// - www.the-energy-hour.com goes to the apex domain, the canonical host;
+// - a track page without its trailing slash goes to /tracks/<slug>/.
 const OTHER_ARTISTS = ["funkma", "hjalmar"];
 
 function queryString(query) {
@@ -41,8 +42,11 @@ function handler(event) {
     const rest = uri.slice(first.length + 1);
     return redirect("https://trakks.org/" + first + (rest || "/") + queryString(request.querystring));
   }
-  if (host === "www.the-energy-hour.com") {
-    return redirect("https://the-energy-hour.com" + uri + queryString(request.querystring));
+  // A track page without its trailing slash would otherwise get the
+  // origin's temporary 302; send it to the canonical URL permanently.
+  const path = /^\/tracks\/[a-z0-9]+(-[a-z0-9]+)*$/.test(uri) ? uri + "/" : uri;
+  if (host === "www.the-energy-hour.com" || path !== uri) {
+    return redirect("https://the-energy-hour.com" + path + queryString(request.querystring));
   }
   return request;
 }
