@@ -59,7 +59,9 @@ variable "admin_tem_from" {
 variable "teh_playlist_mode" {
   description = "The Energy Hour playlist authority and mirroring mode for admin and media-job."
   type        = string
-  default     = "root"
+  # Production runs prefixed: writers update the-energy-hour/playlist.json and
+  # mirror it to the root playlist.json. See MULTI_ARTIST_MEDIA_HANDOVER.md.
+  default = "prefixed"
 
   validation {
     condition     = contains(["root", "mirror", "prefixed"], var.teh_playlist_mode)

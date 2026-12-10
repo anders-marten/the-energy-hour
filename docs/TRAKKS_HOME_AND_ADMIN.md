@@ -2,7 +2,7 @@
 
 ## Admin
 
-Plan with `enable_trakks_admin_dns=true` to add the CNAME and extend the private upload bucket's CORS allowlist to both admin origins. Keep `bind_admin_domain=true` and the existing admin hostname. Check the planned resources before applying. Once the CNAME resolves to the same Scaleway function endpoint, plan with `bind_trakks_admin_domain=true` as well. Verify that Scaleway reports the endpoint ready, then test login, email-code confirmation, and a presigned upload from the new host. Existing sessions are host-specific.
+admin.trakks.org is live, and its settings are the Terraform defaults: `enable_trakks_admin_dns` adds the CNAME and extends the private upload bucket's CORS allowlist to both admin origins, and `bind_trakks_admin_domain` binds the host to the admin function. Both default to `true`, next to `bind_admin_domain` for the original admin hostname. Turning either off removes admin.trakks.org, so only do it in a reviewed change. Existing sessions are host-specific.
 
 ### Artists and publishing
 

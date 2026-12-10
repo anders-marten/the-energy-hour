@@ -13,13 +13,13 @@ variable "bind_admin_domain" {
 variable "enable_trakks_admin_dns" {
   description = "Add admin.trakks.org DNS and allow it to upload directly to Object Storage."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "bind_trakks_admin_domain" {
   description = "Bind admin.trakks.org after its DNS record has propagated."
   type        = bool
-  default     = false
+  default     = true
 }
 
 resource "random_password" "admin_app" {
