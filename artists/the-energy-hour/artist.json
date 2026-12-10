@@ -30,6 +30,7 @@
     "https://open.spotify.com/artist/0QpQBk3Gu2aW99YiDHOBLe",
     "https://music.youtube.com/@TheEnergyHour-MusicLabel",
     "https://www.youtube.com/@TheEnergyHour-MusicLabel",
+    "https://www.youtube.com/channel/UCEKWfdacdRCtSdJoovo3ozw",
     "https://musicbrainz.org/artist/c4079535-c5f4-44b2-92fa-196476d36ce9",
     "https://www.wikidata.org/wiki/Q142282293"
   ],
@@ -64,5 +65,53 @@
     "sameAs": [
       "https://musicbrainz.org/label/5a2a3c67-297c-4c1c-9c13-0b72cde7094e"
     ]
-  }
+  },
+  "videos": {
+    "woygUT4MfmQ": {
+      "uploadDate": "2026-11-25",
+      "duration": "4:14"
+    },
+    "R6nkoud5Pl0": {
+      "uploadDate": "2026-11-25",
+      "duration": "4:06"
+    },
+    "F76zVnTWZQE": {
+      "uploadDate": "2026-11-25",
+      "duration": "5:27"
+    },
+    "YIhimcfs5io": {
+      "uploadDate": "2026-11-25",
+      "duration": "4:09"
+    },
+    "eKMqlHkCvFY": {
+      "uploadDate": "2026-11-25",
+      "duration": "5:21"
+    },
+    "_WPsVrYJ2Oo": {
+      "uploadDate": "2026-11-25",
+      "duration": "5:42"
+    },
+    "u0vsSjT3Gw4": {
+      "uploadDate": "2026-11-25",
+      "duration": "4:06"
+    },
+    "MBPpak1D12c": {
+      "uploadDate": "2026-11-25",
+      "duration": "4:39"
+    },
+    "jJv65eTFAsY": {
+      "uploadDate": "2026-11-25",
+      "duration": "3:21"
+    },
+    "LnPxY1H8NQY": {
+      "uploadDate": "2026-11-25",
+      "duration": "4:20"
+    }
+  },
+  "languageVersions": [
+    {
+      "sv": "mamma",
+      "en": "mama-english-version"
+    }
+  ]
 }

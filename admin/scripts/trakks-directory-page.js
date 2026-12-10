@@ -298,6 +298,15 @@ export function domainSchema(artist) {
   };
 }
 
+// Where to follow the artist elsewhere, shown on its own domain: one link per
+// service (the first of each from artist.json "sameAs").
+const PROFILES = [["Spotify", /^https:\/\/open\.spotify\.com\//], ["YouTube", /^https:\/\/www\.youtube\.com\//], ["SoundCloud", /^https:\/\/soundcloud\.com\//]];
+function profileLinks(artist) {
+  const items = PROFILES.map(([label, pattern]) => [label, (artist.links || []).find((link) => pattern.test(link))]).filter(([, link]) => link);
+  return items.length ? `<ul class="artist-links">${items.map(([label, link]) => `<li><a href="${escape(link)}" rel="noopener">${label}</a></li>`).join("")}</ul>
+      ` : "";
+}
+
 /** What search engines show for an artist's page on its own domain. */
 export function domainDescription(artist) {
   const about = summaryOf(artist);
@@ -423,7 +432,7 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
       <h1 class="artist-name">${escape(artist.name)}</h1>
       ${about ? `<p class="artist-about">${escape(about)}</p>` : ""}
       <p class="artist-stats">${escape(t.tracks(own.length))}${own[0] ? ` · ${t.latest} ${escape(own[0].title)}` : ""}</p>${domain ? `
-      <p class="artist-more"><a href="${SITE}">${t.moreOnTrakks}</a></p>` : ""}
+      ${profileLinks(artist)}<p class="artist-more"><a href="${SITE}">${t.moreOnTrakks}</a></p>` : ""}
     </section>`;
   }).join("\n    ");
   const artistItems = sorted.map((artist) => {
@@ -580,6 +589,8 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
     .artist-stats { margin: 0; color: var(--muted); font-size: .8rem; }
     .artist-more { margin: 4px 0 0; font-size: .8rem; }
     .artist-more a { color: var(--ink); }
+    .artist-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 0; padding: 0; list-style: none; font-size: .8rem; }
+    .artist-links a { color: var(--ink); }
     #mosaic { position: relative; overflow: hidden; transition: height .45s cubic-bezier(.2,.8,.2,1); }
     .tile { position: absolute; overflow: hidden; background: #111; cursor: pointer;
       transition: left .45s cubic-bezier(.2,.8,.2,1), top .45s cubic-bezier(.2,.8,.2,1), width .45s cubic-bezier(.2,.8,.2,1),
