@@ -71,6 +71,67 @@ function boot() {
   let dragging = null;
   let glide = false;
 
+  // ---- covers: the ones on screen first ----------------------------------
+  // Native lazy loading fetches every image within a screen or two of view,
+  // which on a phone is the whole mosaic at once, so the covers on screen
+  // shared the connection with all the others. Here a cover is fetched when
+  // it comes within half a screen of view, the open one at once and first.
+  // When nothing on screen is loading any more, the rest follow two at a time
+  // while the browser is idle, so scrolling finds them ready (not under
+  // Save-Data). Until its cover arrives a tile shows the cover's colour (see
+  // render) and the image stays hidden.
+  const loadedCovers = new Set();
+  let coversLoading = 0;
+  let backfilling = false;
+  const coverObserver = "IntersectionObserver" in window
+    ? new IntersectionObserver((entries) => {
+      for (const entry of entries) if (entry.isIntersecting) loadCover(entry.target);
+    }, { rootMargin: "50% 0px" })
+    : null;
+  const whenIdle = (callback) => ("requestIdleCallback" in window ? requestIdleCallback(callback, { timeout: 1000 }) : setTimeout(callback, 50));
+
+  function loadCover(image, priority, onDone) {
+    coverObserver?.unobserve(image);
+    if (image.getAttribute("src")) return false;
+    if (priority) image.fetchPriority = priority;
+    coversLoading += 1;
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      coversLoading -= 1;
+      loadedCovers.add(image.dataset.src);
+      onDone?.();
+      if (!coversLoading) backfill();
+    };
+    image.addEventListener("load", done, { once: true });
+    image.addEventListener("error", done, { once: true });
+    image.src = image.dataset.src;
+    return true;
+  }
+
+  function backfill() {
+    if (backfilling || navigator.connection?.saveData) return;
+    backfilling = true;
+    let chains = 2;
+    const next = () => whenIdle(() => {
+      const image = root.querySelector(".tile:not(.leaving) > img:not([src])");
+      if (image && loadCover(image, "low", next)) return;
+      chains -= 1;
+      if (!chains) backfilling = false;
+    });
+    next();
+    next();
+  }
+
+  // Covers of tiles that are new since the last render wait for the observer.
+  function watchCovers() {
+    for (const image of root.querySelectorAll(".tile:not(.leaving) > img:not([src])")) {
+      if (coverObserver) coverObserver.observe(image);
+      else loadCover(image);
+    }
+  }
+
   // ---- the mosaic --------------------------------------------------------
 
   function text(tag, className, value) {
@@ -85,10 +146,12 @@ function boot() {
     article.dataset.id = track.id;
     article.style.setProperty("--accent", track.accent);
     const image = document.createElement("img");
-    image.src = track.cover;
     image.alt = "";
-    image.loading = "lazy";
     image.decoding = "async";
+    image.dataset.src = track.cover;
+    // The open cover is what the page opens on; a cover already fetched (the
+    // tile was rebuilt) shows at once from the cache.
+    if (open || loadedCovers.has(track.cover)) loadCover(image, open ? "high" : undefined);
     article.append(image);
 
     if (!open && isNew(track, now)) {
@@ -172,7 +235,7 @@ function boot() {
       }
       node.dataset.width = String(width);
       node.className = "tile" + (big ? " big" : "") + (open ? " open" : "");
-      node.style.cssText = `${tileStyle(tile)};--accent:${track.accent}`;
+      node.style.cssText = `${tileStyle(tile)};--accent:${track.accent}` + (track.color ? `;background-color:${track.color}` : "");
       node.querySelector(".meta").style.cssText = metaPadding(tile.insets, open);
     }
     for (const node of existing.values()) {
@@ -185,6 +248,7 @@ function boot() {
         { duration: 260, easing: "ease-in", fill: "forwards" }).finished.then(() => node.remove(), () => node.remove());
     }
     root.style.height = `${height}px`;
+    watchCovers();
     syncState();
     showProgress();
     if (storyOpen) showStory();
