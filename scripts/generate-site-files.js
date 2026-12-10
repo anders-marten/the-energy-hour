@@ -60,7 +60,7 @@ function linkLabel(url) {
   const host = new URL(url).hostname;
   if (host.includes("spotify")) return "Spotify";
   if (host === "music.youtube.com") return "YouTube Music";
-  if (host.endsWith("youtube.com")) return "YouTube";
+  if (host.endsWith("youtube.com")) return new URL(url).pathname.startsWith("/channel/") ? "YouTube channel" : "YouTube";
   if (host.includes("soundcloud")) return "SoundCloud";
   if (host.includes("musicbrainz")) return "MusicBrainz";
   if (host.includes("wikidata")) return "Wikidata";
@@ -78,7 +78,11 @@ for (const track of tracks) {
     slug,
     lyricsText: track.lyricsText,
     previous: neighbour(tracks[index - 1]),
-    next: neighbour(tracks[index + 1])
+    next: neighbour(tracks[index + 1]),
+    // Six more nearby tracks in playlist order (past the previous and next
+    // ones), so every page links onward to a different handful.
+    more: [2, -2, 3, -3, 4, -4].map((step) => tracks[index + step]).filter(Boolean)
+      .map((other) => ({ title: other.title, slug: slugs.get(other.id) }))
   }));
   written += 1;
 }

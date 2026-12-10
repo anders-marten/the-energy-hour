@@ -136,10 +136,92 @@ function recordingSchema(track, slug, lyricsText) {
       lyrics: { "@type": "CreativeWork", inLanguage: lyricsLanguage(lyricsText), text: lyricsText }
     };
   }
+  const video = videoSchema(track, trackVideo(track));
+  if (video) recording.video = video;
   const links = track.links || {};
   const sameAs = [links.soundcloud, links.spotify, links.appleMusic, links.youtube, links.tidal, links.musicbrainz].filter((link) => /^https:\/\//.test(link || ""));
   if (sameAs.length) recording.sameAs = sameAs;
   return recording;
+}
+
+// The track's YouTube video, from its YouTube link (track.links.youtube, set
+// per track in admin): the video ID, and the upload date and length the
+// video's own schema needs (artist.json "videos", keyed by video ID). A
+// track without a YouTube link has no video; one without an entry in
+// "videos" gets the embed but no VideoObject, which Google requires a date for.
+function youtubeId(link) {
+  try {
+    const url = new URL(link);
+    const id = url.hostname === "youtu.be" ? url.pathname.slice(1)
+      : /(^|\.)youtube\.com$/.test(url.hostname)
+        ? url.searchParams.get("v") || (url.pathname.match(/^\/(?:shorts|embed|live)\/([^/]+)/) || [])[1]
+        : null;
+    return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function minutesDuration(value) {
+  const match = /^(\d+):([0-5]\d)$/.exec(value || "");
+  return match ? `PT${Number(match[1])}M${Number(match[2])}S` : undefined;
+}
+
+function trackVideo(track) {
+  const id = youtubeId(track.links?.youtube);
+  if (!id) return null;
+  const meta = (ARTIST.videos || {})[id] || {};
+  return {
+    id,
+    watch: `https://www.youtube.com/watch?v=${id}`,
+    embed: `https://www.youtube-nocookie.com/embed/${id}`,
+    uploadDate: /^\d{4}-\d{2}-\d{2}$/.test(meta.uploadDate || "") ? meta.uploadDate : null,
+    duration: minutesDuration(meta.duration)
+  };
+}
+
+function videoSchema(track, video) {
+  if (!video?.uploadDate) return undefined;
+  return {
+    "@type": "VideoObject",
+    name: `${ARTIST_NAME} - ${track.title}`,
+    description: track.teaser || firstSentence(track.story) || track.title,
+    thumbnailUrl: [`https://i.ytimg.com/vi/${video.id}/maxresdefault.jpg`, `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`],
+    uploadDate: video.uploadDate,
+    ...(video.duration ? { duration: video.duration } : {}),
+    contentUrl: video.watch,
+    embedUrl: video.embed
+  };
+}
+
+function videoHtml(track, video) {
+  if (!video) return "";
+  return `<div class="video"><iframe src="${video.embed}" title="${escapeHtml(track.title)}" loading="lazy" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+    <p class="watch"><a href="${video.watch}" rel="noopener">Watch on YouTube</a></p>`;
+}
+
+// The same song in another language (artist.json "languageVersions", e.g.
+// { "sv": "mamma", "en": "mama-english-version" }): linked both ways and
+// marked with hreflang, so search engines show each to its own audience.
+const LANGUAGE_NAMES = { sv: "Swedish", en: "English" };
+function languageVersions(slug) {
+  const group = (ARTIST.languageVersions || []).find((versions) => Object.values(versions).includes(slug));
+  return group ? Object.entries(group).filter(([lang, other]) => /^[a-z]{2}$/.test(lang) && other) : [];
+}
+
+function languageLinksHtml(slug) {
+  const others = languageVersions(slug).filter(([, other]) => other !== slug);
+  if (!others.length) return "";
+  return `<p class="versions">${others.map(([lang, other]) =>
+    `<a href="${escapeHtml(trackUrl(other))}" hreflang="${lang}">${lang === "en" ? "Also in English" : `${LANGUAGE_NAMES[lang] || lang} version`}</a>`).join(" · ")}</p>`;
+}
+
+// A few more tracks by title, beyond the previous and next ones, so visitors
+// and crawlers can move on from any page (generate-site-files.js picks them).
+function moreTracksHtml(more = []) {
+  if (!more.length) return "";
+  return `<h2>More tracks</h2>
+    <ul class="more">${more.map((item) => `<li><a href="${escapeHtml(trackUrl(item.slug))}">${escapeHtml(item.title)}</a></li>`).join("")}</ul>`;
 }
 
 // Where the track can also be heard, in the order shown on the page.
@@ -254,7 +336,7 @@ const WAVE_PLAYER_SCRIPT = `(() => {
   if (document.readyState === "complete") load(); else window.addEventListener("load", load);
 })();`;
 
-function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous = null, next = null } = {}) {
+function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous = null, next = null, more = [] } = {}) {
   if (!slug) throw new Error("trackPage requires an explicit slug.");
   const url = trackUrl(slug);
   const title = `${track.title} – ${ARTIST_NAME}`;
@@ -267,6 +349,9 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
   // uses; tracks without one keep the plain dark background.
   const glow = /^#[0-9a-f]{6}$/.test(track.color || "") ? track.color : "#26222d";
   const schema = renderSchemaScript([artistSchema(), recordingSchema(track, slug, lyricsText)]);
+  const video = trackVideo(track);
+  const alternates = languageVersions(slug)
+    .map(([lang, other]) => `<link rel="alternate" hreflang="${lang}" href="${escapeHtml(trackUrl(other))}">`).join("\n  ");
 
   const energy = /^https:\/\/[^"\s<>]+\.json$/.test(track.energy || "") ? track.energy : "";
   const audioElement = `<audio controls preload="none" src="${escapeHtml(track.audio || "")}">Your browser cannot play audio. <a href="${escapeHtml(track.audio || "")}">Download the audio file</a>.</audio>`;
@@ -285,7 +370,7 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
   <title>${t}</title>
   <meta name="description" content="${d}">
   <link rel="canonical" href="${url}">
-  <link rel="icon" href="${SITE_BASE_PATH}images/favicon.ico" sizes="any">
+  ${alternates ? `${alternates}\n  ` : ""}  <link rel="icon" href="${SITE_BASE_PATH}images/favicon.ico" sizes="any">
   <meta property="og:site_name" content="${escapeHtml(ARTIST_NAME)}">
   <meta property="og:type" content="music.song">
   <meta property="og:title" content="${t}">
@@ -330,6 +415,12 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
     .track-card small { display: block; color: ${ACCENT}; font-size: 0.8rem; }
     .track-card strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     @media (max-width: 420px) { .tracks { grid-template-columns: 1fr; } .track-card[rel="next"] { flex-direction: row; text-align: left; } }
+    .versions { margin: 0 0 16px; }
+    .video { position: relative; aspect-ratio: 16 / 9; margin: 0 0 8px; border-radius: 12px; overflow: hidden; background: #000; }
+    .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+    .watch { margin: 0 0 24px; font-size: 0.9rem; }
+    .more { margin: 0; padding-left: 1.2em; columns: 2; column-gap: 24px; }
+    @media (max-width: 420px) { .more { columns: 1; } }
     .open-app { display: block; margin: 0 0 12px; padding: 14px 20px; border-radius: 16px; background: ${ACCENT}; color: #1b1110; text-align: center; text-decoration: none; }
     .open-app strong { display: block; font-size: 1.05rem; }
     .open-app small { display: block; font-size: 0.85rem; opacity: 0.8; }
@@ -342,12 +433,15 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
     <h1>${escapeHtml(track.title)}</h1>
     <p class="byline">by <a href="${escapeHtml(SITE_HOME_URL)}">${escapeHtml(ARTIST_NAME)}</a></p>
     ${track.teaser ? `<p class="teaser">${escapeHtml(track.teaser)}</p>` : ""}
+    ${languageLinksHtml(slug)}
     ${audioSection}
+    ${videoHtml(track, video)}
     ${openAppHtml(track)}
     ${trackNavHtml(previous, next)}
     ${track.story ? `<h2>Story</h2>\n      ${paragraphsHtml(track.story)}` : ""}
     ${lyricsText ? `<h2>Lyrics</h2>\n      <div class="lyrics" lang="${lyricsLanguage(lyricsText)}">${paragraphsHtml(lyricsText)}</div>` : ""}
     ${track.credits ? `<p class="credits">${escapeHtml(track.credits)}</p>` : ""}
+    ${moreTracksHtml(more)}
     ${listenLinksHtml(track.links)}
   </main>
 </body>
@@ -355,4 +449,4 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
 `;
 }
 
-module.exports = { escapeHtml, paragraphsHtml, trackPage, lyricsLanguage, labelSchema };
+module.exports = { escapeHtml, paragraphsHtml, trackPage, lyricsLanguage, labelSchema, youtubeId };

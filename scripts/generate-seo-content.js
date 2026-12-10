@@ -22,7 +22,7 @@ const {
   isoDuration,
   lyricsFilePath
 } = require("./site-content");
-const { labelSchema } = require("./track-page");
+const { labelSchema, youtubeId } = require("./track-page");
 
 function escapeHtml(value) {
   return String(value)
@@ -58,6 +58,9 @@ function getLinks(track) {
     spotify: typeof links.spotify === "string" ? cleanExternalUrl(links.spotify) : "",
     appleMusic: typeof links.appleMusic === "string" ? cleanExternalUrl(links.appleMusic) : "",
     tidal: typeof links.tidal === "string" ? cleanExternalUrl(links.tidal) : "",
+    // The video ID lives in the query (?v=), so YouTube links are rebuilt
+    // from it instead of having their query stripped.
+    youtube: typeof links.youtube === "string" && youtubeId(links.youtube) ? `https://www.youtube.com/watch?v=${youtubeId(links.youtube)}` : "",
     musicbrainz: typeof links.musicbrainz === "string" ? cleanExternalUrl(links.musicbrainz) : ""
   };
 }
@@ -76,6 +79,7 @@ function getLyricsText(track) {
  * @property {string} spotify
  * @property {string} appleMusic
  * @property {string} tidal
+ * @property {string} youtube
  */
 
 /**
@@ -289,7 +293,7 @@ function recordingSchema(track, slug, { withLyrics = false } = {}) {
       lyrics: { "@type": "CreativeWork", text: track.lyricsText }
     };
   }
-  const sameAs = [track.links.soundcloud, track.links.spotify, track.links.appleMusic, track.links.tidal, track.links.musicbrainz].filter(Boolean);
+  const sameAs = [track.links.soundcloud, track.links.spotify, track.links.appleMusic, track.links.youtube, track.links.tidal, track.links.musicbrainz].filter(Boolean);
   if (sameAs.length) recording.sameAs = sameAs;
   return recording;
 }

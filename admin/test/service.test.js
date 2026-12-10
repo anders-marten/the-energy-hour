@@ -312,3 +312,39 @@ test("admin is installable: manifest, icons and the head tags that point to them
     assert.equal(png.readUInt32BE(16), size, `icon-${size}.png is ${size} px wide`);
   }
 });
+
+test("track page embeds the track's YouTube video and describes it for search engines", async () => {
+  const { trackPage } = await import("../src/track-page.js");
+  const html = trackPage({
+    title: "Tokyo",
+    teaser: "Alone among millions.",
+    audio: "",
+    links: { youtube: "https://www.youtube.com/watch?v=u0vsSjT3Gw4" }
+  }, { slug: "tokyo", more: [{ title: "All In", slug: "all-in" }] });
+  assert.match(html, /<iframe src="https:\/\/www\.youtube-nocookie\.com\/embed\/u0vsSjT3Gw4" title="Tokyo" loading="lazy"/);
+  assert.match(html, /<a href="https:\/\/www\.youtube\.com\/watch\?v=u0vsSjT3Gw4" rel="noopener">Watch on YouTube<\/a>/);
+  const schema = JSON.parse(html.match(/<script id="music-schema" type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  const video = schema["@graph"].find((node) => node["@type"] === "MusicRecording").video;
+  assert.equal(video["@type"], "VideoObject");
+  assert.equal(video.uploadDate, "2026-11-25");
+  assert.equal(video.duration, "PT4M6S");
+  assert.equal(video.embedUrl, "https://www.youtube-nocookie.com/embed/u0vsSjT3Gw4");
+  assert.match(html, /<h2>More tracks<\/h2>[\s\S]*href="https:\/\/the-energy-hour\.com\/tracks\/all-in\/">All In</);
+
+  // No YouTube link (or a broken one): no embed and no VideoObject.
+  for (const links of [{}, { youtube: "javascript:alert(1)" }, { youtube: "https://example.com/watch?v=u0vsSjT3Gw4" }]) {
+    const plain = trackPage({ title: "Plain", audio: "", links }, { slug: "plain" });
+    assert.doesNotMatch(plain, /<iframe|VideoObject|Watch on YouTube/);
+  }
+});
+
+test("language versions of a song link to each other with hreflang", async () => {
+  const { trackPage } = await import("../src/track-page.js");
+  const swedish = trackPage({ title: "Mamma", audio: "" }, { slug: "mamma" });
+  assert.match(swedish, /<link rel="alternate" hreflang="sv" href="https:\/\/the-energy-hour\.com\/tracks\/mamma\/">/);
+  assert.match(swedish, /<link rel="alternate" hreflang="en" href="https:\/\/the-energy-hour\.com\/tracks\/mama-english-version\/">/);
+  assert.match(swedish, /<a href="https:\/\/the-energy-hour\.com\/tracks\/mama-english-version\/" hreflang="en">Also in English<\/a>/);
+  const english = trackPage({ title: "Mama", audio: "" }, { slug: "mama-english-version" });
+  assert.match(english, /hreflang="sv">Swedish version<\/a>/);
+  assert.doesNotMatch(trackPage({ title: "Tokyo", audio: "" }, { slug: "tokyo" }), /hreflang/);
+});
