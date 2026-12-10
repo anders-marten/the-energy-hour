@@ -386,8 +386,10 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
     slug, name, href, count: own.length,
     about: firstParagraph({ ...artist }).slice(0, 600)
   }));
-  const totals = `${t.tracks(tracks.length)} · ${t.artists(artists.length)}`;
-  const everyone = t.everyone(artists.length);
+  // On an artist's own domain the page only knows that artist, so the counts
+  // of all Trakks artists give way to a plain pointer to Trakks.
+  const totals = domain ? "trakks.org" : `${t.tracks(tracks.length)} · ${t.artists(artists.length)}`;
+  const everyone = domain ? t.allArtists : t.everyone(artists.length);
   const url = domain ? current.site : current ? absolute(current.href) : SITE;
   const description = domain ? domainDescription(current) : current ? artistDescription(current) : homeDescription(artists);
   const title = domain ? current.name : current ? artistTitle(current) : HOME_TITLE;
