@@ -605,6 +605,7 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
       background: linear-gradient(90deg, transparent, rgb(255 255 255 / 10%) 35%, rgb(255 255 255 / 38%) 50%, rgb(255 255 255 / 10%) 65%, transparent);
       mix-blend-mode: screen; }
     .tile > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .5s cubic-bezier(.2,.7,.2,1); }
+    .tile > img:not([src]) { visibility: hidden; }
     .tile::after { content: ""; position: absolute; inset: 0; pointer-events: none;
       background: linear-gradient(to top, rgb(0 0 0 / 82%) 0, rgb(0 0 0 / 35%) 34%, transparent 58%); }
     .new { position: absolute; z-index: 1; padding: 3px 7px; border-radius: 4px; background: var(--ink); color: #111;
