@@ -60,9 +60,19 @@ purge() {
 
 echo "Purging $site/*"
 purge "$site/*"
+# An artist with a domain of its own (The Energy Hour) has its Trakks paths
+# redirected there by a Bunny edge rule, all but content-version.txt. Its
+# published pages are then checked at the bucket's website origin, which is
+# what Bunny serves for every other artist.
+check="$site"
+moved=$(curl -sS --max-time 15 -o /dev/null -w '%{redirect_url}' "$site/")
+if [[ -z "${TRAKKS_TEST_SUFFIX:-}" && -n "$moved" && "$moved" != https://trakks.org/* ]]; then
+  echo "$site/ redirects to $moved; checking pages at the origin"
+  check="https://trakks-and134-hjalmar-pilot.s3-website.fr-par.scw.cloud/$prefix/$ARTIST"
+fi
 verify_page() {
   local file=$1 route=$2
-  curl -fsS --max-time 15 -D "$tmp/headers" -o "$tmp/page" "$site/$route"
+  curl -fsS --max-time 15 -D "$tmp/headers" -o "$tmp/page" "$check/$route"
   cmp "$file" "$tmp/page"
   if [[ -z "${TRAKKS_TEST_SUFFIX:-}" ]] && grep -iEq '^x-robots-tag:.*noindex' "$tmp/headers"; then
     echo "Unexpected noindex header on $site/$route" >&2
