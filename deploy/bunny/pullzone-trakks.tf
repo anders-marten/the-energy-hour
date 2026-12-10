@@ -161,7 +161,7 @@ resource "bunnynet_pullzone_edgerule" "trakks_the_energy_hour_to_its_own_domain"
   description = "The Energy Hour to its own domain"
   enabled     = true
   match_type  = "MatchAll"
-  priority    = 0
+  priority    = 5
   pullzone    = 7108041
   triggers = [{
     match_type = "MatchAny"
@@ -175,6 +175,73 @@ resource "bunnynet_pullzone_edgerule" "trakks_the_energy_hour_to_its_own_domain"
     parameter2 = null
     patterns   = ["https://trakks.org/the-energy-hour/content-version.txt"]
     type       = "Url"
+    }, {
+    # Pages below the root are handled by the rule below, which keeps the slash.
+    match_type = "MatchNone"
+    parameter1 = null
+    parameter2 = null
+    patterns   = ["pattern:^https://trakks%.org/the%-energy%-hour/.+/$"]
+    type       = "Url"
+  }]
+}
+
+# %{Path.1-} drops the trailing slash, so pages below the root get their own
+# rules. Without a query string the slash is added back, which saves a second
+# 301 on the-energy-hour.com. %{Path.1-} also carries the query string, so a
+# page with one keeps the old target and the-energy-hour.com adds the slash.
+# "*=*" means "has a query parameter"; a Lua pattern did not match here.
+# Bunny numbers rules in the order they are saved; the priorities match that.
+resource "bunnynet_pullzone_edgerule" "trakks_the_energy_hour_pages" {
+  actions = [{
+    parameter1 = "https://the-energy-hour.com/%%{Path.1-}/"
+    parameter2 = "301"
+    parameter3 = null
+    type       = "Redirect"
+  }]
+  description = "The Energy Hour pages to its own domain"
+  enabled     = true
+  match_type  = "MatchAll"
+  priority    = 6
+  pullzone    = 7108041
+  triggers = [{
+    match_type = "MatchAny"
+    parameter1 = null
+    parameter2 = null
+    patterns   = ["pattern:^https://trakks%.org/the%-energy%-hour/.+/$"]
+    type       = "Url"
+    }, {
+    match_type = "MatchNone"
+    parameter1 = null
+    parameter2 = null
+    patterns   = ["*=*"]
+    type       = "UrlQueryString"
+  }]
+}
+
+resource "bunnynet_pullzone_edgerule" "trakks_the_energy_hour_pages_with_query" {
+  actions = [{
+    parameter1 = "https://the-energy-hour.com/%%{Path.1-}"
+    parameter2 = "301"
+    parameter3 = null
+    type       = "Redirect"
+  }]
+  description = "The Energy Hour pages with a query string to its own domain"
+  enabled     = true
+  match_type  = "MatchAll"
+  priority    = 7
+  pullzone    = 7108041
+  triggers = [{
+    match_type = "MatchAny"
+    parameter1 = null
+    parameter2 = null
+    patterns   = ["pattern:^https://trakks%.org/the%-energy%-hour/.+/$"]
+    type       = "Url"
+    }, {
+    match_type = "MatchAny"
+    parameter1 = null
+    parameter2 = null
+    patterns   = ["*=*"]
+    type       = "UrlQueryString"
   }]
 }
 
@@ -188,7 +255,7 @@ resource "bunnynet_pullzone_edgerule" "trakks_shared_trakks_canonical_slash" {
   description = "Shared Trakks canonical slash"
   enabled     = true
   match_type  = "MatchAll"
-  priority    = 0
+  priority    = 4
   pullzone    = 7108041
   triggers = [{
     match_type = "MatchAny"
