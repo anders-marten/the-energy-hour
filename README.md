@@ -337,6 +337,7 @@ Miljön `production` (bara `main`) har:
 
 - `STATS_OWNER_DATABASE_URL`: `energy_hour_owner` för migreringar. Rollen har bara rättigheter i databasen `energy_hour`.
 - `STATS_DATABASE_CA`: CA-certifikatet för `ungap-live-db`.
+- `ARTIST_PROFILE_DATABASE_URL`: `energy_hour_artist_build_reader`, som byggen och policykontrollen använder för att läsa aktiverade artister. Rollen har bara `SELECT` på `energy_hour.artist` (`admin/migrations/019_build_reader_grants.sql`). OpenTofu (`deploy/infra/build-reader.tf`) äger användaren men inte lösenordet, som bara finns i hemligheten.
 
 Båda sattes direkt från OpenTofu-staten med `python3 deploy/tofu.py output -raw <namn> | gh secret set <NAMN> --env production`. Gör om det om ägarens lösenord eller certifikatet byts.
 
