@@ -6,13 +6,14 @@
 //
 //   AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... node scripts/rebase-playlists.mjs          # dry run
 //   AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... node scripts/rebase-playlists.mjs --apply
+//   ... node scripts/rebase-playlists.mjs [--apply] the-energy-hour hjalmar funkma
 //
 // Run it while Trakks Admin's "Jobb" shows nothing in progress: media-job
 // rewrites a playlist when it publishes a track. Each file is re-read just
 // before it is written and skipped if it changed in between. It is safe to
 // run again; a second dry run should report nothing to change.
 import {
-  GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client
+  GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client
 } from "@aws-sdk/client-s3";
 
 const FROM = "https://media.the-energy-hour.com/";
@@ -20,21 +21,37 @@ const TO = "https://media.trakks.org/";
 const bucket = process.env.MEDIA_BUCKET || "the-energy-hour-media";
 const apply = process.argv.includes("--apply");
 
+// The Scaleway keys are passed explicitly so an AWS_PROFILE in the shell
+// cannot win over them. Use "<access key>@<project id>" when the key's
+// default project is not the bucket's, as the Scaleway provider does.
+if (!process.env.AWS_ACCESS_KEY_ID || !process.env.AWS_SECRET_ACCESS_KEY) {
+  throw new Error("Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY to Scaleway keys.");
+}
 const s3 = new S3Client({
   region: "fr-par",
   endpoint: "https://s3.fr-par.scw.cloud",
-  forcePathStyle: false
+  forcePathStyle: false,
+  credentials: {
+    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
+  }
 });
 
+// Playlists live at <slug>/playlist.json, plus The Energy Hour's legacy root
+// playlist.json. Listing the bucket needs rights the CLI profile may not have,
+// so the artists are named instead: pass slugs to override the default list.
+const slugs = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
+const artists = slugs.length ? slugs : ["the-energy-hour", "hjalmar", "funkma"];
 const keys = [];
-let token;
-do {
-  const page = await s3.send(new ListObjectsV2Command({ Bucket: bucket, ContinuationToken: token }));
-  for (const object of page.Contents || []) {
-    if (/^(?:[a-z0-9]+(?:-[a-z0-9]+)*\/)?playlist\.json$/.test(object.Key)) keys.push(object.Key);
+for (const key of ["playlist.json", ...artists.map((slug) => `${slug}/playlist.json`)]) {
+  try {
+    await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    keys.push(key);
+  } catch (error) {
+    if (error.$metadata?.httpStatusCode !== 404) throw error;
+    console.log(`${key}: not found`);
   }
-  token = page.IsTruncated ? page.NextContinuationToken : undefined;
-} while (token);
+}
 
 let changed = 0;
 for (const key of keys.sort()) {
