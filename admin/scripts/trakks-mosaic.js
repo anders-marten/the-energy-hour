@@ -380,6 +380,10 @@ function boot() {
 
   function tuck() {
     const tile = openTile();
+    // While the page is still being laid out (in the iOS home-screen app the
+    // viewport can briefly measure 0), nothing can be judged: the panel
+    // keeps its state instead of flashing up.
+    if (!innerHeight || (tile && !tile.getBoundingClientRect().height)) return;
     const bar = barBottom();
     const tucked = Boolean(tile) && !storyOpen && controlsOnScreen(tile.getBoundingClientRect(), bar, innerHeight);
     player.classList.toggle("tucked", tucked);
@@ -1143,6 +1147,15 @@ function boot() {
     const link = event.target.closest("a[href]");
     if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target) return;
     const url = new URL(link.href);
+    // An artist with a domain of its own (The Energy Hour) is linked there,
+    // but on Trakks it is shown in place like every other artist: in the
+    // home-screen app a link to another domain opens in a separate browser.
+    const own = artists.find((artist) => artist.href && new URL(artist.href, location.href).href === url.href);
+    if (own && url.origin !== location.origin) {
+      event.preventDefault();
+      setFilter(own.slug, true);
+      return;
+    }
     if (url.origin !== location.origin || url.search || url.hash) return;
     const slug = artistAt(url.pathname);
     if (slug === undefined) return;
@@ -1362,6 +1375,11 @@ function boot() {
     frame = requestAnimationFrame(() => { render(); tuck(); });
   }).observe(root);
   addEventListener("scroll", tuck, { passive: true });
+  // The panel starts tucked away: the open cover shows the same controls, so
+  // it only comes up if they are off screen (see tuck), and does not flash
+  // up first.
+  player.classList.add("tucked");
+  player.inert = true;
   // The page opens with the first cover unfolded and ready to play, so its
   // text and controls show what the page can do.
   const linkedId = new URLSearchParams(location.search).get("track");
