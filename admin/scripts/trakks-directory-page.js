@@ -438,7 +438,8 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   const image = shareImage || current?.tracks?.[0]?.cover || `${SITE}og-image.jpg`;
   const schema = domain ? domainSchema(current) : current ? artistSchema(current) : homeSchema(sorted);
   const hidden = (show) => (show ? "" : " hidden");
-  const cover = (track) => `<img src="${escape(track.cover)}" alt="" loading="lazy" decoding="async">`;
+  // The drawer's covers are about 40 px: the smallest WebP rendering will do.
+  const cover = (track) => `<img src="${escape(track.coverSet?.[0]?.url || track.cover)}" alt="" loading="lazy" decoding="async">`;
 
   // The drawer behind the Trakks bar: every artist with a few covers, the
   // number of tracks, the latest one and the start of their text.
