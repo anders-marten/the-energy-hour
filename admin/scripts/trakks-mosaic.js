@@ -94,6 +94,7 @@ function boot() {
     coverObserver?.unobserve(image);
     if (image.getAttribute("src")) return false;
     if (priority) image.fetchPriority = priority;
+    if (image.dataset.srcset) image.srcset = image.dataset.srcset;
     coversLoading += 1;
     let settled = false;
     const done = () => {
@@ -141,7 +142,15 @@ function boot() {
     return element;
   }
 
-  function buildTile(track, open, insets) {
+  // A cover with WebP renderings (playlist "coverSet") lets the browser take
+  // the smallest one that fills the tile at the screen's pixel density. The
+  // image covers the tile, so its side is the tile's longer side.
+  const coverSize = ({ box }) => `${Math.ceil(Math.max(box.w, box.h))}px`;
+  const srcset = (track) => (track.coverSet || []).map(({ url, width }) => `${url} ${width}w`).join(", ");
+  // Small pictures (player, back of a cover) use the smallest rendering.
+  const smallCover = (track) => track.coverSet?.[0]?.url || track.cover;
+
+  function buildTile(track, open, insets, size) {
     const article = document.createElement("article");
     article.dataset.id = track.id;
     article.style.setProperty("--accent", track.accent);
@@ -149,6 +158,10 @@ function boot() {
     image.alt = "";
     image.decoding = "async";
     image.dataset.src = track.cover;
+    if (track.coverSet?.length) {
+      image.sizes = size;
+      image.dataset.srcset = srcset(track);
+    }
     // The open cover is what the page opens on; a cover already fetched (the
     // tile was rebuilt) shows at once from the cache.
     if (open || loadedCovers.has(track.cover)) loadCover(image, open ? "high" : undefined);
@@ -220,7 +233,7 @@ function boot() {
       existing.delete(track.id);
       // Tiles are kept between renders so they glide to their new places.
       if (!node || node.classList.contains("open") !== open || node.dataset.width !== String(width)) {
-        const fresh = buildTile(track, open, tile.insets);
+        const fresh = buildTile(track, open, tile.insets, coverSize(tile));
         if (node) {
           // Start from the old place, so the new content still glides.
           fresh.style.cssText = node.style.cssText;
@@ -237,6 +250,8 @@ function boot() {
       node.className = "tile" + (big ? " big" : "") + (open ? " open" : "");
       node.style.cssText = `${tileStyle(tile)};--accent:${track.accent}` + (track.color ? `;background-color:${track.color}` : "");
       node.querySelector(".meta").style.cssText = metaPadding(tile.insets, open);
+      const image = node.querySelector(":scope > img");
+      if (image.dataset.srcset) image.sizes = coverSize(tile);
     }
     for (const node of existing.values()) {
       if (!fade) {
@@ -467,7 +482,7 @@ function boot() {
     if (!page) {
       const thumb = document.createElement("img");
       thumb.className = "back-thumb";
-      thumb.src = track.cover;
+      thumb.src = smallCover(track);
       thumb.alt = "";
       head.append(thumb);
     }
@@ -528,7 +543,7 @@ function boot() {
       button.dataset.id = other.id;
       button.setAttribute("aria-label", say(`Spela ${other.title}`, `Play ${other.title}`));
       const image = document.createElement("img");
-      image.src = other.cover;
+      image.src = smallCover(other);
       image.alt = "";
       image.loading = "lazy";
       button.append(image);
@@ -1221,7 +1236,7 @@ function boot() {
 
   // Shows the selected track: its cover unfolds and the panel takes it.
   function show(track) {
-    nowCover.src = track.cover;
+    nowCover.src = smallCover(track);
     nowLink.href = track.href;
     nowTitle.textContent = track.title;
     nowArtist.textContent = track.artist;
