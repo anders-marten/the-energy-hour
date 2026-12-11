@@ -446,3 +446,28 @@ test("normalizeTracks keeps tracks still on the old media host", () => {
   assert.deepEqual(tracks.map((t) => t.id), ["new", "old"]);
   assert.equal(tracks[1].audio, `${old}/funkma/a.m4a`);
 });
+
+test("the page opens on the latest release, preloads its cover and composes text to NFC", async () => {
+  const track = (id, artist, date, cover) => ({ id, title: `T ${id}`, artist, artistSlug: artist, href: `/${artist}/?track=${id}`,
+    page: `https://trakks.org/${artist}/tracks/${id}/`, cover: `${MEDIA}/${cover}.jpg`, audio: `${MEDIA}/${id}.m4a`, duration: 60, date, latest: false });
+  const artists = [
+    { slug: "a", name: "A", href: "/a/", bio: "Ma\u030arte\u0301n", tracks: [track("a1", "a", "2026-10-01", "ca1"), track("a2", "a", "2026-11-25", "ca2")] },
+    { slug: "b", name: "B", href: "/b/", tracks: [track("b1", "b", "2026-11-01", "cb1")] }
+  ];
+  const data = (html) => JSON.parse(html.match(/id="trakks-tracks">(.*?)<\/script>/s)[1]);
+  const preload = (html) => html.match(/<link rel="preload" href="([^"]+)" as="image" fetchpriority="high">/)?.[1];
+
+  const home = await renderDirectoryPage(artists);
+  assert.deepEqual(data(home).map((item) => item.id), ["a2", "a1", "b1"], "the newest release date comes first");
+  assert.equal(preload(home), `${MEDIA}/ca2.jpg`);
+  assert.ok(home.includes(`<link rel="preconnect" href="${MEDIA}" crossorigin>`));
+
+  const pageB = await renderDirectoryPage(artists, "b");
+  assert.equal(preload(pageB), `${MEDIA}/cb1.jpg`, "an artist page preloads its own first cover");
+  const pageA = await renderDirectoryPage(artists, "a");
+  assert.equal(preload(pageA), `${MEDIA}/ca2.jpg`);
+
+  assert.ok(!/[\u0300-\u036f]/.test(pageA), "no combining marks are left");
+  assert.ok(pageA.includes("Mårtén"));
+  assert.equal(preload(await renderDirectoryPage([])), undefined, "no tracks, no preload");
+});

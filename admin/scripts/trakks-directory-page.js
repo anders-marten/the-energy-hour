@@ -203,10 +203,10 @@ ${urls.map((url) => `  <url><loc>${escape(url)}</loc><lastmod>${today}</lastmod>
     ""
   ].join("\n");
   return {
-    "manifest.webmanifest": JSON.stringify(manifest, null, 2) + "\n",
+    "manifest.webmanifest": nfc(JSON.stringify(manifest, null, 2) + "\n"),
     "robots.txt": robots,
-    "sitemap.xml": sitemap,
-    "llms.txt": llms
+    "sitemap.xml": nfc(sitemap),
+    "llms.txt": nfc(llms)
   };
 }
 
@@ -229,6 +229,12 @@ const fontFaces = [
   ["Inter", "400 800", "inter-latin-ext.woff2", LATIN_EXT]
 ].map(([family, weight, file, range]) =>
   `@font-face { font-family: "${family}"; font-style: normal; font-weight: ${weight}; font-display: swap; src: url("/${file}") format("woff2"); unicode-range: ${range}; }`).join("\n    ");
+
+// Unicode NFC: an å typed on a Mac can arrive as "a" plus a combining ring.
+// The fonts' Latin subset does not cover the ring, so the browser fetched the
+// extended subsets as well and drew the ring in a fallback font. Composed, it
+// is one ordinary letter. Slugs are unaffected (slugify() decomposes first).
+const nfc = (text) => text.normalize("NFC");
 
 /** JSON for a <script type="application/json"> block. */
 const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
@@ -394,6 +400,12 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   // The artist drawer and lists start with whoever released last.
   const sorted = [...artists].sort((a, b) => latestDate(b).localeCompare(latestDate(a)));
   const tracks = sorted.flatMap((artist) => artist.tracks || []);
+  // The latest release (the newest release date, else the newest track of
+  // whoever released last) comes first in the page's data, and the homepage
+  // opens on it. So the build knows the first cover and can preload it.
+  const latest = tracks.reduce((best, track) => (track.date || "") > (best.date || "") ? track : best, tracks[0]);
+  const ordered = latest ? [latest, ...tracks.filter((track) => track !== latest)] : tracks;
+  const firstCover = (current ? ordered.filter((track) => current.tracks?.includes(track)) : ordered)[0]?.cover;
   // The artist card on the back of a cover.
   const artistCards = sorted.map(({ slug, name, href, tracks: own = [], ...artist }) => ({
     slug, name, href, count: own.length,
@@ -455,7 +467,7 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
         </ol>
       </section>`).join("\n      ");
 
-  return `<!doctype html>
+  return nfc(`<!doctype html>
 <html lang="${t.lang}">
 <head>
   <meta charset="utf-8">
@@ -469,7 +481,9 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   <link rel="icon" href="${icons.icon192}" sizes="192x192" type="image/png">
   <link rel="preload" href="/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="apple-touch-icon" href="${icons.apple}" sizes="180x180">
+${firstCover ? `  <link rel="preload" href="${escape(firstCover)}" as="image" fetchpriority="high">
+  <link rel="preconnect" href="${escape(new URL(firstCover).origin)}" crossorigin>
+` : ""}  <link rel="apple-touch-icon" href="${icons.apple}" sizes="180x180">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="${escape(domain ? current.name : "Trakks")}">
@@ -858,12 +872,12 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
     </div>
   </footer>
   <button class="player-peek" type="button" aria-label="${t.discover}" tabindex="-1"></button>
-  <script type="application/json" id="trakks-tracks">${scriptJson(tracks)}</script>
+  <script type="application/json" id="trakks-tracks">${scriptJson(ordered)}</script>
   <script type="application/json" id="trakks-artists">${scriptJson(artistCards)}</script>
   <script type="module">
 ${await mosaicScript()}
   </script>
 </body>
 </html>
-`;
+`);
 }

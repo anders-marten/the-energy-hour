@@ -44,9 +44,9 @@ function boot() {
 
   const now = Date.now();
   const homeOrder = weightedOrder(tracks, now);
-  // The first cover, which the page opens on, is a new release when there is one.
-  const firstNew = homeOrder.findIndex((track) => isNew(track, now));
-  if (firstNew > 0) homeOrder.unshift(...homeOrder.splice(firstNew, 1));
+  // The page opens on the latest release, which the build puts first in the
+  // data and preloads the cover of (see trakks-directory-page.js).
+  homeOrder.unshift(...homeOrder.splice(homeOrder.indexOf(tracks[0]), 1));
   // An artist's page shows their tracks newest first, as in their playlist.
   const orderFor = (slug) => (slug ? tracks.filter((track) => track.artistSlug === slug) : homeOrder);
   let filter = artists.some((artist) => artist.slug === document.body.dataset.artist) ? document.body.dataset.artist : null;

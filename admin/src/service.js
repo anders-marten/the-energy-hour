@@ -162,7 +162,7 @@ export const RELEASE_TYPES = ["Single", "EP", "Album"];
 export function validateTrackUpdate(input) {
   const result = {};
   if (input?.title !== undefined) {
-    const title = String(input.title || "").trim();
+    const title = String(input.title || "").normalize("NFC").trim();
     if (!title || title.length > 200) throw new Error("Ogiltig titel.");
     result.title = title;
     // Falls back to deriving the slug from the title. Must match
@@ -183,14 +183,14 @@ export function validateTrackUpdate(input) {
     // an explicit slug still fails loudly instead of silently renaming it.
     result.slugExplicit = Boolean(explicitSlug);
   }
-  if (input?.teaser !== undefined) result.teaser = String(input.teaser || "").trim();
-  if (input?.story !== undefined) result.story = String(input.story || "").trim();
-  if (input?.lyrics !== undefined) result.lyrics = String(input.lyrics || "").trim();
-  if (input?.credits !== undefined) result.credits = String(input.credits || "").trim();
+  if (input?.teaser !== undefined) result.teaser = String(input.teaser || "").normalize("NFC").trim();
+  if (input?.story !== undefined) result.story = String(input.story || "").normalize("NFC").trim();
+  if (input?.lyrics !== undefined) result.lyrics = String(input.lyrics || "").normalize("NFC").trim();
+  if (input?.credits !== undefined) result.credits = String(input.credits || "").normalize("NFC").trim();
   if (input?.featured !== undefined) result.featured = input.featured === true;
   if (input?.release !== undefined) {
     const raw = input.release && typeof input.release === "object" ? input.release : {};
-    const text = (value) => String(value ?? "").trim();
+    const text = (value) => String(value ?? "").normalize("NFC").trim();
     const release = {
       type: text(raw.type),
       date: text(raw.date),
