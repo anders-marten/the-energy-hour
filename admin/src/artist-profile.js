@@ -60,5 +60,6 @@ function profileText(value, limit, label) {
     throw new Error(label + " får innehålla högst " + limit + " tecken.");
   }
   if (value.includes("\0")) throw new Error(label + " innehåller ett ogiltigt tecken.");
-  return value.trim() || null;
+  // NFC, so an å typed on a Mac is one letter (see scripts/artist-media.mjs).
+  return value.normalize("NFC").trim() || null;
 }

@@ -74,6 +74,11 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       console.warn(`Skipping a track of ${artist.slug} without id, title, cover or audio (position ${index + 1}).`);
       return;
     }
+    // The cover's WebP renderings (media-job), narrowest first.
+    const coverSet = (Array.isArray(item.coverSet) ? item.coverSet : [])
+      .map((entry) => ({ url: onMedia(entry?.url), width: entry?.width }))
+      .filter(({ url, width }) => url && Number.isInteger(width) && width > 0 && width <= 4000)
+      .sort((a, b) => a.width - b.width);
     const date = typeof item.release?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.release.date)
       ? item.release.date : null;
     tracks.push({
@@ -82,6 +87,7 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       artist: artist.name,
       href: `${artist.site || artist.href}?track=${encodeURIComponent(id)}`,
       cover,
+      ...(coverSet.length ? { coverSet } : {}),
       audio,
       duration: typeof item.duration === "number" && item.duration > 0 ? Math.round(item.duration) : 0,
       teaser: typeof item.teaser === "string" ? item.teaser.trim().slice(0, 300) : "",
@@ -203,10 +209,10 @@ ${urls.map((url) => `  <url><loc>${escape(url)}</loc><lastmod>${today}</lastmod>
     ""
   ].join("\n");
   return {
-    "manifest.webmanifest": JSON.stringify(manifest, null, 2) + "\n",
+    "manifest.webmanifest": nfc(JSON.stringify(manifest, null, 2) + "\n"),
     "robots.txt": robots,
-    "sitemap.xml": sitemap,
-    "llms.txt": llms
+    "sitemap.xml": nfc(sitemap),
+    "llms.txt": nfc(llms)
   };
 }
 
@@ -229,6 +235,12 @@ const fontFaces = [
   ["Inter", "400 800", "inter-latin-ext.woff2", LATIN_EXT]
 ].map(([family, weight, file, range]) =>
   `@font-face { font-family: "${family}"; font-style: normal; font-weight: ${weight}; font-display: swap; src: url("/${file}") format("woff2"); unicode-range: ${range}; }`).join("\n    ");
+
+// Unicode NFC: an å typed on a Mac can arrive as "a" plus a combining ring.
+// The fonts' Latin subset does not cover the ring, so the browser fetched the
+// extended subsets as well and drew the ring in a fallback font. Composed, it
+// is one ordinary letter. Slugs are unaffected (slugify() decomposes first).
+const nfc = (text) => text.normalize("NFC");
 
 /** JSON for a <script type="application/json"> block. */
 const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
@@ -394,6 +406,19 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   // The artist drawer and lists start with whoever released last.
   const sorted = [...artists].sort((a, b) => latestDate(b).localeCompare(latestDate(a)));
   const tracks = sorted.flatMap((artist) => artist.tracks || []);
+  // The latest release (the newest release date, else the newest track of
+  // whoever released last) comes first in the page's data, and the homepage
+  // opens on it. So the build knows the first cover and can preload it.
+  const latest = tracks.reduce((best, track) => (track.date || "") > (best.date || "") ? track : best, tracks[0]);
+  const ordered = latest ? [latest, ...tracks.filter((track) => track !== latest)] : tracks;
+  const first = (current ? ordered.filter((track) => current.tracks?.includes(track)) : ordered)[0];
+  const firstCover = first?.cover;
+  // With WebP renderings the preload offers the same choice as the open
+  // cover's srcset; the open cover is two units of the mosaic wide (see
+  // unitsFor in src/mosaic.js), the full width on a phone.
+  const firstSrcset = first?.coverSet?.length
+    ? ` imagesrcset="${escape(first.coverSet.map(({ url, width }) => `${url} ${width}w`).join(", "))}" imagesizes="(max-width: 599px) 100vw, (max-width: 999px) 50vw, (max-width: 1599px) 34vw, 25vw"`
+    : "";
   // The artist card on the back of a cover.
   const artistCards = sorted.map(({ slug, name, href, tracks: own = [], ...artist }) => ({
     slug, name, href, count: own.length,
@@ -455,7 +480,7 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
         </ol>
       </section>`).join("\n      ");
 
-  return `<!doctype html>
+  return nfc(`<!doctype html>
 <html lang="${t.lang}">
 <head>
   <meta charset="utf-8">
@@ -469,7 +494,9 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   <link rel="icon" href="${icons.icon192}" sizes="192x192" type="image/png">
   <link rel="preload" href="/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="apple-touch-icon" href="${icons.apple}" sizes="180x180">
+${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset} as="image" fetchpriority="high">
+  <link rel="preconnect" href="${escape(new URL(firstCover).origin)}" crossorigin>
+` : ""}  <link rel="apple-touch-icon" href="${icons.apple}" sizes="180x180">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="${escape(domain ? current.name : "Trakks")}">
@@ -596,6 +623,9 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
     .artist-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 0; padding: 0; list-style: none; font-size: .8rem; }
     .artist-links a { color: var(--ink); }
     #mosaic { position: relative; overflow: hidden; transition: height .45s cubic-bezier(.2,.8,.2,1); }
+    /* Until the script has laid out the covers, the mosaic holds the screen,
+       so the catalog below does not flash up first and then jump away. */
+    #mosaic:empty { min-height: 100vh; min-height: 100svh; }
     .tile { position: absolute; overflow: hidden; background: #111; cursor: pointer;
       transition: left .45s cubic-bezier(.2,.8,.2,1), top .45s cubic-bezier(.2,.8,.2,1), width .45s cubic-bezier(.2,.8,.2,1),
         height .45s cubic-bezier(.2,.8,.2,1), clip-path .45s cubic-bezier(.2,.8,.2,1); }
@@ -605,6 +635,7 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
       background: linear-gradient(90deg, transparent, rgb(255 255 255 / 10%) 35%, rgb(255 255 255 / 38%) 50%, rgb(255 255 255 / 10%) 65%, transparent);
       mix-blend-mode: screen; }
     .tile > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .5s cubic-bezier(.2,.7,.2,1); }
+    .tile > img:not([src]) { visibility: hidden; }
     .tile::after { content: ""; position: absolute; inset: 0; pointer-events: none;
       background: linear-gradient(to top, rgb(0 0 0 / 82%) 0, rgb(0 0 0 / 35%) 34%, transparent 58%); }
     .new { position: absolute; z-index: 1; padding: 3px 7px; border-radius: 4px; background: var(--ink); color: #111;
@@ -854,12 +885,12 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
     </div>
   </footer>
   <button class="player-peek" type="button" aria-label="${t.discover}" tabindex="-1"></button>
-  <script type="application/json" id="trakks-tracks">${scriptJson(tracks)}</script>
+  <script type="application/json" id="trakks-tracks">${scriptJson(ordered)}</script>
   <script type="application/json" id="trakks-artists">${scriptJson(artistCards)}</script>
   <script type="module">
 ${await mosaicScript()}
   </script>
 </body>
 </html>
-`;
+`);
 }

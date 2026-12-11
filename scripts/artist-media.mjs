@@ -28,7 +28,9 @@ export function playlistMirrorKey(artistSlug) {
 }
 
 export async function writePlaylist(artistSlug, tracks, put) {
-  const body = JSON.stringify(tracks, null, 2) + "\n";
+  // NFC: an å typed on a Mac can arrive as "a" plus a combining ring, which
+  // the web fonts do not cover; composed, it is one ordinary letter.
+  const body = (JSON.stringify(tracks, null, 2) + "\n").normalize("NFC");
   await put(playlistKey(artistSlug), body);
   const mirror = playlistMirrorKey(artistSlug);
   if (mirror) await put(mirror, body);

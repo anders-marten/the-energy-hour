@@ -68,6 +68,18 @@ test("validates a metadata patch", () => {
   assert.equal(patch.slug, "test");
 });
 
+test("composes text to NFC and keeps the slug", () => {
+  const decomposed = "Na\u0308r fo\u0308rsta ljuset brinner";
+  const patch = validateTrackUpdate({ title: decomposed, story: "Ma\u030arte\u0301n", release: { label: "Bo\u0308rs" } });
+  assert.equal(patch.title, "När första ljuset brinner");
+  assert.equal(patch.title.length, 25);
+  assert.equal(patch.story, "Mårtén");
+  assert.equal(patch.release.label, "Börs");
+  // The URL is the same whichever way the title was typed.
+  assert.equal(patch.slug, validateTrackUpdate({ title: "När första ljuset brinner" }).slug);
+  assert.equal(patch.slug, "nar-forsta-ljuset-brinner");
+});
+
 test("rejects invalid metadata", () => {
   assert.throws(() => validateTrackUpdate({ title: "" }));
   assert.throws(() => validateTrackUpdate({ title: "Valid", slug: "bad slug" }));

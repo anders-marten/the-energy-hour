@@ -41,7 +41,9 @@ async function fetchText(url) {
 
 // The playlist and its lyrics files, exactly as the build uses them.
 async function collect() {
-  const playlistText = await fetchText(`${DATA_BASE_URL}/${PLAYLIST_PATH}`);
+  // NFC: playlists written before the admin composed its text can hold an å
+  // as "a" plus a combining ring, which the web fonts do not cover.
+  const playlistText = (await fetchText(`${DATA_BASE_URL}/${PLAYLIST_PATH}`)).normalize("NFC");
   const tracks = JSON.parse(playlistText);
   if (!Array.isArray(tracks)) throw new Error("playlist.json must contain an array.");
   const lyrics = [];
@@ -49,7 +51,7 @@ async function collect() {
     const pointer = typeof track.lyrics === "string" ? track.lyrics.trim() : "";
     if (!pointer) continue;
     const file = lyricsFilePath(pointer);
-    if (file) lyrics.push({ file, text: await fetchText(pointer) });
+    if (file) lyrics.push({ file, text: (await fetchText(pointer)).normalize("NFC") });
   }
   return { playlistText, tracks, lyrics };
 }
