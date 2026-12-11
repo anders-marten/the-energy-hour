@@ -34,6 +34,8 @@ function retargetSchema(mediaBase) {
     const property = retargeted.items.properties[key];
     if (property?.pattern) property.pattern = property.pattern.split(PRODUCTION_HOST_PATTERN).join(toPattern);
   }
+  const variantUrl = retargeted.items.properties.coverSet?.items.properties.url;
+  if (variantUrl) variantUrl.pattern = variantUrl.pattern.split(PRODUCTION_HOST_PATTERN).join(toPattern);
   return retargeted;
 }
 

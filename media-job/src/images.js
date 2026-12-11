@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { IMAGE_TARGET_WIDTH, pickCoverColor } from "./service.js";
+import { IMAGE_TARGET_WIDTH, COVER_VARIANT_WIDTHS, pickCoverColor } from "./service.js";
 
 /**
  * Normalizes an uploaded cover/thumbnail image to its defined target width
@@ -32,4 +32,21 @@ export async function coverColor(buffer) {
     .raw()
     .toBuffer({ resolveWithObject: true });
   return pickCoverColor(data, info.channels);
+}
+
+/**
+ * The cover's WebP renderings for responsive images, one per
+ * COVER_VARIANT_WIDTHS entry, never upscaled: a narrower cover gets fewer,
+ * the widest at its own width. Returns [{ width, buffer }], narrowest first.
+ */
+export async function renderCoverVariants(buffer) {
+  const { width: sourceWidth } = await sharp(buffer).metadata();
+  const widths = [...new Set(COVER_VARIANT_WIDTHS.map((width) => Math.min(width, sourceWidth)))];
+  return Promise.all(widths.map(async (width) => {
+    const { data, info } = await sharp(buffer)
+      .resize({ width, withoutEnlargement: true })
+      .webp({ quality: 78 })
+      .toBuffer({ resolveWithObject: true });
+    return { width: info.width, buffer: data };
+  }));
 }

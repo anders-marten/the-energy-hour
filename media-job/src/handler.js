@@ -9,7 +9,7 @@ import { S3Client, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from 
 import { planAudioAction, buildMediaObjectKey, durationsMatch, isMoovFirst, buildPlaylistEntry, buildEnergyCurve, encodeEnergyCurve, pickCoverColor, ProcessingError } from "./service.js";
 import { probeDurationSeconds, decodeMonoPcm, ENERGY_SAMPLE_RATE } from "./ffmpeg.js";
 import { renderNormalizedAudio } from "./loudness.js";
-import { renderImage, coverColor } from "./images.js";
+import { renderImage, renderCoverVariants, coverColor } from "./images.js";
 import { generateFallbackCover } from "./fallback-cover.js";
 import { validatePlaylistEntry } from "./playlist-validation.js";
 
@@ -203,6 +203,18 @@ async function processImage(s3, sourceBucket, targetBucket, trackId, upload, kin
   return { key, buffer: rendered.buffer };
 }
 
+// The cover's WebP renderings for the Trakks mosaic (playlist "coverSet"),
+// as stored in track.cover_variants: [{ key, width }].
+async function publishCoverVariants(s3, targetBucket, mediaId, coverBuffer) {
+  const variants = [];
+  for (const { width, buffer } of await renderCoverVariants(coverBuffer)) {
+    const key = buildMediaObjectKey(`${mediaId}-cover-${width}w`, buffer, "webp");
+    await publishIfMissing(s3, targetBucket, key, buffer, "image/webp");
+    variants.push({ key, width });
+  }
+  return variants;
+}
+
 // Covers are not mandatory for a track to become 'ready' (see
 // docs/TRACK_UPLOAD_PLAN.md step 5): a generated placeholder stands in
 // until a real cover is uploaded or GitHub issue #1 (AI-generated covers)
@@ -272,6 +284,9 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
     }
 
     const color = await coverColor(cover ? cover.buffer : await downloadObject(s3, targetBucket, track.cover_object_key));
+    // A new cover gets new variants; otherwise they stay (or the backfill
+    // makes them once the track is published).
+    const variants = cover ? await publishCoverVariants(s3, targetBucket, mediaId, cover.buffer) : null;
 
     await lockClient.query("BEGIN");
     await lockClient.query(
@@ -293,13 +308,14 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
          thumbnail_object_key = coalesce($3, thumbnail_object_key),
          energy_object_key = $5,
          cover_color = $6,
+         cover_variants = coalesce($7::jsonb, cover_variants),
          status = CASE WHEN EXISTS (
            SELECT 1 FROM energy_hour.track_upload u WHERE u.track_id = $4 AND u.state = 'validated'
          ) THEN 'uploaded' ELSE 'ready' END,
          failure_reason = NULL,
          updated_at = now()
        WHERE id = $4`,
-      [audioKey, cover?.key ?? null, thumbnail?.key ?? null, track.id, energyKey, color]
+      [audioKey, cover?.key ?? null, thumbnail?.key ?? null, track.id, energyKey, color, variants && JSON.stringify(variants)]
     );
     await lockClient.query(
       "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'process-track',$2)",
@@ -344,9 +360,9 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
   }
 }
 
-// Tracks published before the energy curve and cover colour existed (or whose
-// derivation failed) get them here, from their already published audio and
-// cover, without re-encoding anything. The row goes back to 'ready' so
+// Tracks published before the energy curve, cover colour and cover variants
+// existed (or whose derivation failed) get them here, from their already
+// published audio and cover, without re-encoding the audio. The row goes back to 'ready' so
 // publishReadyTracks rewrites its playlist entry in the same run; its
 // published_at is kept. A track that fails is skipped for a day (see the
 // 'derive-failed' audit row) instead of retried on every tick, and is never
@@ -355,11 +371,12 @@ async function findBackfillTracks(pool, limit) {
   if (limit <= 0) return [];
   const { rows } = await pool.query(
     `SELECT t.id, t.title, t.audio_object_key, t.cover_object_key, t.thumbnail_object_key,
-       t.energy_object_key, artist.slug AS artist_slug
+       t.energy_object_key, t.cover_variants, artist.slug AS artist_slug
      FROM energy_hour.track t JOIN energy_hour.artist artist ON artist.id=t.artist_id
      WHERE status = 'published'
        AND audio_object_key IS NOT NULL
-       AND (cover_color IS NULL OR energy_object_key IS NULL)
+       AND (cover_color IS NULL OR energy_object_key IS NULL
+            OR (cover_variants IS NULL AND cover_object_key IS NOT NULL))
        AND NOT EXISTS (
          SELECT 1 FROM energy_hour.admin_audit a
          WHERE a.track_id = t.id AND a.action = 'derive-failed' AND a.created_at > now() - interval '1 day'
@@ -388,11 +405,16 @@ async function backfillTrack(pool, s3, targetBucket, track) {
       energyKey = await publishEnergy(s3, targetBucket, `${track.artist_slug}/${track.id}`, audioPath);
     }
     const imageKey = track.cover_object_key || track.thumbnail_object_key;
-    const color = imageKey ? await coverColor(await downloadObject(s3, targetBucket, imageKey)) : pickCoverColor([]);
+    const image = imageKey ? await downloadObject(s3, targetBucket, imageKey) : null;
+    const color = image ? await coverColor(image) : pickCoverColor([]);
+    const variants = track.cover_object_key && !track.cover_variants
+      ? await publishCoverVariants(s3, targetBucket, `${track.artist_slug}/${track.id}`, image)
+      : null;
     await lockClient.query(
-      `UPDATE energy_hour.track SET energy_object_key=$1, cover_color=$2, status='ready', updated_at=now()
+      `UPDATE energy_hour.track SET energy_object_key=$1, cover_color=$2,
+         cover_variants=coalesce($4::jsonb, cover_variants), status='ready', updated_at=now()
        WHERE id=$3 AND status='published'`,
-      [energyKey, color, track.id]
+      [energyKey, color, track.id, variants && JSON.stringify(variants)]
     );
     await lockClient.query(
       "INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,'derive-track',$2)",

@@ -12,6 +12,19 @@
       "id": { "type": "string", "minLength": 1 },
       "slug": { "type": "string", "pattern": "^$|^[a-z0-9]+(?:-[a-z0-9]+)*$", "description": "Matches the track's /tracks/<slug>/ URL (see scripts/site-content.js's slugify()); lets src/app.js resolve that path client-side before the dedicated static page exists for a just-published track" },
       "cover": { "type": "string", "pattern": "^$|^https://media\\.(?:trakks\\.org|the-energy-hour\\.com)/(?:[a-z0-9-]+/)?[0-9A-Za-z_-]+-cover-[0-9a-f]{8}\\.(jpg|png|webp)$", "description": "Large cover image, self-hosted alongside the audio (written by scripts/upload-images.py or media-job)" },
+      "coverSet": {
+        "type": "array",
+        "description": "The cover in smaller WebP renderings for responsive images (srcset), narrowest first; never wider than the cover itself (written by media-job)",
+        "items": {
+          "type": "object",
+          "required": ["url", "width"],
+          "additionalProperties": false,
+          "properties": {
+            "url": { "type": "string", "pattern": "^https://media\\.(?:trakks\\.org|the-energy-hour\\.com)/(?:[a-z0-9-]+/)?[0-9A-Za-z_-]+-cover-[0-9]+w-[0-9a-f]{8}\\.webp$" },
+            "width": { "type": "integer", "minimum": 1, "maximum": 4000 }
+          }
+        }
+      },
       "thumbnail": { "type": "string", "pattern": "^$|^https://media\\.(?:trakks\\.org|the-energy-hour\\.com)/(?:[a-z0-9-]+/)?[0-9A-Za-z_-]+-thumbnail-[0-9a-f]{8}\\.(jpg|png|webp)$", "description": "Track-list thumbnail, self-hosted alongside the audio (written by scripts/upload-images.py or media-job)" },
       "teaser": { "type": "string", "description": "Short text shown below the title" },
       "story": { "type": "string", "description": "Discover Story tab text" },

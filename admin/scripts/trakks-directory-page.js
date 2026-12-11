@@ -74,6 +74,11 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       console.warn(`Skipping a track of ${artist.slug} without id, title, cover or audio (position ${index + 1}).`);
       return;
     }
+    // The cover's WebP renderings (media-job), narrowest first.
+    const coverSet = (Array.isArray(item.coverSet) ? item.coverSet : [])
+      .map((entry) => ({ url: onMedia(entry?.url), width: entry?.width }))
+      .filter(({ url, width }) => url && Number.isInteger(width) && width > 0 && width <= 4000)
+      .sort((a, b) => a.width - b.width);
     const date = typeof item.release?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.release.date)
       ? item.release.date : null;
     tracks.push({
@@ -82,6 +87,7 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       artist: artist.name,
       href: `${artist.site || artist.href}?track=${encodeURIComponent(id)}`,
       cover,
+      ...(coverSet.length ? { coverSet } : {}),
       audio,
       duration: typeof item.duration === "number" && item.duration > 0 ? Math.round(item.duration) : 0,
       teaser: typeof item.teaser === "string" ? item.teaser.trim().slice(0, 300) : "",
@@ -405,7 +411,14 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   // opens on it. So the build knows the first cover and can preload it.
   const latest = tracks.reduce((best, track) => (track.date || "") > (best.date || "") ? track : best, tracks[0]);
   const ordered = latest ? [latest, ...tracks.filter((track) => track !== latest)] : tracks;
-  const firstCover = (current ? ordered.filter((track) => current.tracks?.includes(track)) : ordered)[0]?.cover;
+  const first = (current ? ordered.filter((track) => current.tracks?.includes(track)) : ordered)[0];
+  const firstCover = first?.cover;
+  // With WebP renderings the preload offers the same choice as the open
+  // cover's srcset; the open cover is two units of the mosaic wide (see
+  // unitsFor in src/mosaic.js), the full width on a phone.
+  const firstSrcset = first?.coverSet?.length
+    ? ` imagesrcset="${escape(first.coverSet.map(({ url, width }) => `${url} ${width}w`).join(", "))}" imagesizes="(max-width: 599px) 100vw, (max-width: 999px) 50vw, (max-width: 1599px) 34vw, 25vw"`
+    : "";
   // The artist card on the back of a cover.
   const artistCards = sorted.map(({ slug, name, href, tracks: own = [], ...artist }) => ({
     slug, name, href, count: own.length,
@@ -481,7 +494,7 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   <link rel="icon" href="${icons.icon192}" sizes="192x192" type="image/png">
   <link rel="preload" href="/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-${firstCover ? `  <link rel="preload" href="${escape(firstCover)}" as="image" fetchpriority="high">
+${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset} as="image" fetchpriority="high">
   <link rel="preconnect" href="${escape(new URL(firstCover).origin)}" crossorigin>
 ` : ""}  <link rel="apple-touch-icon" href="${icons.apple}" sizes="180x180">
   <meta name="mobile-web-app-capable" content="yes">

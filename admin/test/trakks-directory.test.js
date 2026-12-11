@@ -471,3 +471,25 @@ test("the page opens on the latest release, preloads its cover and composes text
   assert.ok(pageA.includes("Mårtén"));
   assert.equal(preload(await renderDirectoryPage([])), undefined, "no tracks, no preload");
 });
+
+test("cover variants reach the page as a srcset, and the preload offers the same choice", async () => {
+  const entry = (id, coverSet) => ({ id, title: id, cover: `${MEDIA}/${id}-cover-aaaa1111.jpg`, audio: `${MEDIA}/${id}.m4a`, coverSet,
+    release: { date: "2026-11-20" } });
+  const [withSet, without] = normalizeTracks([
+    entry("v1", [
+      { url: `${MEDIA}/v1-cover-800w-bbbb2222.webp`, width: 800 },
+      { url: "https://elsewhere.example/v1-cover-400w-cccc3333.webp", width: 400 },
+      { url: `${MEDIA}/v1-cover-400w-dddd4444.webp`, width: 400 },
+      { url: `${MEDIA}/v1-cover-0w-eeee5555.webp`, width: 0 }
+    ]),
+    entry("v2")
+  ], { slug: "a", name: "A", href: "/a/" }, MEDIA);
+  assert.deepEqual(withSet.coverSet, [
+    { url: `${MEDIA}/v1-cover-400w-dddd4444.webp`, width: 400 },
+    { url: `${MEDIA}/v1-cover-800w-bbbb2222.webp`, width: 800 }
+  ], "only well-formed variants on the media host, narrowest first");
+  assert.equal("coverSet" in without, false);
+
+  const html = await renderDirectoryPage([{ slug: "a", name: "A", href: "/a/", tracks: [{ ...withSet, artistSlug: "a", page: "https://trakks.org/a/" }] }]);
+  assert.match(html, new RegExp(`<link rel="preload" href="${MEDIA}/v1-cover-aaaa1111.jpg" imagesrcset="${MEDIA}/v1-cover-400w-dddd4444.webp 400w, ${MEDIA}/v1-cover-800w-bbbb2222.webp 800w" imagesizes="[^"]+" as="image" fetchpriority="high">`));
+});

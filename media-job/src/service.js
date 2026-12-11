@@ -15,6 +15,12 @@ export const IMAGE_TARGET_WIDTH = {
   thumbnail: 300
 };
 
+// The cover in smaller WebP renderings for the Trakks mosaic (playlist
+// "coverSet"). The browser takes the smallest that covers the tile at the
+// screen's pixel density: a phone tile (about 205 CSS px) needs 480 at 2x and
+// 720 at 3x, the open cover (a phone's full width) 720–1080.
+export const COVER_VARIANT_WIDTHS = [480, 720, 1080];
+
 export class ProcessingError extends Error {}
 
 /**
@@ -174,6 +180,13 @@ export function isMoovFirst(buffer) {
   return moovIndex !== -1 && (mdatIndex === -1 || moovIndex < mdatIndex);
 }
 
+// Only for a cover that has its variants: { coverSet: [{ url, width }] },
+// narrowest first.
+function coverSet(variants, mediaUrl) {
+  if (!Array.isArray(variants) || !variants.length) return {};
+  return { coverSet: [...variants].sort((a, b) => a.width - b.width).map(({ key, width }) => ({ url: mediaUrl(key), width })) };
+}
+
 function orUndefined(value) {
   return value ? value : undefined;
 }
@@ -191,6 +204,7 @@ export function buildPlaylistEntry(row, mediaBase, lyricsUrl = "") {
     id: row.id,
     slug: row.slug,
     cover: mediaUrl(row.cover_object_key),
+    ...coverSet(row.cover_variants, mediaUrl),
     thumbnail: mediaUrl(row.thumbnail_object_key),
     teaser: row.teaser || "",
     story: row.story || "",
