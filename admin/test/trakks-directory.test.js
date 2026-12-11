@@ -491,5 +491,6 @@ test("cover variants reach the page as a srcset, and the preload offers the same
   assert.equal("coverSet" in without, false);
 
   const html = await renderDirectoryPage([{ slug: "a", name: "A", href: "/a/", tracks: [{ ...withSet, artistSlug: "a", page: "https://trakks.org/a/" }] }]);
+  assert.ok(html.includes(`<span class="stack"><img src="${MEDIA}/v1-cover-400w-dddd4444.webp"`), "the drawer uses the smallest rendering");
   assert.match(html, new RegExp(`<link rel="preload" href="${MEDIA}/v1-cover-aaaa1111.jpg" imagesrcset="${MEDIA}/v1-cover-400w-dddd4444.webp 400w, ${MEDIA}/v1-cover-800w-bbbb2222.webp 800w" imagesizes="[^"]+" as="image" fetchpriority="high">`));
 });
