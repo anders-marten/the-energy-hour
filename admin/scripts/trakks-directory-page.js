@@ -438,7 +438,8 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   const image = shareImage || current?.tracks?.[0]?.cover || `${SITE}og-image.jpg`;
   const schema = domain ? domainSchema(current) : current ? artistSchema(current) : homeSchema(sorted);
   const hidden = (show) => (show ? "" : " hidden");
-  const cover = (track) => `<img src="${escape(track.cover)}" alt="" loading="lazy" decoding="async">`;
+  // The drawer's covers are about 40 px: the smallest WebP rendering will do.
+  const cover = (track) => `<img src="${escape(track.coverSet?.[0]?.url || track.cover)}" alt="" loading="lazy" decoding="async">`;
 
   // The drawer behind the Trakks bar: every artist with a few covers, the
   // number of tracks, the latest one and the start of their text.
@@ -500,7 +501,7 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="${escape(domain ? current.name : "Trakks")}">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta property="og:type" content="${current ? "profile" : "website"}">
   <meta property="og:site_name" content="${escape(domain ? current.name : "Trakks")}">
   <meta property="og:locale" content="${t.locale}">
