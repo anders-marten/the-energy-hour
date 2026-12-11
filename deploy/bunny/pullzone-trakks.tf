@@ -43,6 +43,13 @@ resource "bunnynet_pullzone_hostname" "trakks_trakks_org" {
   tls_enabled = true
 }
 
+# cache_expiration_time: Bunny keeps every file for a week, whatever the
+# origin's Cache-Control says. Everything this zone serves is static and published by the deploy
+# (publish-artist.sh, publish-trakks-directory), which purges each changed
+# URL and then checks the new bytes through Bunny, so a publication still
+# shows at once. Browsers keep the origin's own Cache-Control (-1): 60 s
+# for pages, a year for hashed assets. Error responses are not cached.
+# A file put in the bucket by hand shows only after a purge.
 resource "bunnynet_pullzone" "trakks" {
   add_canonical_header                  = false
   allow_referers                        = []
@@ -54,7 +61,7 @@ resource "bunnynet_pullzone" "trakks" {
   cache_chunked                         = false
   cache_enabled                         = false
   cache_errors                          = false
-  cache_expiration_time                 = -1
+  cache_expiration_time                 = 604800
   cache_expiration_time_browser         = -1
   cache_stale                           = []
   cache_vary                            = ["hostname"]
