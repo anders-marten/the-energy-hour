@@ -501,7 +501,7 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="${escape(domain ? current.name : "Trakks")}">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta property="og:type" content="${current ? "profile" : "website"}">
   <meta property="og:site_name" content="${escape(domain ? current.name : "Trakks")}">
   <meta property="og:locale" content="${t.locale}">
