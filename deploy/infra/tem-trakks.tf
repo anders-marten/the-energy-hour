@@ -1,19 +1,18 @@
 # mail.trakks.org as a Transactional Email (TEM) sending domain, so the
-# admin's sign-in codes and invitations come from a Trakks address with
-# strict DMARC instead of the shared mail.photo.ungap.net.
+# admin's sign-in codes and invitations, and media-job's mail, come from a
+# Trakks address with strict DMARC instead of the shared
+# mail.photo.ungap.net.
 #
-# Off by default: turning it on creates the TEM domain and its DNS records
-# in the trakks.org zone and waits for TEM to validate them. Switching the
-# sender (admin_tem_from = "noreply@mail.trakks.org") is a separate,
-# later change, once the domain is validated; until then mail keeps going
-# out from the current address. Once applied, make the flag's default true
-# (as with enable_trakks_admin_dns), so a later apply without it does not
-# remove the domain.
+# Live since 2026-12-12: the domain is validated and admin_tem_from
+# (variables.tf) defaults to noreply@mail.trakks.org. The flag defaults to
+# true, like enable_trakks_admin_dns, so an apply without it keeps the
+# domain; turning it off removes the domain and its DNS records, so only do
+# it in a reviewed change, after switching the sender away first.
 
 variable "enable_trakks_mail_domain" {
   description = "Create mail.trakks.org as a TEM sending domain, with SPF, DKIM, MX and DMARC records in the trakks.org zone."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "trakks_mail_dmarc_policy" {
