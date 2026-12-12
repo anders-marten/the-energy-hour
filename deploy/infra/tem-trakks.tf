@@ -2,18 +2,14 @@
 # admin's sign-in codes and invitations come from a Trakks address with
 # strict DMARC instead of the shared mail.photo.ungap.net.
 #
-# Off by default: turning it on creates the TEM domain and its DNS records
-# in the trakks.org zone and waits for TEM to validate them. Switching the
-# sender (admin_tem_from = "noreply@mail.trakks.org") is a separate,
-# later change, once the domain is validated; until then mail keeps going
-# out from the current address. Once applied, make the flag's default true
-# (as with enable_trakks_admin_dns), so a later apply without it does not
-# remove the domain.
+# Keep the validated domain and its DNS records enabled by default so
+# routine applies preserve them. The sender is configured separately
+# through admin_tem_from.
 
 variable "enable_trakks_mail_domain" {
   description = "Create mail.trakks.org as a TEM sending domain, with SPF, DKIM, MX and DMARC records in the trakks.org zone."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "trakks_mail_dmarc_policy" {
