@@ -51,9 +51,12 @@ variable "admin_tem_secret_key" {
   default   = ""
 }
 
+# The admin's and media-job's sender: mail.trakks.org, a TEM domain
+# managed in tem-trakks.tf. Keep it out of the var-file, so production
+# cannot drift back to an older sender.
 variable "admin_tem_from" {
   type    = string
-  default = "noreply@mail.the-energy-hour.com"
+  default = "noreply@mail.trakks.org"
 }
 
 variable "teh_playlist_mode" {
