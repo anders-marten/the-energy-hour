@@ -149,6 +149,8 @@ function recordingSchema(track, slug, lyricsText) {
 // video's own schema needs (artist.json "videos", keyed by video ID). A
 // track without a YouTube link has no video; one without an entry in
 // "videos" gets the embed but no VideoObject, which Google requires a date for.
+// The upload date must be a full time with a timezone (as YouTube gives it,
+// e.g. 2026-11-25T05:40:56-08:00); Search Console flags a bare date.
 function youtubeId(link) {
   try {
     const url = new URL(link);
@@ -175,7 +177,7 @@ function trackVideo(track) {
     id,
     watch: `https://www.youtube.com/watch?v=${id}`,
     embed: `https://www.youtube-nocookie.com/embed/${id}`,
-    uploadDate: /^\d{4}-\d{2}-\d{2}$/.test(meta.uploadDate || "") ? meta.uploadDate : null,
+    uploadDate: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/.test(meta.uploadDate || "") ? meta.uploadDate : null,
     duration: minutesDuration(meta.duration)
   };
 }
