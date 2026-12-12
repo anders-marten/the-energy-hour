@@ -43,10 +43,22 @@ and applied after a plan.
 
 ## Caching on trakks.org
 
-Zone 7108041 keeps every file for a week (`cache_expiration_time = 604800`)
-and passes the origin's `Cache-Control` on to browsers. The deploy purges each
-URL it publishes and verifies it through Bunny afterwards, so a publication
-is live at once. Anything put in the bucket another way needs a purge:
+Zone 7108041 keeps every file for a week (`cache_expiration_time = 604800`).
+The deploy purges each URL it publishes and verifies it through Bunny
+afterwards, so a publication is live at once at the edge.
+
+Browsers are a separate matter. `cache_expiration_time_browser = -1` does not
+pass the origin's `Cache-Control` on: Bunny sends its own week
+(`public, max-age=604800`), and a purge cannot reach a browser. The edge rule
+`trakks_pages_browser_cache` therefore sets a 60 s browser cache on pages (the
+homepage, artist pages and track pages); hashed assets, fonts and icons keep
+the week. Check it with:
+
+```bash
+curl -sI https://trakks.org/funkma/ | grep -i cache-control   # max-age=60
+```
+
+Anything put in the bucket another way than the deploy needs a purge:
 
 ```bash
 printf 'AccessKey: %s\n' "$BUNNYNET_API_KEY" | curl -fsS --header @- --request POST --get \

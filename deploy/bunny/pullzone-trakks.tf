@@ -47,9 +47,17 @@ resource "bunnynet_pullzone_hostname" "trakks_trakks_org" {
 # origin's Cache-Control says. Everything this zone serves is static and published by the deploy
 # (publish-artist.sh, publish-trakks-directory), which purges each changed
 # URL and then checks the new bytes through Bunny, so a publication still
-# shows at once. Browsers keep the origin's own Cache-Control (-1): 60 s
-# for pages, a year for hashed assets. Error responses are not cached.
-# A file put in the bucket by hand shows only after a purge.
+# shows at once. Error responses are not cached. A file put in the bucket
+# by hand shows only after a purge.
+#
+# cache_expiration_time_browser = -1 does not pass the origin's
+# Cache-Control on: Bunny sends browsers its own week instead
+# ("public, max-age=604800", seen on 2026-12-12 while the bucket said
+# max-age=60). A purge cannot reach a browser, so the Trakks home-screen app
+# kept showing a page without newly published tracks. Pages therefore get a
+# 60 s browser cache from the edge rule below; hashed assets, fonts and icons
+# keep the week, which is safe because their URLs change with their content
+# or they rarely change.
 resource "bunnynet_pullzone" "trakks" {
   add_canonical_header                  = false
   allow_referers                        = []
@@ -323,6 +331,33 @@ resource "bunnynet_pullzone_edgerule" "trakks_funkma_production_published_funkma
     parameter1 = null
     parameter2 = null
     patterns   = ["https://trakks.org/funkma/*"]
+    type       = "Url"
+  }]
+}
+
+# Pages (the homepage, each artist's page and track pages, all of them
+# directories or .html files) may be kept by browsers for 60 s only, the
+# same as the Cache-Control the deploy writes on them. See the comment on
+# the pull zone for why the zone's own browser setting cannot do this.
+# Wildcards, not Lua patterns: they are simpler and match these URLs. The
+# ?* forms cover links with a query string, such as /?track=<id> from admin.
+resource "bunnynet_pullzone_edgerule" "trakks_pages_browser_cache" {
+  actions = [{
+    parameter1 = "60"
+    parameter2 = null
+    parameter3 = null
+    type       = "OverrideBrowserCacheTime"
+  }]
+  description = "Pages: 60 s browser cache"
+  enabled     = true
+  match_type  = "MatchAll"
+  priority    = 8
+  pullzone    = 7108041
+  triggers = [{
+    match_type = "MatchAny"
+    parameter1 = null
+    parameter2 = null
+    patterns   = ["https://trakks.org/", "https://trakks.org/?*", "https://trakks.org/*/", "https://trakks.org/*/?*", "https://trakks.org/*.html"]
     type       = "Url"
   }]
 }
