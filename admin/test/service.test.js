@@ -340,7 +340,7 @@ test("track page embeds the track's YouTube video and describes it for search en
   const schema = JSON.parse(html.match(/<script id="music-schema" type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
   const video = schema["@graph"].find((node) => node["@type"] === "MusicRecording").video;
   assert.equal(video["@type"], "VideoObject");
-  assert.equal(video.uploadDate, "2026-11-25");
+  assert.equal(video.uploadDate, "2026-11-25T05:40:56-08:00");
   assert.equal(video.duration, "PT4M6S");
   assert.equal(video.embedUrl, "https://www.youtube-nocookie.com/embed/u0vsSjT3Gw4");
   assert.match(html, /<h2>More tracks<\/h2>[\s\S]*href="https:\/\/the-energy-hour\.com\/tracks\/all-in\/">All In</);
