@@ -1,8 +1,5 @@
-// The sign-in code email. It follows the shape mail clients recognise as a
-// one-time code (Gmail's "copy code" card, for one): "verification code" in
-// the subject, and a line ending in "Your verification code is:" right
-// before the code, which stands alone in its own block. The code is kept out
-// of the subject so it does not show on a lock screen.
+// Keep the six digits together in a dedicated block so mail clients can
+// extract them. Omit the code from the subject to limit lock-screen exposure.
 export function buildSignInEmail(code) {
   if (typeof code !== "string" || !/^\d{6}$/.test(code)) throw new TypeError("Expected a six-digit sign-in code");
 
@@ -32,7 +29,9 @@ export function buildSignInEmail(code) {
 <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#3d3842">${intro}</p>
 <p style="margin:0 0 12px;font-size:17px;line-height:1.4;font-weight:600">${lead}</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-<tr><td style="background:#faf6f0;border-left:3px solid #ffa733;border-radius:8px;padding:12px 16px;color:#1b1820;font-family:Consolas,Menlo,monospace;font-size:30px;font-weight:700;letter-spacing:4px">${code}</td></tr>
+<tr><td style="background:#faf6f0;border-left:3px solid #ffa733;border-radius:8px;padding:12px 16px;text-align:left;">
+<div style="font-size:32px;font-weight:bold;font-family:monospace;margin:0;color:#000000;">${code}</div>
+</td></tr>
 </table>
 <p style="margin:16px 0 0;font-size:15px;line-height:1.5;color:#3d3842">${expiry}</p>
 </td></tr>
