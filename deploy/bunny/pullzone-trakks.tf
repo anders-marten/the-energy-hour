@@ -339,8 +339,10 @@ resource "bunnynet_pullzone_edgerule" "trakks_funkma_production_published_funkma
 # directories or .html files) may be kept by browsers for 60 s only, the
 # same as the Cache-Control the deploy writes on them. See the comment on
 # the pull zone for why the zone's own browser setting cannot do this.
-# Wildcards, not Lua patterns: they are simpler and match these URLs. The
-# ?* forms cover links with a query string, such as /?track=<id> from admin.
+# Wildcards, not Lua patterns: they are simpler and match these URLs. In
+# Bunny's wildcards "?" is any one character, not a literal "?": the forms
+# "/?*" and "/*/?*" that were here at first matched every file on the zone
+# (icons, fonts, hashed assets), so they were removed.
 resource "bunnynet_pullzone_edgerule" "trakks_pages_browser_cache" {
   actions = [{
     parameter1 = "60"
@@ -357,7 +359,7 @@ resource "bunnynet_pullzone_edgerule" "trakks_pages_browser_cache" {
     match_type = "MatchAny"
     parameter1 = null
     parameter2 = null
-    patterns   = ["https://trakks.org/", "https://trakks.org/?*", "https://trakks.org/*/", "https://trakks.org/*/?*", "https://trakks.org/*.html"]
+    patterns   = ["https://trakks.org/", "https://trakks.org/*/", "https://trakks.org/*.html"]
     type       = "Url"
   }]
 }
