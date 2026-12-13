@@ -28,6 +28,19 @@ const WAVE_GAP = 2;
 const english = typeof document !== "undefined" && document.documentElement.lang === "en";
 const say = (sv, en) => (english ? en : sv);
 
+// The share icon (a box with an arrow out of it) for the track index.
+const SHARE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+/**
+ * How a track's link is shared from the track index: a phone or tablet
+ * (a coarse pointer) with the Web Share API opens its share sheet, where
+ * "Copy" is one of the choices; elsewhere the link goes to the clipboard
+ * and a notice says so.
+ */
+export function shareMode({ coarsePointer, canShare }) {
+  return coarsePointer && canShare ? "share" : "copy";
+}
+
 export function formatTime(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const whole = Math.floor(seconds);
@@ -1388,4 +1401,80 @@ function boot() {
   if (linkedTrack) requestAnimationFrame(reveal);
 }
 
-if (typeof document !== "undefined") boot();
+// The track index ("Spår med länkar till låtarnas egna sidor") gets a share
+// button after each track's link. It is added here rather than in the
+// static HTML, so the index stays a plain list without JavaScript and for
+// search engines.
+function enhanceCatalog() {
+  const links = document.querySelectorAll(".catalog li > a[href]");
+  if (!links.length) return;
+  const mode = shareMode({
+    coarsePointer: matchMedia("(pointer: coarse)").matches,
+    canShare: typeof navigator.share === "function"
+  });
+  const notice = document.createElement("div");
+  notice.className = "share-notice";
+  notice.setAttribute("role", "status");
+  notice.setAttribute("aria-live", "polite");
+  document.body.append(notice);
+  let hideTimer = 0;
+  const notify = (text, linkUrl) => {
+    notice.textContent = text;
+    if (linkUrl) {
+      const shown = document.createElement("span");
+      shown.className = "share-notice-url";
+      shown.textContent = linkUrl;
+      notice.append(shown);
+    }
+    notice.classList.add("is-shown");
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => notice.classList.remove("is-shown"), linkUrl ? 6000 : 2500);
+  };
+  const copy = async (url) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      return true;
+    } catch {
+      // Older browsers, or a denied clipboard: the selection route.
+      const field = Object.assign(document.createElement("textarea"), { value: url, readOnly: true });
+      field.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+      document.body.append(field);
+      field.select();
+      let copied = false;
+      try { copied = document.execCommand("copy"); } catch { copied = false; }
+      field.remove();
+      return copied;
+    }
+  };
+  for (const link of links) {
+    const title = link.textContent.trim();
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "share-track";
+    button.innerHTML = SHARE_ICON;
+    button.setAttribute("aria-label", mode === "share"
+      ? say(`Dela ${title}`, `Share ${title}`)
+      : say(`Kopiera länk till ${title}`, `Copy link to ${title}`));
+    button.title = mode === "share" ? say("Dela", "Share") : say("Kopiera länk", "Copy link");
+    button.addEventListener("click", async () => {
+      const url = link.href;
+      if (mode === "share") {
+        try {
+          await navigator.share({ title, url });
+          return;
+        } catch (error) {
+          if (error?.name === "AbortError") return;
+          // Share sheet unavailable after all: copy instead.
+        }
+      }
+      if (await copy(url)) notify(say("Länken är kopierad", "Link copied"));
+      else notify(say("Kunde inte kopiera länken:", "Couldn't copy the link:"), url);
+    });
+    link.after(button);
+  }
+}
+
+if (typeof document !== "undefined") {
+  boot();
+  enhanceCatalog();
+}
