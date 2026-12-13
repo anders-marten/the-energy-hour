@@ -574,6 +574,7 @@
             <progress id="cover-progress" value="0" max="100" hidden></progress>
           </div>
           <img id="cover-preview" class="cover-preview" alt="Omslag" hidden>
+          <p class="hint" id="cover-pending" hidden></p>
           <p class="hint" id="cover-locked" hidden>Ett nytt omslag ersätter det nuvarande i appen och på trakks.org när det har bearbetats, oftast inom några minuter.</p>
           <p class="hint">Fälten sparas när du lämnar dem.</p>
         </div>
@@ -805,6 +806,7 @@
     const coverProgress = $("#cover-progress");
     const coverPreview = $("#cover-preview");
     const coverLocked = $("#cover-locked");
+    const coverPendingHint = $("#cover-pending");
 
     const lyricsInput = $("#lyrics");
     const lyricsFileButton = $("#lyrics-file-button");
@@ -1784,6 +1786,22 @@
       return key ? `${MEDIA_BASE}/${key}` : "";
     }
 
+    // A cover still under uploads/ is not on the media CDN yet (media-job
+    // only processes published tracks): the API sends a presigned preview
+    // URL for it instead, or the editor keeps the picked file's blob URL.
+    function coverPending(track) {
+      const key = track?.cover_object_key;
+      return key === "uploaded" || (typeof key === "string" && key.startsWith("uploads/"));
+    }
+    function coverUrl(track) {
+      if (track?.cover_preview_url) return track.cover_preview_url;
+      if (coverPending(track)) return "";
+      return mediaUrl(track?.cover_object_key);
+    }
+    function thumbUrl(track) {
+      return track?.thumbnail_object_key ? mediaUrl(track.thumbnail_object_key) : coverUrl(track);
+    }
+
     function formatDate(value) {
       if (!value) return "";
       const date = new Date(value);
@@ -1880,7 +1898,7 @@
         thumb.className = "thumb";
         thumb.alt = "";
         thumb.loading = "lazy";
-        showImage(thumb, mediaUrl(track.thumbnail_object_key || track.cover_object_key));
+        showImage(thumb, thumbUrl(track));
 
         const main = document.createElement("div");
         main.style.minWidth = "0";
@@ -1992,6 +2010,17 @@
 
     // Overview checklist, the dots on the tabs, and the header - all from
     // currentTrack, so they follow every save.
+    // Says why a cover that is uploaded may not be everywhere yet.
+    function renderCoverPending() {
+      const pending = Boolean(currentTrack) && coverPending(currentTrack);
+      coverPendingHint.hidden = !pending;
+      if (pending) {
+        coverPendingHint.textContent = currentTrack.submitted_at
+          ? "Omslaget är uppladdat och bearbetas. Det syns i appen och på trakks.org inom några minuter."
+          : "Omslaget är uppladdat. Det bearbetas och syns i appen och på trakks.org när låten publiceras.";
+      }
+    }
+
     function refreshEditor() {
       if (!currentTrack) return;
       const state = completeness(currentTrack, { audio: audioValidated });
@@ -2013,7 +2042,8 @@
       headTitle.textContent = currentTrack.title || "Ny låt";
       headStatus.className = `badge ${status.kind}`;
       headStatus.textContent = status.label;
-      showImage(headCover, mediaUrl(currentTrack.cover_object_key || currentTrack.thumbnail_object_key));
+      showImage(headCover, coverUrl(currentTrack) || (currentTrack.thumbnail_object_key ? mediaUrl(currentTrack.thumbnail_object_key) : ""));
+      renderCoverPending();
       headArtist.textContent = selectedArtist.name;
       const siteUrl = selectedArtist.site_url;
       seeLinks.hidden = !currentTrack.submitted_at || !siteUrl;
@@ -2101,9 +2131,10 @@
       audioDropLabel.textContent = AUDIO_DROP_DEFAULT;
       coverDropLabel.textContent = COVER_DROP_DEFAULT;
 
-      if (track.cover_object_key) {
+      const previewUrl = coverUrl(track);
+      if (previewUrl) {
         coverPreview.onerror = () => { coverPreview.hidden = true; };
-        coverPreview.src = mediaUrl(track.cover_object_key);
+        coverPreview.src = previewUrl;
         coverPreview.hidden = false;
       } else {
         coverPreview.hidden = true;
@@ -2151,6 +2182,7 @@
       coverFileInput.value = "";
       coverProgress.hidden = true;
       coverPreview.hidden = true;
+      coverPendingHint.hidden = true;
       // Looked up here: resetForm can run before the replacement consts below exist.
       $("#replace-audio-label").textContent = "Släpp en ny ljudfil här, eller klicka för att välja en";
       $("#replace-audio-progress").hidden = true;
@@ -2309,9 +2341,11 @@
         setGlobalState("Laddar upp omslag…");
         await uploadAndValidate("cover", file, coverProgress);
         coverDropLabel.textContent = `Omslag uppladdat: ${file.name}`;
-        // Marks the cover as present for the overview; the real key comes
-        // with the next list load.
+        // Marks the cover as present for the overview; the real key (and a
+        // presigned preview URL while it is unprocessed) comes with the next
+        // list load. Until then the picked file itself is the preview.
         currentTrack.cover_object_key = currentTrack.cover_object_key || "uploaded";
+        if (coverPending(currentTrack)) currentTrack.cover_preview_url = coverPreview.src;
         if (selectedTrackPublished) {
           markReplacementQueued("Det nya omslaget är uppladdat och bearbetas.");
         } else {

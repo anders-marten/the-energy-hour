@@ -70,7 +70,9 @@ export function securityHeaders({ adminOrigin, s3Endpoint, mediaOrigin = MEDIA_O
     "default-src 'self'",
     "script-src 'self' 'unsafe-inline'",
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' blob: data: ${mediaOrigin}`,
+    // Covers that media-job has not processed yet are shown from the
+    // private upload bucket through a presigned URL (see coverPreviewKey).
+    `img-src 'self' blob: data: ${mediaOrigin}${s3Origin ? ` ${s3Origin}` : ""}`,
     `media-src 'self' blob: ${mediaOrigin}`,
     `connect-src 'self'${s3Origin ? ` ${s3Origin}` : ""}`,
     "object-src 'none'",
@@ -89,6 +91,18 @@ export function securityHeaders({ adminOrigin, s3Endpoint, mediaOrigin = MEDIA_O
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "X-Robots-Tag": "noindex, nofollow"
   };
+}
+
+/**
+ * A track's cover key while it still points at the raw upload: media-job
+ * only processes published tracks, so a draft's cover stays under uploads/
+ * and a just-published one does until the next media-job run. That bucket
+ * is private and not served by the media CDN, so the admin needs a
+ * presigned URL to show it. Returns null once the cover is published media.
+ */
+export function coverPreviewKey(track) {
+  const key = track?.cover_object_key;
+  return typeof key === "string" && key.startsWith("uploads/") ? key : null;
 }
 
 export function constantTimeEqual(a, b) {

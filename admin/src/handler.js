@@ -6,7 +6,8 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   MAX_BODY_BYTES, createSession, verifySession, sessionIssuedAt, validateTrackUpdate, randomChallengeCode, challengeHash,
   ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer,
-  securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES, artistPublication, artistDeletionRefusal
+  securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES, artistPublication, artistDeletionRefusal,
+  coverPreviewKey
 } from "./service.js";
 import { verifyPassphrase, hashPassphrase } from "./passphrase.js";
 import { validateArtistProfile } from "./artist-profile.js";
@@ -582,6 +583,7 @@ async function listArtists(user, workspace) {
       coalesce((SELECT array_agg(k) FROM (
         SELECT coalesce(t.thumbnail_object_key, t.cover_object_key) AS k FROM energy_hour.track t
         WHERE t.artist_id=a.id AND t.submitted_at IS NOT NULL AND coalesce(t.thumbnail_object_key, t.cover_object_key) IS NOT NULL
+          AND coalesce(t.thumbnail_object_key, t.cover_object_key) NOT LIKE 'uploads/%'
         ORDER BY t.submitted_at DESC LIMIT 3) newest), '{}') AS covers
     FROM energy_hour.artist a WHERE a.id = ANY($1::uuid[])`, [artists.map((artist) => artist.id)]);
   const byId = new Map(stats.map((row) => [row.id, row]));
@@ -790,6 +792,9 @@ async function createArtist(workspace, profile, fields) {
   }
 }
 
+// Long enough for an editing session; the list is reloaded far more often.
+const COVER_PREVIEW_SECONDS = 60 * 60;
+
 async function listTracks(artist) {
   const { rows } = await getPool().query(`
     SELECT t.*, a.slug AS artist_slug,
@@ -810,6 +815,16 @@ async function listTracks(artist) {
   const playlist = await fetchCurrentPlaylist(bucket, playlistKey(artist.slug)).catch(() => []);
   const positions = new Map(playlist.map((entry, index) => [entry.id, index]));
   for (const row of rows) row.playlist_position = positions.get(row.id) ?? null;
+  // A cover media-job has not processed yet lives in the private upload
+  // bucket; a short-lived presigned URL lets the admin show it anyway.
+  await Promise.all(rows.map(async (row) => {
+    const key = coverPreviewKey(row);
+    if (!key) return;
+    row.cover_preview_url = await getSignedUrl(getS3(), new GetObjectCommand({
+      Bucket: required("ADMIN_UPLOAD_BUCKET"),
+      Key: key
+    }), { expiresIn: COVER_PREVIEW_SECONDS }).catch(() => null);
+  }));
   return json(200, { tracks: rows });
 }
 
