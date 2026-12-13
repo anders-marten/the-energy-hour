@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import {
   validateTrackUpdate, createSession, verifySession, randomChallengeCode, challengeHash, constantTimeEqual,
   sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer, assertValidUtf8Text, ValidationError,
-  securityHeaders, loginThrottled, LOGIN_FAILURE_LIMIT
+  securityHeaders, loginThrottled, LOGIN_FAILURE_LIMIT, coverPreviewKey
 } from "../src/service.js";
 
 function makeWavBuffer(durationSeconds, sampleRate = 8000) {
@@ -303,6 +303,23 @@ test("securityHeaders pins CORS to the admin origin and locks down framing and i
   assert.match(csp, /img-src [^;]*https:\/\/media\.the-energy-hour\.com/);
   assert.match(csp, /img-src [^;]*https:\/\/media\.trakks\.org/);
   assert.match(csp, /media-src [^;]*https:\/\/media\.trakks\.org/);
+  // Unprocessed covers are previewed from the upload bucket via presigned GET.
+  assert.match(csp, /img-src [^;]*https:\/\/s3\.fr-par\.scw\.cloud/);
+  assert.doesNotMatch(csp, /media-src [^;]*s3\.fr-par/);
+});
+
+test("securityHeaders leaves img-src to the media origins without an S3 endpoint", () => {
+  const csp = securityHeaders({ adminOrigin: "https://admin.example.com" })["Content-Security-Policy"];
+  assert.match(csp, /img-src 'self' blob: data: https:\/\/media\.trakks\.org https:\/\/media\.the-energy-hour\.com;/);
+});
+
+test("coverPreviewKey only returns covers that are still raw uploads", () => {
+  assert.equal(coverPreviewKey({ cover_object_key: "uploads/t1/u1.jpg" }), "uploads/t1/u1.jpg");
+  assert.equal(coverPreviewKey({ cover_object_key: "funkma/t1-cover-abc.jpg" }), null);
+  assert.equal(coverPreviewKey({ cover_object_key: "2078448168-cover-67283cf8.jpg" }), null);
+  assert.equal(coverPreviewKey({ cover_object_key: null }), null);
+  assert.equal(coverPreviewKey({}), null);
+  assert.equal(coverPreviewKey(null), null);
 });
 
 test("loginThrottled trips at the failure limit", () => {
