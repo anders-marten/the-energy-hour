@@ -778,6 +778,23 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
     .catalog li a { color: var(--ink); text-decoration: none; }
     .catalog li a:hover { text-decoration: underline; }
     .catalog li span { display: none; }
+    /* The share button after each track (added by trakks-mosaic.js): a small
+       icon with a thumb-sized hit area that does not widen the line. */
+    .share-track { display: inline-grid; place-items: center; width: 32px; height: 32px; margin: -8px 0 -8px 2px; padding: 0;
+      border: 0; border-radius: 50%; background: none; color: var(--muted); vertical-align: middle; cursor: pointer; }
+    .share-track svg { width: 15px; height: 15px; }
+    .share-track:hover, .share-track:focus-visible { color: var(--ink); background: rgb(255 255 255 / 8%); }
+    .share-track:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+    /* The notice after a copy: above the player when it is showing. */
+    .share-notice { position: fixed; z-index: 7; left: 50%; bottom: calc(max(8px, env(safe-area-inset-bottom)) + 16px);
+      max-width: min(92vw, 30rem); padding: 10px 16px; box-sizing: border-box; border-radius: 999px;
+      background: var(--ink); color: #000; font-size: .9rem; font-weight: 600; text-align: center;
+      opacity: 0; pointer-events: none; transform: translate(-50%, 8px); transition: opacity .2s, transform .2s; }
+    body.has-player .share-notice { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 116px + 12px); }
+    .share-notice.is-shown { opacity: 1; transform: translate(-50%, 0); }
+    .share-notice-url { display: block; margin-top: 4px; font-weight: 400; overflow-wrap: anywhere; user-select: all; }
+    .share-notice.is-shown .share-notice-url { pointer-events: auto; }
+    @media (prefers-reduced-motion: reduce) { .share-notice { transition: none; } }
     /* The player panel matches the compact player on the artist pages
        (src/styles.css, #teh-player): a progress row with the track's energy
        curve as waveform, then cover, title and the skip and play buttons. The

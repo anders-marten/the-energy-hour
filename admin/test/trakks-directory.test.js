@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isNew, weightedOrder, pack, layout, unitsFor, MOSAIC, waveBars, controlsOnScreen } from "../../src/mosaic.js";
-import { formatTime } from "../scripts/trakks-mosaic.js";
+import { formatTime, shareMode } from "../scripts/trakks-mosaic.js";
 import { normalizeTracks, renderDirectoryPage, fetchArtistTracks, DEFAULT_ACCENT } from "../scripts/trakks-directory-page.js";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
@@ -493,4 +493,25 @@ test("cover variants reach the page as a srcset, and the preload offers the same
   const html = await renderDirectoryPage([{ slug: "a", name: "A", href: "/a/", tracks: [{ ...withSet, artistSlug: "a", page: "https://trakks.org/a/" }] }]);
   assert.ok(html.includes(`<span class="stack"><img src="${MEDIA}/v1-cover-400w-dddd4444.webp"`), "the drawer uses the smallest rendering");
   assert.match(html, new RegExp(`<link rel="preload" href="${MEDIA}/v1-cover-aaaa1111.jpg" imagesrcset="${MEDIA}/v1-cover-400w-dddd4444.webp 400w, ${MEDIA}/v1-cover-800w-bbbb2222.webp 800w" imagesizes="[^"]+" as="image" fetchpriority="high">`));
+});
+
+test("the track index shares through the share sheet on touch devices and copies elsewhere", () => {
+  assert.equal(shareMode({ coarsePointer: true, canShare: true }), "share");
+  assert.equal(shareMode({ coarsePointer: true, canShare: false }), "copy", "no Web Share API: copy");
+  assert.equal(shareMode({ coarsePointer: false, canShare: true }), "copy", "desktop Safari has navigator.share but copies");
+  assert.equal(shareMode({ coarsePointer: false, canShare: false }), "copy");
+});
+
+test("the page ships the track index's share button and notice, added by script so the index stays plain", async () => {
+  const artists = [
+    { slug: "funkma", name: "FUNKMA", href: "/funkma/", tracks: [
+      { id: "a1", title: "T Funk", artist: "FUNKMA", href: "/funkma/?track=a1", page: "https://trakks.org/funkma/tracks/t-funk/",
+        cover: `${MEDIA}/c.jpg`, audio: `${MEDIA}/a.m4a`, duration: 182, date: "2026-11-20", teaser: "Funk", latest: false }] }
+  ];
+  const html = await renderDirectoryPage(artists);
+  assert.match(html, /<li><a href="https:\/\/trakks.org\/funkma\/tracks\/t-funk\/">T Funk<\/a> <span>Funk<\/span><\/li>/, "no button in the static index");
+  assert.match(html, /function enhanceCatalog\(\)/);
+  assert.match(html, /\.share-track \{/);
+  assert.match(html, /\.share-notice \{/);
+  assert.match(html, /Länken är kopierad/);
 });
