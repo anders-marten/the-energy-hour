@@ -194,7 +194,7 @@ Driftsatt 26 november 2026. Siffrorna visas under Info i Discover som "Plays: to
 
 | Anrop | Beteende |
 | --- | --- |
-| `POST /listening-event` | Kräver `Origin` från the-energy-hour.com eller www. Högst 1 kB. Låt-ID:t kontrolleras mot sajtens `playlist.json` (sparas 10 minuter). Gör en atomisk UPSERT och svarar 204. |
+| `POST /listening-event` | Kräver `Origin` från the-energy-hour.com, www eller trakks.org. Högst 1 kB. Låt-ID:t kontrolleras mot spellistorna för The Energy Hour och alla artister i `trakks.org/sitemap.xml` (sparas 10 minuter), så nya artister räknas utan ändringar här. Gör en atomisk UPSERT och svarar 204. |
 | `GET /stats` | Alla spår i ett svar: `{ "tracks": { "<id>": { "total", "last30Days" } } }`. `Cache-Control: public, max-age=600` och 60 sekunders cache i funktionens minne. |
 | `GET /health` | 200 om funktionen svarar. Rör inte databasen. |
 

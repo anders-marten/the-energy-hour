@@ -149,23 +149,74 @@ export function createHandler({
   };
 }
 
-/** Loads track ids from the published playlist and keeps them for a while. */
-export function createTrackIdLoader({ url, fetchImpl = fetch, ttlMs = 10 * 60 * 1000, now = Date.now }) {
+/**
+ * Loads the track ids of every published artist and keeps them for a while.
+ * The Energy Hour's playlist is always read. The other artists come from the
+ * Trakks sitemap, which lists each published artist at trakks.org/<slug>/, so
+ * a new artist is counted without any change here.
+ *
+ * Each source keeps its last good answer, so one that is down never drops
+ * another artist's listens.
+ * @param {object} options
+ * @param {string} options.url The Energy Hour's playlist.
+ * @param {string} [options.sitemapUrl] Sitemap listing the other artists.
+ * @param {string} [options.mediaBaseUrl] Where <slug>/playlist.json is read.
+ */
+export function createTrackIdLoader({
+  url,
+  sitemapUrl,
+  mediaBaseUrl,
+  fetchImpl = fetch,
+  ttlMs = 10 * 60 * 1000,
+  timeoutMs = 4000,
+  now = Date.now,
+  log = console
+}) {
+  const playlists = new Map(); // playlist URL -> its track ids, last good answer
+  let artistUrls = [];
   let cache = null;
+
+  async function read(source, accept) {
+    const response = await fetchImpl(source, { headers: { Accept: accept }, signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) throw new Error(`${source} responded ${response.status}`);
+    return response;
+  }
+
+  async function loadPlaylist(source) {
+    const playlist = await (await read(source, "application/json")).json();
+    if (!Array.isArray(playlist)) throw new Error(`${source} is not an array`);
+    playlists.set(source, playlist.map((track) => String(track?.id || "")).filter(Boolean));
+  }
+
+  async function loadArtists() {
+    if (!sitemapUrl) return;
+    const sitemap = await (await read(sitemapUrl, "application/xml")).text();
+    const { origin } = new URL(sitemapUrl);
+    artistUrls = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)]
+      .map(([, loc]) => loc.trim())
+      .filter((loc) => loc.startsWith(`${origin}/`))
+      .map((loc) => loc.slice(origin.length).match(/^\/([a-z0-9]+(?:-[a-z0-9]+)*)\/$/)?.[1])
+      .filter(Boolean)
+      .map((slug) => `${mediaBaseUrl}/${slug}/playlist.json`)
+      .filter((source) => source !== url);
+  }
+
   return async function loadTrackIds() {
     if (cache && now() - cache.at < ttlMs) return cache.ids;
-    try {
-      const response = await fetchImpl(url, { headers: { Accept: "application/json" } });
-      if (!response.ok) throw new Error(`Playlist responded ${response.status}`);
-      const playlist = await response.json();
-      if (!Array.isArray(playlist)) throw new Error("Playlist is not an array");
-      cache = { at: now(), ids: new Set(playlist.map((track) => String(track?.id || "")).filter(Boolean)) };
-    } catch (error) {
-      // Keep using the last good list rather than dropping listens.
-      if (!cache) throw error;
-      cache.at = now() - ttlMs + 60 * 1000; // try again in a minute
-      return cache.ids;
-    }
-    return cache.ids;
+
+    const failures = [];
+    const attempt = (promise) => promise.catch((error) => failures.push(error));
+    await Promise.all([
+      attempt(loadPlaylist(url)),
+      attempt(loadArtists()).then(() => Promise.all(artistUrls.map((source) => attempt(loadPlaylist(source)))))
+    ]);
+    for (const error of failures) log.error("Could not refresh track ids.", error?.message);
+
+    // Without its main playlist the service has never worked, so say so.
+    if (!playlists.has(url)) throw failures[0];
+    const ids = new Set([url, ...artistUrls].flatMap((source) => playlists.get(source) || []));
+    // After a failure, try again in a minute.
+    cache = { at: failures.length ? now() - ttlMs + 60 * 1000 : now(), ids };
+    return ids;
   };
 }

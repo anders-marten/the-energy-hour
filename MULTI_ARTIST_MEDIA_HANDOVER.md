@@ -151,7 +151,7 @@ For a routing rollback, restore the saved rule order and disable the shared rule
 
 - Repeat the production onboarding check when the next real artist is activated. Confirm the policy grants before first track submission, then follow the first scheduled site publication. The production matrix verification used the already active FUNKMA.
 - Confirm artist-specific icons and Open Graph images. [AND-129](https://linear.app/ungap-ab/issue/AND-129/artistkonfiguration-flytta-det-hardkodade-om-the-energy-hour-till-en)
-- Scope stats origin checks and track validation by artist and record the artist on listening events. Keep The Energy Hour's site-local `/playlist.json` available to stats. Verify scoped admin bucket permissions and a readable media playlist for each artist before enabling publication.
+- Stats accept the tracks of every artist in `trakks.org/sitemap.xml`, and the Trakks player reports them all. Listens are stored per track id, without the artist. Keep The Energy Hour's site-local `/playlist.json` available to stats. Verify scoped admin bucket permissions and a readable media playlist for each artist before enabling publication.
 - Replace the temporary database-wide read permission with `CONNECT` and the required artist column grants when available. Remove the temporary Scaleway admin elevation on `energy_hour_admin_app` if it is still present.
 
 ## Working conventions
