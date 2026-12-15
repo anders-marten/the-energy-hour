@@ -297,3 +297,12 @@ export function randomChallengeCode() {
 export function challengeHash(secret, challengeId, code) {
   return createHmac("sha256", secret).update("admin-code:" + challengeId + ":" + code).digest("hex");
 }
+
+// Places a moved track in its new artist's playlist, which lists the newest
+// release first: before the first track released earlier. Tracks without a
+// release date are passed over, and a moved track without one goes last.
+export function insertByReleaseDate(tracks, entry) {
+  const date = entry.release?.date;
+  const index = date ? tracks.findIndex((track) => track.release?.date && track.release.date < date) : -1;
+  return index === -1 ? [...tracks, entry] : tracks.toSpliced(index, 0, entry);
+}

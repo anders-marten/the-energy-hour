@@ -1,6 +1,7 @@
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createProfileClient } from "./profile-database.js";
+import { readMovedTracks } from "./moved-tracks.js";
 import { fetchArtistTracks, renderDirectoryPage, renderSiteFiles, HOME_ASSETS, HOME_FONTS } from "./trakks-directory-page.js";
 
 const output = process.argv[2] || "dist-trakks";
@@ -10,10 +11,12 @@ const mediaOrigin = process.env.TRAKKS_DIRECTORY_MEDIA_ORIGIN || "https://media.
 const client = createProfileClient();
 await client.connect();
 let profiles;
+let moved;
 try {
   ({ rows: profiles } = await client.query(
     "SELECT slug, name, tagline, bio, links, accent_color FROM energy_hour.artist WHERE build_enabled ORDER BY slug"
   ));
+  moved = await readMovedTracks(client);
 } finally {
   await client.end();
 }
@@ -75,7 +78,7 @@ await writeFile(join(output, "index.html"), await renderDirectoryPage(artists));
 // The same page for each artist, at trakks.org/<slug>/.
 for (const artist of artists) {
   await mkdir(join(output, artist.slug), { recursive: true });
-  await writeFile(join(output, artist.slug, "index.html"), await renderDirectoryPage(artists, artist.slug));
+  await writeFile(join(output, artist.slug, "index.html"), await renderDirectoryPage(artists, artist.slug, { moved: moved.get(artist.slug) }));
 }
 // Next to the page at the root of trakks.org: the web app manifest, robots,
 // sitemap and llms.txt, and the icons and share image (admin/trakks-home).

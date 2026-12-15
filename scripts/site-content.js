@@ -67,12 +67,16 @@ function slugify(title) {
     .replace(/^-+|-+$/g, "");
 }
 
-/** Unique slug per track id; throws if two tracks would share a slug. */
+/**
+ * Unique slug per track id; throws if two tracks would share a slug. A track
+ * renamed after it was published keeps the address it went live with, which
+ * is the slug in the playlist.
+ */
 function trackSlugs(tracks) {
   const slugs = new Map();
   const used = new Set();
   for (const track of tracks) {
-    const slug = slugify(track.title) || track.id;
+    const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(track.slug || "") ? track.slug : slugify(track.title) || track.id;
     if (used.has(slug)) throw new Error(`Duplicate track slug "${slug}" for ${track.title}`);
     used.add(slug);
     slugs.set(track.id, slug);

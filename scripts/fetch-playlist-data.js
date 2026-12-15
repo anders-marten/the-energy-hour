@@ -29,6 +29,7 @@ const path = require("path");
 const { createHash } = require("crypto");
 
 const { ARTIST, PLAYLIST_PATH, SITE_HOME_URL, lyricsFilePath } = require("./site-content");
+const { movedTracks } = require("./moved-tracks");
 
 const DATA_BASE_URL = process.env.PLAYLIST_DATA_BASE_URL || ARTIST.playlistDataUrl;
 const publicDir = path.join(__dirname, "..", "public");
@@ -64,6 +65,9 @@ function fingerprint({ playlistText, lyrics }) {
   if (ARTIST.slug !== "the-energy-hour") {
     hash.update("\0artist-profile\0").update(JSON.stringify({ artist: ARTIST, site: SITE_HOME_URL, playlist: PLAYLIST_PATH }));
   }
+  // A track that moved away again only changes where its old page leads.
+  const moved = movedTracks();
+  if (moved.length) hash.update("\0moved-tracks\0").update(JSON.stringify(moved));
   return hash.digest("hex");
 }
 

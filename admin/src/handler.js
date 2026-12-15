@@ -7,7 +7,7 @@ import {
   MAX_BODY_BYTES, createSession, verifySession, sessionIssuedAt, validateTrackUpdate, randomChallengeCode, challengeHash,
   ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer,
   securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES, artistPublication, artistDeletionRefusal,
-  coverPreviewKey
+  coverPreviewKey, insertByReleaseDate
 } from "./service.js";
 import { verifyPassphrase, hashPassphrase } from "./passphrase.js";
 import { validateArtistProfile } from "./artist-profile.js";
@@ -973,7 +973,7 @@ async function deleteTrack(trackId) {
       const tracks = await fetchCurrentPlaylist(bucket, key);
       const mediaBase = process.env.ADMIN_MEDIA_PUBLIC_BASE_URL || "https://media.trakks.org";
       const { rows: [current] } = await lockClient.query(
-        "SELECT lyrics, lyrics_object_key FROM energy_hour.track WHERE id=$1", [trackId]
+        "SELECT lyrics, lyrics_object_key FROM energy_hour.track WHERE id=$1 AND artist_id=$2", [trackId, track.artist_id]
       );
       if (!current) return json(404, { error: "Track not found." });
       const existingUrl = tracks.find((entry) => entry.id === trackId)?.lyrics;
@@ -1088,6 +1088,7 @@ async function publishTrackEntry(trackId) {
   );
   if (!artist) throw new Error("Låten saknas.");
   const lockClient = await getPool().connect();
+  let moved = false;
   try {
     await playlistLock(lockClient, artist, true);
     const { rows: [row] } = await lockClient.query(
@@ -1100,6 +1101,9 @@ async function publishTrackEntry(trackId) {
        WHERE t.id=$1`,
       [trackId]
     );
+    // Moved to another artist while this waited for the lock: publish it there.
+    moved = Boolean(row) && row.artist_id !== artist.artist_id;
+    if (moved) return;
     if (!row?.title || !row.slug) throw new Error("Låten saknar titel och kan inte publiceras.");
     const key = playlistKey(artist.artist_slug);
     const tracks = await fetchCurrentPlaylist(bucket, key);
@@ -1146,6 +1150,146 @@ async function publishTrackEntry(trackId) {
   } finally {
     await playlistLock(lockClient, artist, false).catch(() => {});
     lockClient.release();
+    if (moved) await publishTrackEntry(trackId);
+  }
+}
+
+const MOVE_BUSY = "Låten bearbetas just nu. Vänta tills den är klar och försök igen.";
+
+// The artists the user may move this track to: those they own (a superadmin
+// owns all), with the track's new address and what stands in the way.
+async function listMoveTargets(trackId, source, user) {
+  if ((await artistWorkspace(user, source.id))?.role !== "owner") {
+    return json(403, { error: "Bara ägare kan flytta låtar." });
+  }
+  const owned = new Set((await userWorkspaces(user)).filter(({ role }) => role === "owner").map(({ id }) => id));
+  const artists = (await accessibleArtists(user)).filter((artist) => artist.id !== source.id && owned.has(artist.workspace_id));
+  const { rows } = await getPool().query(`
+    SELECT a.id, a.build_enabled, t.slug, r.release_date,
+      (SELECT o.title FROM energy_hour.track o WHERE o.artist_id=a.id AND o.slug=t.slug LIMIT 1) AS taken_by
+    FROM energy_hour.artist a
+    JOIN energy_hour.track t ON t.id=$1
+    LEFT JOIN energy_hour.track_release r ON r.track_id=t.id
+    WHERE a.id = ANY($2::uuid[])`, [trackId, artists.map(({ id }) => id)]);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const trakksOrigin = (process.env.ADMIN_TRAKKS_ORIGIN || "https://trakks.org").replace(/\/+$/, "");
+  return json(200, {
+    targets: artists.map((artist) => {
+      const { build_enabled: built, slug, release_date: date, taken_by: takenBy } = byId.get(artist.id);
+      const site = artistSiteUrl(artist) || `${trakksOrigin}/${artist.slug}`;
+      return {
+        id: artist.id, name: artist.name, url: `${site}/tracks/${slug}/`,
+        built, dated: Boolean(date), taken_by: takenBy
+      };
+    })
+  });
+}
+
+// Moves a published track to another artist. It keeps its id, and with it
+// the listening statistics, and everything that hangs on the row: audio,
+// cover, texts, release facts and links. Both playlists are locked, always
+// in the same order. The new one is written first, so the track is never
+// missing from both; anything that fails puts back what was written, and the
+// database row only changes once both playlists are in place.
+async function moveTrack(event, trackId, source, user) {
+  let targetId;
+  try { targetId = JSON.parse(decodeBody(event).toString("utf8")).artistId; } catch { return json(400, { error: "Invalid JSON." }); }
+  if (typeof targetId !== "string" || !UUID_PATTERN.test(targetId) || targetId === source.id) {
+    return json(400, { error: "Välj en annan artist." });
+  }
+  const [target] = await accessibleArtists(user, { artistId: targetId });
+  if (!target) return json(404, { error: "Artisten finns inte." });
+  for (const artist of [source, target]) {
+    if ((await artistWorkspace(user, artist.id))?.role !== "owner") {
+      return json(403, { error: "Du måste vara ägare för båda artisterna för att flytta låten." });
+    }
+  }
+
+  const bucket = required("ADMIN_MEDIA_BUCKET");
+  const mediaBase = (process.env.ADMIN_MEDIA_PUBLIC_BASE_URL || "https://media.trakks.org").replace(/\/$/, "");
+  const write = (slug, tracks) => writePlaylist(slug, tracks, (key, body) => putPlaylist(bucket, key, body));
+  const locks = [source, target].sort((a, b) => a.id.localeCompare(b.id))
+    .map((artist) => ({ artist_id: artist.id, artist_slug: artist.slug }));
+  const client = await getPool().connect();
+  const undo = [];
+  let trackLocked = false;
+  try {
+    for (const lock of locks) await playlistLock(client, lock, true);
+    // media-job holds this lock while it works on the track.
+    ({ rows: [{ locked: trackLocked }] } = await client.query("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", [trackId]));
+    if (!trackLocked) return json(409, { error: MOVE_BUSY });
+
+    await client.query("BEGIN");
+    const refuse = async (status, error) => {
+      await client.query("ROLLBACK");
+      return json(status, { error });
+    };
+    const { rows: [track] } = await client.query(
+      "SELECT id, slug, status, submitted_at, lyrics, lyrics_object_key FROM energy_hour.track WHERE id=$1 AND artist_id=$2 FOR UPDATE",
+      [trackId, source.id]
+    );
+    if (!track) return await refuse(404, "Track not found.");
+    if (!track.submitted_at) return await refuse(409, "Publicera låten innan du flyttar den.");
+    if (track.status === "failed") return await refuse(409, "Låtens senaste bearbetning misslyckades. Åtgärda det innan du flyttar den.");
+    if (track.status !== "published") return await refuse(409, MOVE_BUSY);
+    const { rowCount: taken } = await client.query(
+      "SELECT 1 FROM energy_hour.track WHERE artist_id=$1 AND slug=$2", [target.id, track.slug]
+    );
+    if (taken) return await refuse(409, `${target.name} har redan en låt med adressen ${track.slug}.`);
+
+    const from = await fetchCurrentPlaylist(bucket, playlistKey(source.slug));
+    const to = await fetchCurrentPlaylist(bucket, playlistKey(target.slug));
+    // Only in the new list: an earlier move was cut off before it was done.
+    const published = from.find(({ id }) => id === trackId);
+    const entry = published || to.find(({ id }) => id === trackId);
+    if (!entry) return await refuse(409, `Låten finns inte i den publicerade listan för ${source.name}.`);
+
+    // The lyrics file lives under its artist's prefix. The old file stays:
+    // pages that are already open still point at it.
+    const current = lyricsLocation({ ...track, artist_slug: source.slug }, published?.lyrics, mediaBase);
+    const lyrics = track.lyrics || (current.key
+      ? (await streamToBuffer((await getS3().send(new GetObjectCommand({ Bucket: bucket, Key: current.key }))).Body)).toString("utf8")
+      : "");
+    const lyricsKey = lyrics ? `${target.slug}/lyrics/${trackId}.txt` : null;
+    if (lyricsKey) {
+      await getS3().send(new PutObjectCommand({
+        Bucket: bucket, Key: lyricsKey, Body: lyrics, ContentType: "text/plain; charset=utf-8", CacheControl: "no-cache"
+      }));
+    }
+
+    const moved = { ...entry, featured: false, lyrics: lyricsKey ? `${mediaBase}/${lyricsKey}` : "" };
+    await client.query(
+      "UPDATE energy_hour.track SET artist_id=$2, featured=false, lyrics_object_key=$3, updated_at=now() WHERE id=$1",
+      [trackId, target.id, lyricsKey]
+    );
+    await client.query("DELETE FROM energy_hour.track_move WHERE track_id=$1 AND artist_id=$2", [trackId, target.id]);
+    await client.query(
+      "INSERT INTO energy_hour.track_move(track_id,artist_id,slug) VALUES($1,$2,$3) " +
+      "ON CONFLICT(track_id,artist_id) DO UPDATE SET slug=EXCLUDED.slug, moved_at=now()",
+      [trackId, source.id, track.slug]
+    );
+    await client.query(
+      "INSERT INTO energy_hour.admin_audit(id,action,track_id,artist_id) VALUES($1,'move-track',$2,$3)",
+      [randomUUID(), trackId, source.id]
+    );
+    undo.push(() => write(target.slug, to));
+    await write(target.slug, insertByReleaseDate(to.filter(({ id }) => id !== trackId), moved));
+    undo.push(() => write(source.slug, from));
+    await write(source.slug, from.filter(({ id }) => id !== trackId));
+    await client.query("COMMIT");
+    return json(200, { ok: true });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    for (const restore of undo.reverse()) {
+      await restore().catch((undoError) => console.error(`Could not restore a playlist after moving ${trackId} failed`, undoError));
+    }
+    if (String(error?.code) === "23505") return json(409, { error: `${target.name} har redan en låt med samma adress.` });
+    console.error(`Moving track ${trackId} failed`, error);
+    return json(502, { error: "Flytten misslyckades. Låten ligger kvar hos artisten. Försök igen." });
+  } finally {
+    if (trackLocked) await client.query("SELECT pg_advisory_unlock(hashtext($1))", [trackId]).catch(() => {});
+    for (const lock of locks.reverse()) await playlistLock(client, lock, false).catch(() => {});
+    client.release();
   }
 }
 
@@ -1402,7 +1546,7 @@ async function route(event) {
   if (artistMatch && method === "DELETE") return deleteArtist(artistMatch[1], user);
   const publishMatch = path.match(/^\/api\/artists\/([^/]+)\/publish$/);
   if (publishMatch && method === "POST") return publishArtist(publishMatch[1], user);
-  const trackRoute = path.match(/^\/api\/tracks(?:\/([^/]+)(?:\/(submit|upload-url|uploaded|uploads\/([^/]+)\/validate))?)?$/);
+  const trackRoute = path.match(/^\/api\/tracks(?:\/([^/]+)(?:\/(submit|move|upload-url|uploaded|uploads\/([^/]+)\/validate))?)?$/);
   if (trackRoute) return routeTracks(event, method, trackRoute, user);
   if (method === "GET" && path === "/") return json(200, { ok: true, ui: "/admin" });
   return json(404, { error: "Not found." });
@@ -1429,7 +1573,9 @@ async function routeTracks(event, method, [, trackId, action, uploadId], user) {
     if (!rowCount) return json(404, { error: "Track not found." });
     if (method === "PATCH" && !action) return updateTrack(event, trackId);
     if (method === "DELETE" && !action) return deleteTrack(trackId);
+    if (method === "GET" && action === "move") return listMoveTargets(trackId, artist, user);
     if (method === "POST") {
+      if (action === "move") return moveTrack(event, trackId, artist, user);
       if (action === "submit") return submitTrack(trackId, artist);
       if (action === "upload-url") return uploadUrl(event, trackId);
       if (action === "uploaded") return markUploaded(event, trackId);

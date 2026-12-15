@@ -1,4 +1,5 @@
 import { createProfileClient } from "./profile-database.js";
+import { readMovedTracks } from "./moved-tracks.js";
 
 const mode = process.argv[2];
 if (mode !== undefined && mode !== "--onboarding" && mode !== "--bucket-policy-vars") {
@@ -31,7 +32,11 @@ try {
       : { include };
     console.log(JSON.stringify(output));
   } else {
-    console.log(JSON.stringify({ include: rows }));
+    // Follows the artist through the build matrix (scripts/moved-tracks.js).
+    const moved = await readMovedTracks(client);
+    console.log(JSON.stringify({
+      include: rows.map((row) => moved.has(row.artist) ? { ...row, moved: moved.get(row.artist) } : row)
+    }));
   }
 } finally {
   await client.end();
