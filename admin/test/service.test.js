@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import {
   validateTrackUpdate, createSession, verifySession, randomChallengeCode, challengeHash, constantTimeEqual,
   sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer, assertValidUtf8Text, ValidationError,
-  securityHeaders, loginThrottled, LOGIN_FAILURE_LIMIT, coverPreviewKey
+  securityHeaders, loginThrottled, LOGIN_FAILURE_LIMIT, coverPreviewKey, searchPatterns
 } from "../src/service.js";
 
 function makeWavBuffer(durationSeconds, sampleRate = 8000) {
@@ -109,12 +109,33 @@ test("accepts only https links for known platforms and drops empty ones", () => 
   assert.throws(() => validateTrackUpdate({ links: { myspace: "https://myspace.com/x" } }), /Okänd länktyp/);
 });
 
+test("a remix can point at its original, other release types cannot", () => {
+  assert.equal(validateTrackUpdate({ release: { type: "Remix" } }).release.type, "Remix");
+  assert.equal(validateTrackUpdate({}).remixOf, undefined);
+  assert.equal(validateTrackUpdate({ remixOf: "959745685" }).remixOf, "959745685");
+  assert.equal(validateTrackUpdate({ remixOf: null }).remixOf, null);
+  assert.equal(validateTrackUpdate({ remixOf: "" }).remixOf, null);
+  assert.equal(validateTrackUpdate({ release: { type: "Remix" }, remixOf: "a-1" }).remixOf, "a-1");
+  assert.equal(validateTrackUpdate({ release: { type: "Single" }, remixOf: null }).remixOf, null);
+  assert.throws(() => validateTrackUpdate({ release: { type: "Single" }, remixOf: "a-1" }), /Bara en remix/);
+  assert.throws(() => validateTrackUpdate({ remixOf: "a b" }), /Ogiltigt original/);
+  assert.throws(() => validateTrackUpdate({ remixOf: { id: "a" } }), /Ogiltigt original/);
+});
+
+test("a search for an original matches every word literally", () => {
+  assert.deepEqual(searchPatterns("  hon   Hjalmar "), ["%hon%", "%Hjalmar%"]);
+  assert.deepEqual(searchPatterns("100%_\\"), ["%100\\%\\_\\\\%"]);
+  assert.deepEqual(searchPatterns("Ma\u030al"), ["%M\u00e5l%"]);
+  assert.deepEqual(searchPatterns("   "), []);
+  assert.deepEqual(searchPatterns(undefined), []);
+});
+
 test("admin HTML has fields for links, release and the featured track", async () => {
   const html = await readFile(new URL("../public/admin.html", import.meta.url), "utf8");
   for (const platform of ["spotify", "appleMusic", "youtube", "soundcloud", "tidal", "musicbrainz"]) {
     assert.match(html, new RegExp(`data-link="${platform}"`));
   }
-  for (const id of ["release-type", "release-date", "release-label", "release-isrc", "release-barcode", "featured"]) {
+  for (const id of ["release-type", "release-date", "release-label", "release-isrc", "release-barcode", "remix-of", "remix-of-list", "featured"]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
 });
@@ -202,6 +223,14 @@ test("rejects images below the minimum dimension", () => {
 test("accepts valid UTF-8 lyrics and rejects invalid byte sequences", () => {
   assert.doesNotThrow(() => assertValidUtf8Text(Buffer.from("Hej då, värld! 日本語", "utf8")));
   assert.throws(() => assertValidUtf8Text(Buffer.from([0xff, 0xfe, 0xfd])), ValidationError);
+});
+
+test("a remix is marked up with schema.org's production type, not a release type", async () => {
+  const { trackPage } = await import("../src/track-page.js");
+  const page = (type) => trackPage({ id: "a", title: "A", links: {}, release: { type } }, { slug: "a" });
+  assert.match(page("Remix"), /"albumProductionType":\s*"https:\/\/schema\.org\/RemixAlbum"/);
+  assert.doesNotMatch(page("Remix"), /RemixRelease/);
+  assert.match(page("Single"), /schema\.org\/SingleRelease/);
 });
 
 test("shared track-page renderer accepts explicit slug and lyrics data", async () => {

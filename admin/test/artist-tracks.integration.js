@@ -491,6 +491,64 @@ test("database sign-in and workspace memberships scope the entire track workflow
       await owner.query("UPDATE energy_hour.artist SET build_enabled=false WHERE id=$1", [artistId]);
       await s3.send(new PutObjectCommand({ Bucket: bucket, Key: createdKey, Body: JSON.stringify([first]) }));
     });
+
+    await t.test("a remix points at its original, one way", async () => {
+      const { rows: [{ id: originalId, title: originalTitle }] } = await owner.query(
+        "SELECT id, title FROM energy_hour.track WHERE artist_id=$1", [createdArtistId]);
+      const remix = { artist: artistId };
+      const original = { artist: createdArtistId };
+      const path = "/api/tracks/" + trackId;
+      const originalPath = "/api/tracks/" + originalId;
+      const search = async (trackPath, artist, q) => {
+        const response = await handle({
+          httpMethod: "GET", path: trackPath + "/originals", queryStringParameters: { q },
+          headers: { cookie: superadmin.cookie, "X-Artist-Id": artist }
+        });
+        assert.equal(response.statusCode, 200, response.body);
+        return JSON.parse(response.body).tracks.map(({ id }) => id);
+      };
+      const link = async (id) => (await owner.query("SELECT remix_of_id FROM energy_hour.track WHERE id=$1", [id])).rows[0].remix_of_id;
+
+      // Found by its title, whatever the artist; never the track itself.
+      assert.ok((await search(path, artistId, originalTitle.toUpperCase())).includes(originalId));
+      assert.ok(!(await search(path, artistId, slug)).includes(trackId));
+      assert.deepEqual(await search(path, artistId, " "), []);
+      assert.deepEqual(await search(path, artistId, "%"), []);
+
+      // Only a remix has an original, and never itself or an unknown track.
+      await request("PATCH", path, { ...remix, body: { release: { type: "Single" } } });
+      await request("PATCH", path, { ...remix, body: { remixOf: originalId }, status: 409 });
+      await request("PATCH", path, { ...remix, body: { release: { type: "Remix" } } });
+      await request("PATCH", path, { ...remix, body: { remixOf: trackId }, status: 409 });
+      await request("PATCH", path, { ...remix, body: { remixOf: "unknown" }, status: 409 });
+      await request("PATCH", path, { ...remix, body: { remixOf: originalId } });
+      assert.equal(await link(trackId), originalId);
+      assert.equal(await link(originalId), null);
+      const listed = (await request("GET", "/api/tracks", remix)).tracks.find(({ id }) => id === trackId);
+      assert.equal(listed.remix_of.id, originalId);
+      assert.equal(listed.remix_of.title, originalTitle);
+
+      // Two tracks cannot be remixes of each other.
+      assert.ok(!(await search(originalPath, createdArtistId, slug)).includes(trackId));
+      await request("PATCH", originalPath, { ...original, body: { release: { type: "Remix" } } });
+      await request("PATCH", originalPath, { ...original, body: { remixOf: trackId }, status: 409 });
+      await request("PATCH", originalPath, { ...original, body: { release: {} } });
+
+      // Other edits keep the link; another release type drops it.
+      await request("PATCH", path, { ...remix, body: { teaser: "Still a remix", release: { type: "Remix", label: "x" } } });
+      assert.equal(await link(trackId), originalId);
+      await request("PATCH", path, { ...remix, body: { release: { type: "EP" } } });
+      assert.equal(await link(trackId), null);
+
+      // Deleting an original leaves the remix in place without a link.
+      const temporary = randomUUID();
+      await owner.query(
+        "INSERT INTO energy_hour.track(id,title,slug,status,artist_id) VALUES($1,$1,$1,'draft',$2)", [temporary, createdArtistId]);
+      await owner.query("UPDATE energy_hour.track SET remix_of_id=$2 WHERE id=$1", [trackId, temporary]);
+      await owner.query("DELETE FROM energy_hour.track WHERE id=$1", [temporary]);
+      assert.equal(await link(trackId), null);
+      await request("PATCH", path, { ...remix, body: { release: {} } });
+    });
     await request("PUT", profilePath, { body: { ...edited, build_enabled: false } });
 
     // Publishing an artist from the artist list turns its build on, once

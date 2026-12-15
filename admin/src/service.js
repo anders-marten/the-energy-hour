@@ -170,8 +170,17 @@ export const LINK_PLATFORMS = {
   musicbrainz: "MusicBrainz"
 };
 
-// schema.org's MusicAlbumReleaseType values, as used on the track pages.
-export const RELEASE_TYPES = ["Single", "EP", "Album"];
+// Single, EP and Album are schema.org's MusicAlbumReleaseType values, as used
+// on the track pages. A Remix can also point at its original (remixOf).
+export const REMIX = "Remix";
+export const RELEASE_TYPES = ["Single", "EP", "Album", REMIX];
+
+// A search for a remix's original as ILIKE patterns: every word has to occur
+// somewhere in the title or the artist's name, in any order.
+export function searchPatterns(query) {
+  return String(query ?? "").normalize("NFC").trim().slice(0, 200).split(/\s+/).filter(Boolean)
+    .map((word) => `%${word.replace(/[\\%_]/g, "\\$&")}%`);
+}
 
 export function validateTrackUpdate(input) {
   const result = {};
@@ -218,6 +227,12 @@ export function validateTrackUpdate(input) {
     if (release.isrc && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(release.isrc)) throw new Error("Ogiltig ISRC.");
     if (release.barcode && !/^\d{8,14}$/.test(release.barcode)) throw new Error("Ogiltig streckkod.");
     result.release = release;
+  }
+  if (input?.remixOf !== undefined) {
+    const id = input.remixOf || null;
+    if (id !== null && (typeof id !== "string" || !/^[A-Za-z0-9-]{1,80}$/.test(id))) throw new Error("Ogiltigt original.");
+    if (id && result.release && result.release.type !== REMIX) throw new Error("Bara en remix kan ha ett original.");
+    result.remixOf = id;
   }
   if (input?.links !== undefined) {
     const raw = input.links && typeof input.links === "object" ? input.links : {};

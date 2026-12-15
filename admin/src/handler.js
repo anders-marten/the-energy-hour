@@ -7,7 +7,7 @@ import {
   MAX_BODY_BYTES, createSession, verifySession, sessionIssuedAt, validateTrackUpdate, randomChallengeCode, challengeHash,
   ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer,
   securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES, artistPublication, artistDeletionRefusal,
-  coverPreviewKey, insertByReleaseDate
+  coverPreviewKey, insertByReleaseDate, REMIX, searchPatterns
 } from "./service.js";
 import { verifyPassphrase, hashPassphrase } from "./passphrase.js";
 import { validateArtistProfile } from "./artist-profile.js";
@@ -800,6 +800,9 @@ async function listTracks(artist) {
     SELECT t.*, a.slug AS artist_slug,
       coalesce((SELECT json_object_agg(platform,url) FROM energy_hour.track_link l WHERE l.track_id=t.id),'{}'::json) AS links,
       r.release_type,r.release_date,r.label,r.isrc,r.barcode,
+      (SELECT json_build_object('id',o.id,'title',o.title,'artist',oa.name)
+       FROM energy_hour.track o JOIN energy_hour.artist oa ON oa.id=o.artist_id
+       WHERE o.id=t.remix_of_id) AS remix_of,
       (SELECT u.audio_processing FROM energy_hour.track_upload u
        WHERE u.track_id=t.id AND u.kind='audio' AND u.state='processed'
        ORDER BY u.updated_at DESC, u.created_at DESC, u.id DESC LIMIT 1) AS audio_processing
@@ -843,7 +846,36 @@ async function createTrack(artist) {
   return json(201, { track: { id, artist_id: artist.id, status: "draft" } });
 }
 
-async function updateTrack(event, trackId) {
+// The tracks that can be the original of a remix: published ones, by an
+// artist on trakks.org or one the user can open ($2). Not the track itself
+// ($1), nor a track that is, directly or through others, a remix of it.
+const ORIGINALS_SQL = `
+  WITH RECURSIVE remixes(id) AS (
+    SELECT $1::text
+    UNION
+    SELECT t.id FROM energy_hour.track t JOIN remixes ON t.remix_of_id=remixes.id
+  )
+  SELECT t.id, t.title, a.name AS artist
+  FROM energy_hour.track t JOIN energy_hour.artist a ON a.id=t.artist_id
+  WHERE t.submitted_at IS NOT NULL AND t.title IS NOT NULL
+    AND (a.build_enabled OR a.id = ANY($2::uuid[]))
+    AND t.id NOT IN (SELECT id FROM remixes)`;
+
+// Suggestions while the user types in the admin's "Original" field, the
+// remix's own artist first.
+async function searchOriginals(event, trackId, artist, user) {
+  const patterns = searchPatterns(event.queryStringParameters?.q);
+  if (!patterns.length) return json(200, { tracks: [] });
+  const artistIds = (await accessibleArtists(user)).map(({ id }) => id);
+  const { rows } = await getPool().query(
+    `${ORIGINALS_SQL} AND concat_ws(' ', t.title, a.name) ILIKE ALL($3::text[])
+     ORDER BY (a.id=$4::uuid) DESC, t.title, a.name, t.id LIMIT 8`,
+    [trackId, artistIds, patterns, artist.id]
+  );
+  return json(200, { tracks: rows });
+}
+
+async function updateTrack(event, trackId, user) {
   const bytes = decodeBody(event);
   if (bytes.length > MAX_BODY_BYTES) return json(413, { error: "Request too large." });
   let input;
@@ -851,6 +883,7 @@ async function updateTrack(event, trackId) {
   let patch;
   try { patch = validateTrackUpdate(input); } catch (error) { return json(400, { error: error.message }); }
 
+  const originalArtistIds = patch.remixOf ? (await accessibleArtists(user)).map(({ id }) => id) : [];
   const client = await getPool().connect();
   let submittedAt;
   let unfeaturedPublished = [];
@@ -910,6 +943,27 @@ async function updateTrack(event, trackId) {
              ON CONFLICT(track_id) DO UPDATE SET release_type=EXCLUDED.release_type,release_date=EXCLUDED.release_date,label=EXCLUDED.label,isrc=EXCLUDED.isrc,barcode=EXCLUDED.barcode`,
             [trackId, patch.release.type || null, patch.release.date || null, patch.release.label || null, patch.release.isrc || null, patch.release.barcode || null]
           );
+        }
+        if (patch.remixOf) {
+          const { rows: [release] } = await client.query(
+            "SELECT release_type FROM energy_hour.track_release WHERE track_id=$1", [trackId]
+          );
+          if (release?.release_type !== REMIX) {
+            await client.query("ROLLBACK");
+            return json(409, { error: "Bara en remix kan ha ett original." });
+          }
+          const { rowCount: allowed } = await client.query(
+            `${ORIGINALS_SQL} AND t.id=$3`, [trackId, originalArtistIds, patch.remixOf]
+          );
+          if (!allowed) {
+            await client.query("ROLLBACK");
+            return json(409, { error: "Låten kan inte väljas som original." });
+          }
+        }
+        // Any other release type drops the link to the original.
+        const remixOf = patch.release && patch.release.type !== REMIX ? null : patch.remixOf;
+        if (remixOf !== undefined) {
+          await client.query("UPDATE energy_hour.track SET remix_of_id=$2, updated_at=now() WHERE id=$1", [trackId, remixOf]);
         }
         if (patch.links) {
           await client.query("DELETE FROM energy_hour.track_link WHERE track_id=$1", [trackId]);
@@ -1546,7 +1600,7 @@ async function route(event) {
   if (artistMatch && method === "DELETE") return deleteArtist(artistMatch[1], user);
   const publishMatch = path.match(/^\/api\/artists\/([^/]+)\/publish$/);
   if (publishMatch && method === "POST") return publishArtist(publishMatch[1], user);
-  const trackRoute = path.match(/^\/api\/tracks(?:\/([^/]+)(?:\/(submit|move|upload-url|uploaded|uploads\/([^/]+)\/validate))?)?$/);
+  const trackRoute = path.match(/^\/api\/tracks(?:\/([^/]+)(?:\/(submit|move|originals|upload-url|uploaded|uploads\/([^/]+)\/validate))?)?$/);
   if (trackRoute) return routeTracks(event, method, trackRoute, user);
   if (method === "GET" && path === "/") return json(200, { ok: true, ui: "/admin" });
   return json(404, { error: "Not found." });
@@ -1571,8 +1625,9 @@ async function routeTracks(event, method, [, trackId, action, uploadId], user) {
       "SELECT 1 FROM energy_hour.track WHERE id=$1 AND artist_id=$2", [trackId, artist.id]
     );
     if (!rowCount) return json(404, { error: "Track not found." });
-    if (method === "PATCH" && !action) return updateTrack(event, trackId);
+    if (method === "PATCH" && !action) return updateTrack(event, trackId, user);
     if (method === "DELETE" && !action) return deleteTrack(trackId);
+    if (method === "GET" && action === "originals") return searchOriginals(event, trackId, artist, user);
     if (method === "GET" && action === "move") return listMoveTargets(trackId, artist, user);
     if (method === "POST") {
       if (action === "move") return moveTrack(event, trackId, artist, user);

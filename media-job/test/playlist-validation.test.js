@@ -21,6 +21,11 @@ test("accepts a well-formed playlist entry", () => {
   assert.deepEqual(validatePlaylistEntry(validEntry), []);
 });
 
+test("accepts a remix as release type, and no unknown one", () => {
+  assert.deepEqual(validatePlaylistEntry({ ...validEntry, release: { type: "Remix" } }), []);
+  assert.ok(validatePlaylistEntry({ ...validEntry, release: { type: "Mixtape" } }).length > 0);
+});
+
 test("rejects an entry missing the required title", () => {
   const { title, ...withoutTitle } = validEntry;
   const errors = validatePlaylistEntry(withoutTitle);

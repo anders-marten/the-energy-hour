@@ -88,6 +88,7 @@ async function main() {
       const result = await handle({
         httpMethod: req.method,
         path: req.url.split("?")[0],
+        queryStringParameters: Object.fromEntries(new URL(req.url, "http://localhost").searchParams),
         headers: req.headers,
         body: body.toString("utf8"),
         isBase64Encoded: false

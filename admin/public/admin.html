@@ -213,6 +213,12 @@
     [role="tabpanel"] > .section-title:first-child, [role="tabpanel"] > div:first-child > .section-title:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
     .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 12px; }
     .field-grid label { margin-top: 14px; }
+    .combobox { position: relative; }
+    .combobox [role="listbox"] { position: absolute; z-index: 5; left: 0; right: 0; margin: 4px 0 0; padding: 4px; list-style: none; background: var(--field); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 12px 28px rgb(0 0 0 / 45%); }
+    .combobox [role="listbox"] li { padding: 9px 10px; border-radius: 6px; color: var(--muted); overflow-wrap: anywhere; }
+    .combobox [role="option"] { cursor: pointer; }
+    .combobox [role="option"] b { color: var(--text); font-weight: 600; }
+    .combobox [role="option"]:hover, .combobox [role="option"][aria-selected="true"] { background: #2b2430; }
     .check { display: flex; justify-content: flex-start; align-items: center; gap: 10px; margin-top: 10px; color: var(--text); font-size: 1rem; }
     .check input { width: auto; margin: 0; accent-color: var(--accent); }
     .audio-report-title { align-items: center; }
@@ -607,7 +613,13 @@
           <div id="release-fields">
             <div class="section-title">Release <span class="save-state" aria-live="polite"></span></div>
             <div class="field-grid">
-              <div><label for="release-type">Typ</label><select id="release-type"><option value="">Ingen uppgift</option><option>Single</option><option>EP</option><option>Album</option></select></div>
+              <div><label for="release-type">Typ</label><select id="release-type"><option value="">Ingen uppgift</option><option>Single</option><option>EP</option><option>Album</option><option>Remix</option></select></div>
+              <div id="remix-of-field" class="combobox" hidden>
+                <label for="remix-of">Original</label>
+                <input id="remix-of" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="remix-of-list" aria-describedby="remix-of-hint" autocomplete="off" spellcheck="false" placeholder="Sök på titel eller artist">
+                <ul id="remix-of-list" role="listbox" aria-label="Förslag på original" hidden></ul>
+                <p class="hint" id="remix-of-hint">Låten som remixen bygger på. Lämna tomt om den inte finns på Trakks.</p>
+              </div>
               <div><label for="release-date">Releasedatum</label><input id="release-date" type="date"></div>
               <div><label for="release-label">Skivbolag</label><input id="release-label" autocomplete="off"></div>
               <div><label for="release-isrc">ISRC</label><input id="release-isrc" autocomplete="off" placeholder="SE-ABC-26-12345" spellcheck="false"></div>
@@ -852,6 +864,14 @@
       isrc: $("#release-isrc"),
       barcode: $("#release-barcode")
     };
+    const remixOfField = $("#remix-of-field");
+    const remixOfInput = $("#remix-of");
+    const remixOfList = $("#remix-of-list");
+    // Up here because resetForm can run before the field's own code below.
+    let remixOfMatches = [];
+    let remixOfActive = -1;
+    let remixOfSearch = 0;
+    let remixOfTimer;
     const featuredInput = $("#featured");
 
     const AUDIO_DROP_DEFAULT = audioDropLabel.textContent;
@@ -2588,6 +2608,7 @@
       releaseInputs.label.value = track.label || "";
       releaseInputs.isrc.value = track.isrc || "";
       releaseInputs.barcode.value = track.barcode || "";
+      fillRemixOf(track);
       featuredInput.checked = track.featured === true;
     }
 
@@ -2632,10 +2653,123 @@
         const release = currentRelease();
         if (await saveGroup($("#release-fields"), { release })) {
           Object.assign(currentTrack, { release_type: release.type, release_date: release.date, label: release.label, isrc: release.isrc, barcode: release.barcode });
+          // The server drops the original when the track is no longer a remix.
+          if (release.type !== "Remix") currentTrack.remix_of = null;
           refreshEditor();
         }
       });
     }
+
+    // The original of a remix: a search field with suggestions (a combobox),
+    // since the list of tracks can be long. Only a chosen suggestion is
+    // saved; other text goes back to the saved original, and an emptied
+    // field removes it.
+    function remixOfLabel(original) {
+      return original ? `${original.title} – ${original.artist}` : "";
+    }
+
+    // Also drops a search that is waiting or on its way.
+    function closeRemixOf() {
+      clearTimeout(remixOfTimer);
+      remixOfSearch++;
+      remixOfMatches = [];
+      remixOfActive = -1;
+      remixOfList.hidden = true;
+      remixOfInput.setAttribute("aria-expanded", "false");
+      remixOfInput.removeAttribute("aria-activedescendant");
+    }
+
+    function fillRemixOf(track) {
+      closeRemixOf();
+      remixOfField.hidden = releaseInputs.type.value !== "Remix";
+      remixOfInput.value = remixOfLabel(track?.remix_of);
+    }
+
+    function activateRemixOf(index) {
+      remixOfActive = index;
+      [...remixOfList.children].forEach((item, position) => item.setAttribute("aria-selected", String(position === index)));
+      remixOfInput.setAttribute("aria-activedescendant", `remix-of-option-${index}`);
+      remixOfList.children[index].scrollIntoView({ block: "nearest" });
+    }
+
+    function showRemixOfNote(text) {
+      const note = document.createElement("li");
+      note.setAttribute("role", "presentation");
+      note.textContent = text;
+      remixOfList.replaceChildren(note);
+      remixOfList.hidden = false;
+    }
+
+    async function searchRemixOf() {
+      const query = remixOfInput.value.trim();
+      const search = ++remixOfSearch;
+      let tracks;
+      try {
+        ({ tracks } = await api(`/api/tracks/${encodeURIComponent(currentTrackId)}/originals?q=${encodeURIComponent(query)}`));
+      } catch (error) {
+        if (search === remixOfSearch) showRemixOfNote(error.message);
+        return;
+      }
+      if (search !== remixOfSearch) return;
+      remixOfMatches = tracks;
+      remixOfInput.setAttribute("aria-expanded", String(tracks.length > 0));
+      if (!tracks.length) return showRemixOfNote("Ingen publicerad låt hittades.");
+      remixOfList.replaceChildren(...tracks.map((track, index) => {
+        const item = document.createElement("li");
+        item.id = `remix-of-option-${index}`;
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", "false");
+        const title = document.createElement("b");
+        title.textContent = track.title;
+        item.append(title, ` – ${track.artist}`);
+        // Keeps the focus in the field, so its blur does not come first.
+        item.addEventListener("mousedown", (event) => event.preventDefault());
+        item.addEventListener("click", () => saveRemixOf(track));
+        return item;
+      }));
+      remixOfList.hidden = false;
+    }
+
+    async function saveRemixOf(original) {
+      const track = currentTrack;
+      const previous = track.remix_of;
+      closeRemixOf();
+      track.remix_of = original;
+      remixOfInput.value = remixOfLabel(original);
+      if (await saveGroup($("#release-fields"), { remixOf: original?.id ?? null })) return;
+      track.remix_of = previous;
+      if (currentTrack === track) remixOfInput.value = remixOfLabel(previous);
+    }
+
+    releaseInputs.type.addEventListener("change", () => fillRemixOf(currentTrack));
+    // A new search replaces the saved original's name. Selected after the
+    // click that gave the focus, which would otherwise place the caret.
+    remixOfInput.addEventListener("focus", () => setTimeout(() => remixOfInput.select()));
+    remixOfInput.addEventListener("input", () => {
+      closeRemixOf();
+      if (currentTrackId && remixOfInput.value.trim()) remixOfTimer = setTimeout(searchRemixOf, 200);
+    });
+    remixOfInput.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
+      const count = remixOfMatches.length;
+      if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        activateRemixOf(remixOfActive < 0 && step < 0 ? count - 1 : (remixOfActive + step + count) % count);
+      } else if (event.key === "Enter" && remixOfActive >= 0) {
+        event.preventDefault();
+        saveRemixOf(remixOfMatches[remixOfActive]);
+      } else if (event.key === "Escape" && !remixOfList.hidden) {
+        event.preventDefault();
+        closeRemixOf();
+        remixOfInput.value = remixOfLabel(currentTrack?.remix_of);
+      }
+    });
+    remixOfInput.addEventListener("blur", () => {
+      closeRemixOf();
+      if (!remixOfInput.value.trim() && currentTrack?.remix_of) saveRemixOf(null);
+      else remixOfInput.value = remixOfLabel(currentTrack?.remix_of);
+    });
     featuredInput.addEventListener("change", async () => {
       const ok = await saveGroup($("#featured-fields"), { featured: featuredInput.checked });
       if (ok) currentTrack.featured = featuredInput.checked;
