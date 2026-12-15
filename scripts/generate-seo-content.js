@@ -273,7 +273,9 @@ function recordingSchema(track, slug, { withLyrics = false } = {}) {
     recording.inAlbum = {
       "@type": "MusicAlbum",
       name: track.title,
-      ...(release.type ? { albumReleaseType: `https://schema.org/${release.type}Release` } : {}),
+      // schema.org has no release type for a remix, only a production type.
+      ...(release.type === "Remix" ? { albumProductionType: "https://schema.org/RemixAlbum" }
+        : release.type ? { albumReleaseType: `https://schema.org/${release.type}Release` } : {}),
       byArtist: { "@id": `${SITE_URL}/#artist` },
       ...(release.date ? { datePublished: release.date } : {}),
       albumRelease: {
