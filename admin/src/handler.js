@@ -7,7 +7,7 @@ import {
   MAX_BODY_BYTES, createSession, verifySession, sessionIssuedAt, validateTrackUpdate, randomChallengeCode, challengeHash,
   ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer,
   securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES, artistPublication, artistDeletionRefusal,
-  coverPreviewKey, insertByReleaseDate, REMIX, searchPatterns
+  coverPreviewKey, insertByReleaseDate, LINKED_TYPES, searchPatterns
 } from "./service.js";
 import { verifyPassphrase, hashPassphrase } from "./passphrase.js";
 import { validateArtistProfile } from "./artist-profile.js";
@@ -846,14 +846,19 @@ async function createTrack(artist) {
   return json(201, { track: { id, artist_id: artist.id, status: "draft" } });
 }
 
-// The tracks that can be the original of a remix: published ones, by an
+// The tracks that a remix or version can be linked to: published ones, by an
 // artist on trakks.org or one the user can open ($2). Not the track itself
-// ($1), nor a track that is, directly or through others, a remix of it.
+// ($1), nor a track that is, directly or through others, a remix of it. A
+// remix cannot be linked to its own versions either, but two versions can
+// point at each other: they are equals, and the user may start from either.
 const ORIGINALS_SQL = `
   WITH RECURSIVE remixes(id) AS (
     SELECT $1::text
     UNION
     SELECT t.id FROM energy_hour.track t JOIN remixes ON t.remix_of_id=remixes.id
+    LEFT JOIN energy_hour.track_release r ON r.track_id=t.id
+    WHERE r.release_type='Remix'
+      OR EXISTS (SELECT FROM energy_hour.track_release WHERE track_id=$1 AND release_type='Remix')
   )
   SELECT t.id, t.title, a.name AS artist
   FROM energy_hour.track t JOIN energy_hour.artist a ON a.id=t.artist_id
@@ -861,8 +866,8 @@ const ORIGINALS_SQL = `
     AND (a.build_enabled OR a.id = ANY($2::uuid[]))
     AND t.id NOT IN (SELECT id FROM remixes)`;
 
-// Suggestions while the user types in the admin's "Original" field, the
-// remix's own artist first.
+// Suggestions while the user types in the admin's "Original" or "Version av"
+// field, the track's own artist first.
 async function searchOriginals(event, trackId, artist, user) {
   const patterns = searchPatterns(event.queryStringParameters?.q);
   if (!patterns.length) return json(200, { tracks: [] });
@@ -936,6 +941,12 @@ async function updateTrack(event, trackId, user) {
           const assignments = sets.map((column, index) => `${column}=$${index + 2}`).join(",");
           await client.query(`UPDATE energy_hour.track SET ${assignments}, updated_at=now() WHERE id=$1`, [trackId, ...sets.map((column) => patch[column])]);
         }
+        const releaseType = async () => (await client.query(
+          "SELECT release_type FROM energy_hour.track_release WHERE track_id=$1", [trackId]
+        )).rows[0]?.release_type || "";
+        // The link means something else, or nothing, for another type, so a
+        // new type starts without one.
+        const typeChanged = patch.release !== undefined && patch.release.type !== await releaseType();
         if (patch.release) {
           await client.query(
             `INSERT INTO energy_hour.track_release(track_id,release_type,release_date,label,isrc,barcode)
@@ -945,23 +956,19 @@ async function updateTrack(event, trackId, user) {
           );
         }
         if (patch.remixOf) {
-          const { rows: [release] } = await client.query(
-            "SELECT release_type FROM energy_hour.track_release WHERE track_id=$1", [trackId]
-          );
-          if (release?.release_type !== REMIX) {
+          if (!LINKED_TYPES.includes(await releaseType())) {
             await client.query("ROLLBACK");
-            return json(409, { error: "Bara en remix kan ha ett original." });
+            return json(409, { error: "Bara en remix eller version kan kopplas till en låt." });
           }
           const { rowCount: allowed } = await client.query(
             `${ORIGINALS_SQL} AND t.id=$3`, [trackId, originalArtistIds, patch.remixOf]
           );
           if (!allowed) {
             await client.query("ROLLBACK");
-            return json(409, { error: "Låten kan inte väljas som original." });
+            return json(409, { error: "Låten kan inte kopplas till den här." });
           }
         }
-        // Any other release type drops the link to the original.
-        const remixOf = patch.release && patch.release.type !== REMIX ? null : patch.remixOf;
+        const remixOf = patch.remixOf === undefined && typeChanged ? null : patch.remixOf;
         if (remixOf !== undefined) {
           await client.query("UPDATE energy_hour.track SET remix_of_id=$2, updated_at=now() WHERE id=$1", [trackId, remixOf]);
         }

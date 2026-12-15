@@ -97,7 +97,8 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       lyrics: onMedia(item.lyrics),
       credits: typeof item.credits === "string" ? item.credits.trim().slice(0, 300) : "",
       release: releaseFacts(item.release),
-      // The original of a remix, shown on the back when the page has it too.
+      // The original of a remix, or another version of the same song, shown on
+      // the back when the page has it too.
       ...(typeof item.remixOf === "string" && /^[A-Za-z0-9-]{1,80}$/.test(item.remixOf) ? { remixOf: item.remixOf } : {}),
       links: listeningLinks(item.links),
       artistSlug: artist.slug,

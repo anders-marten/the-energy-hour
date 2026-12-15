@@ -109,17 +109,18 @@ test("accepts only https links for known platforms and drops empty ones", () => 
   assert.throws(() => validateTrackUpdate({ links: { myspace: "https://myspace.com/x" } }), /Okänd länktyp/);
 });
 
-test("a remix can point at its original, other release types cannot", () => {
+test("only a remix or version can be linked to another track", () => {
   assert.equal(validateTrackUpdate({ release: { type: "Remix" } }).release.type, "Remix");
   assert.equal(validateTrackUpdate({}).remixOf, undefined);
   assert.equal(validateTrackUpdate({ remixOf: "959745685" }).remixOf, "959745685");
   assert.equal(validateTrackUpdate({ remixOf: null }).remixOf, null);
   assert.equal(validateTrackUpdate({ remixOf: "" }).remixOf, null);
   assert.equal(validateTrackUpdate({ release: { type: "Remix" }, remixOf: "a-1" }).remixOf, "a-1");
+  assert.equal(validateTrackUpdate({ release: { type: "Version" }, remixOf: "a-1" }).remixOf, "a-1");
   assert.equal(validateTrackUpdate({ release: { type: "Single" }, remixOf: null }).remixOf, null);
   assert.throws(() => validateTrackUpdate({ release: { type: "Single" }, remixOf: "a-1" }), /Bara en remix/);
-  assert.throws(() => validateTrackUpdate({ remixOf: "a b" }), /Ogiltigt original/);
-  assert.throws(() => validateTrackUpdate({ remixOf: { id: "a" } }), /Ogiltigt original/);
+  assert.throws(() => validateTrackUpdate({ remixOf: "a b" }), /Ogiltig koppling/);
+  assert.throws(() => validateTrackUpdate({ remixOf: { id: "a" } }), /Ogiltig koppling/);
 });
 
 test("a search for an original matches every word literally", () => {
@@ -231,6 +232,7 @@ test("a remix is marked up with schema.org's production type, not a release type
   assert.match(page("Remix"), /"albumProductionType":\s*"https:\/\/schema\.org\/RemixAlbum"/);
   assert.doesNotMatch(page("Remix"), /RemixRelease/);
   assert.match(page("Single"), /schema\.org\/SingleRelease/);
+  assert.doesNotMatch(page("Version"), /VersionRelease|albumProductionType/);
 });
 
 test("shared track-page renderer accepts explicit slug and lyrics data", async () => {

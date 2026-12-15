@@ -39,14 +39,14 @@
         "description": "Release facts shown under Info (as registered in MusicBrainz)",
         "additionalProperties": false,
         "properties": {
-          "type": { "type": "string", "enum": ["Single", "EP", "Album", "Remix"] },
+          "type": { "type": "string", "enum": ["Single", "EP", "Album", "Remix", "Version"] },
           "date": { "type": "string", "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$" },
           "label": { "type": "string" },
           "isrc": { "type": "string", "pattern": "^[A-Z]{2}[A-Z0-9]{3}\\d{7}$" },
           "barcode": { "type": "string", "pattern": "^\\d{8,14}$" }
         }
       },
-      "remixOf": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,80}$", "description": "Id of the track this one is a remix of, possibly by another artist; pages look up the rest, and show nothing when they do not know the track" },
+      "remixOf": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,80}$", "description": "Id of the track this one is linked to, possibly by another artist: its original when release.type is Remix, another version of the same song when it is Version; pages look up the rest, and show nothing when they do not know the track" },
       "featured": { "type": "boolean", "description": "Mark the track shown in the feature position" },
       "links": {
         "type": "object",

@@ -21,8 +21,9 @@ test("accepts a well-formed playlist entry", () => {
   assert.deepEqual(validatePlaylistEntry(validEntry), []);
 });
 
-test("accepts a remix as release type, and no unknown one", () => {
+test("accepts a remix or version as release type, and no unknown one", () => {
   assert.deepEqual(validatePlaylistEntry({ ...validEntry, release: { type: "Remix" } }), []);
+  assert.deepEqual(validatePlaylistEntry({ ...validEntry, release: { type: "Version" }, remixOf: "t-1" }), []);
   assert.ok(validatePlaylistEntry({ ...validEntry, release: { type: "Mixtape" } }).length > 0);
 });
 
