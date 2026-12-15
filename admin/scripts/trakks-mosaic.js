@@ -212,7 +212,7 @@ function boot() {
     if (open) {
       // The teaser is the way into the story: the whole line opens it, and
       // "Läs mer..." at its end says there is more.
-      if (track.story || track.lyrics) {
+      if (hasBack(track)) {
         const discover = document.createElement("button");
         discover.type = "button";
         discover.className = "discover";
@@ -475,29 +475,47 @@ function boot() {
     return element;
   }
 
-  // On a remix: the track it was made from, which plays when chosen. An
-  // original by another artist says whose it is. Nothing when the page does
-  // not have the original (an artist's own domain only has their tracks).
-  function originalButton(track) {
-    const original = track.remixOf && tracks.find((item) => item.id === track.remixOf);
-    if (!original) return null;
+  // A remix and its original lead to each other: only the remix carries the
+  // link (remixOf), its original finds it among the page's tracks. A track
+  // the page does not have is left out (an artist's own domain only has
+  // their tracks).
+  const originalOf = (track) => track.remixOf && tracks.find((item) => item.id === track.remixOf);
+  const remixesOf = (track) => tracks.filter((item) => item.remixOf === track.id);
+
+  // Whether a cover can be turned over: there is something to read or a
+  // remix or original to go on to.
+  function hasBack(track) {
+    return Boolean(track.story || track.lyrics || originalOf(track) || remixesOf(track).length);
+  }
+
+  function remixButtons(track) {
+    const original = originalOf(track);
+    return [
+      ...(original ? [remixButton(track, original, say("Remix av", "Remix of"))] : []),
+      ...remixesOf(track).map((remix) => remixButton(track, remix, say("Finns också som remix", "Also as a remix")))
+    ];
+  }
+
+  // Plays the other track when chosen, and says whose it is when it is by
+  // another artist.
+  function remixButton(track, other, label) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "back-remix";
-    button.setAttribute("aria-label", say(`Remix av ${original.title}. Spela originalet`, `Remix of ${original.title}. Play the original`));
+    button.setAttribute("aria-label", `${label}: ${say(`Spela ${other.title}`, `Play ${other.title}`)}`);
     const image = document.createElement("img");
-    image.src = smallCover(original);
+    image.src = smallCover(other);
     image.alt = "";
     const words = document.createElement("span");
-    words.append(text("small", "", say("Remix av", "Remix of")), text("b", "", original.title));
-    if (original.artistSlug !== track.artistSlug) words.append(text("small", "", original.artist));
+    words.append(text("small", "", label), text("b", "", other.title));
+    if (other.artistSlug !== track.artistSlug) words.append(text("small", "", other.artist));
     button.append(image, words);
     button.insertAdjacentHTML("beforeend", `<i aria-hidden="true">${PLAY_ICON}</i>`);
     button.addEventListener("click", () => {
       closeStory();
       // On an artist's page, another artist's cover is on that artist's page.
-      if (!order.includes(original)) setFilter(original.artistSlug, true);
-      start(original, true, true);
+      if (!order.includes(other)) setFilter(other.artistSlug, true);
+      start(other, true, true);
     });
     return button;
   }
@@ -551,8 +569,7 @@ function boot() {
     scroller.append(head);
 
     if (track.teaser) scroller.append(text("p", "back-teaser", track.teaser));
-    const original = originalButton(track);
-    if (original) scroller.append(original);
+    scroller.append(...remixButtons(track));
 
     const story = section("story", say("Berättelse", "Story"));
     const storyText = document.createElement("div");
@@ -1313,7 +1330,7 @@ function boot() {
       if (track.color) node.style.setProperty("--cover-color", track.color);
       else node.style.removeProperty("--cover-color");
     }
-    player.classList.toggle("has-story", Boolean(track.story || track.lyrics));
+    player.classList.toggle("has-story", hasBack(track));
     player.hidden = false;
     document.body.classList.add("has-player");
     render(true);
@@ -1366,7 +1383,7 @@ function boot() {
     if (event.target.closest(".back, a, button, input") || String(getSelection?.() || "")) return;
     if (current && track.id === current.id) {
       if (begun !== track.id) toggle(track);
-      else if (!storyOpen && (track.story || track.lyrics)) openStory();
+      else if (!storyOpen && hasBack(track)) openStory();
       return;
     }
     start(track, true, true);
