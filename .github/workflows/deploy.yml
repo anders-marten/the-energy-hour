@@ -631,7 +631,7 @@ jobs:
             if [ "$name" = index.html ]; then urls=(https://trakks.org/ https://trakks.org/index.html); fi
             for purge in "${urls[@]}"; do
               printf 'AccessKey: %s\n' "$BUNNY_API_KEY" |
-                curl -fsS --max-time 30 --header @- --request POST --get \
+                curl -fsS --max-time 30 --retry 2 --retry-delay 2 --header @- --request POST --get \
                   --data-urlencode "url=$purge" --data-urlencode 'async=false' https://api.bunny.net/purge
             done
             echo "Published $name."
@@ -660,7 +660,7 @@ jobs:
             # then compared at the bucket's website origin, which Bunny serves
             # for every other artist.
             check="$url"
-            moved=$(curl -sS --max-time 15 -o /dev/null -w '%{redirect_url}' "$url")
+            moved=$(fetch_live 'check for redirect' "$url" -sS -w '%{redirect_url}')
             if [ -n "$moved" ] && [[ "$moved" != https://trakks.org/* ]]; then
               echo "$url redirects to $moved; checking its page at the origin"
               check="https://trakks-and134-hjalmar-pilot.s3-website.fr-par.scw.cloud/published/$slug/"
@@ -672,7 +672,7 @@ jobs:
               --acl public-read --content-type 'text/html; charset=utf-8' --cache-control 'public,max-age=60' >/dev/null
             for purge in "$url" "${url}index.html"; do
               printf 'AccessKey: %s\n' "$BUNNY_API_KEY" |
-                curl -fsS --max-time 30 --header @- --request POST --get \
+                curl -fsS --max-time 30 --retry 2 --retry-delay 2 --header @- --request POST --get \
                   --data-urlencode "url=$purge" --data-urlencode 'async=false' https://api.bunny.net/purge
             done
             fetch_live 'verify artist page after purge' "$check" -fsS

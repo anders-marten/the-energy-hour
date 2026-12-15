@@ -362,6 +362,11 @@ test("an artist's page is the homepage with that artist chosen", async () => {
   assert.doesNotMatch(html, /<section class="catalog-artist" data-artist="funkma"/, "other artists' tracks are left out");
   assert.doesNotMatch(html, /<section class="artist-head" data-artist="funkma"/, "other artists' heads are left out");
   assert.doesNotMatch(html, /<a href="https:\/\/trakks.org\/funkma\/tracks\/t-funk\/">/);
+  // The list of other artists never shows their biography, only a short line.
+  const others = (page) => page.slice(page.indexOf('<section class="artists"'), page.indexOf('<section id="story-page"'));
+  assert.doesNotMatch(others(await renderDirectoryPage(artists, "funkma")), /From outer space/);
+  assert.match(others(await renderDirectoryPage(artists, "funkma")), /The Energy Hour<\/span><span class="about">1 spår<\/span>/);
+  assert.match(others(html), /FUNKMA<\/span><span class="about">Funk<\/span>/);
   assert.ok(html.indexOf('data-artist="the-energy-hour"', html.indexOf("drawer-list")) < html.indexOf('data-artist="funkma"', html.indexOf("drawer-list")),
     "the drawer lists whoever released last first");
   await assert.rejects(renderDirectoryPage(artists, "nobody"), /Unknown artist/);

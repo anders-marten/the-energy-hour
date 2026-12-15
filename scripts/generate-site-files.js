@@ -68,6 +68,14 @@ function linkLabel(url) {
   return host;
 }
 
+// The app's listening counter, inlined in every track page so a listen there
+// counts the same way. It only sends from the live sites: local and preview
+// builds are served from other origins.
+const listeningScript = fs.readFileSync(path.join(__dirname, "../src/listening-stats.js"), "utf8")
+  .replace(/^export /gm, "")
+  .replace("import.meta.env.VITE_STATS_URL", "['https://trakks.org', 'https://the-energy-hour.com'].includes(location.origin) ? 'https://stats.the-energy-hour.com' : ''");
+if (/\bimport\b/.test(listeningScript.replace(/^\s*\/\/.*$/gm, ""))) throw new Error("src/listening-stats.js cannot be inlined in track pages.");
+
 let written = 0;
 for (const track of tracks) {
   const slug = slugs.get(track.id);
@@ -78,6 +86,7 @@ for (const track of tracks) {
   fs.writeFileSync(path.join(dir, "index.html"), trackPage(track, {
     slug,
     lyricsText: track.lyricsText,
+    listeningScript,
     previous: neighbour(tracks[index - 1]),
     next: neighbour(tracks[index + 1]),
     // Six more nearby tracks in playlist order (past the previous and next
