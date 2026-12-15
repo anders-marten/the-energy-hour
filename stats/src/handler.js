@@ -30,7 +30,11 @@ function getPool() {
 
 const handleRequest = createHandler({
   query: (sql, params) => getPool().query(sql, params),
-  loadTrackIds: createTrackIdLoader({ url: process.env.STATS_PLAYLIST_URL || "https://the-energy-hour.com/playlist.json" }),
+  loadTrackIds: createTrackIdLoader({
+    url: process.env.STATS_PLAYLIST_URL || "https://the-energy-hour.com/playlist.json",
+    sitemapUrl: process.env.STATS_SITEMAP_URL || "https://trakks.org/sitemap.xml",
+    mediaBaseUrl: process.env.STATS_MEDIA_BASE_URL || "https://media.trakks.org"
+  }),
   allowedOrigins: (process.env.STATS_ALLOWED_ORIGINS || DEFAULT_ORIGINS).split(",").map((o) => o.trim()).filter(Boolean)
 });
 

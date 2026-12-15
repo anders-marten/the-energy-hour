@@ -1238,7 +1238,7 @@ function boot() {
   // `scrollFirst` brings the cover to its place before it unfolds.
   function start(track, play = true, scrollFirst = false) {
     current = track;
-    startListenSession(track.artistSlug === "the-energy-hour" ? track.id : "");
+    startListenSession(track.id);
     audio.src = track.audio;
     if (scrollFirst) {
       // The music starts at once; the cover unfolds when it is in place.

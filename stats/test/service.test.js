@@ -147,6 +147,7 @@ test("track id loader caches and falls back to the last good playlist", async ()
     url: "https://example.test/playlist.json",
     ttlMs: 1000,
     now: () => time,
+    log: { error() {} },
     fetchImpl: async () => {
       calls += 1;
       if (fail) throw new Error("offline");
@@ -162,7 +163,55 @@ test("track id loader caches and falls back to the last good playlist", async ()
   assert.equal(calls, 2);
 });
 
+const SITEMAP = "https://trakks.test/sitemap.xml";
+const MEDIA = "https://media.test";
+const MAIN = `${MEDIA}/the-energy-hour/playlist.json`;
+
+function artistSources(down = new Set()) {
+  const sources = {
+    [MAIN]: [{ id: "111" }],
+    [SITEMAP]: ["/", "/funkma/", "/hjalmar/", "/funkma/tracks/deep/"].map((path) => `<url><loc>https://trakks.test${path}</loc></url>`).join("")
+      + "<url><loc>https://elsewhere.test/other/</loc></url>",
+    [`${MEDIA}/funkma/playlist.json`]: [{ id: "7bfc33b6-744a" }],
+    [`${MEDIA}/hjalmar/playlist.json`]: [{ id: "hj-1" }]
+  };
+  const requested = [];
+  return {
+    requested,
+    fetchImpl: async (url) => {
+      requested.push(url);
+      if (down.has(url) || !(url in sources)) return { ok: false, status: 503 };
+      return { ok: true, json: async () => sources[url], text: async () => sources[url] };
+    }
+  };
+}
+
+test("track id loader covers every artist in the Trakks sitemap", async () => {
+  const { fetchImpl, requested } = artistSources();
+  const loader = createTrackIdLoader({ url: MAIN, sitemapUrl: SITEMAP, mediaBaseUrl: MEDIA, fetchImpl });
+  assert.deepEqual([...(await loader())], ["111", "7bfc33b6-744a", "hj-1"]);
+  assert.equal(requested.length, 4);
+});
+
+test("an artist that is down keeps its last tracks and never blocks the others", async () => {
+  let time = 0;
+  const down = new Set();
+  const { fetchImpl } = artistSources(down);
+  const loader = createTrackIdLoader({
+    url: MAIN, sitemapUrl: SITEMAP, mediaBaseUrl: MEDIA, fetchImpl, ttlMs: 600000, now: () => time, log: { error() {} }
+  });
+  down.add(`${MEDIA}/funkma/playlist.json`);
+  assert.deepEqual([...(await loader())], ["111", "hj-1"]);
+  // It is retried after a minute, not after the full ten.
+  time = 60000;
+  down.clear();
+  assert.deepEqual([...(await loader())], ["111", "7bfc33b6-744a", "hj-1"]);
+  time += 600000;
+  down.add(SITEMAP).add(`${MEDIA}/funkma/playlist.json`);
+  assert.deepEqual([...(await loader())], ["111", "7bfc33b6-744a", "hj-1"]);
+});
+
 test("track id loader fails when it has never loaded", async () => {
-  const loader = createTrackIdLoader({ url: "x", fetchImpl: async () => ({ ok: false, status: 500 }) });
+  const loader = createTrackIdLoader({ url: "x", fetchImpl: async () => ({ ok: false, status: 500 }), log: { error() {} } });
   await assert.rejects(loader());
 });
