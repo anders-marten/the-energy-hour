@@ -4,8 +4,8 @@
 # object, so the zone passes both through:
 # - media objects carry a content hash and "immutable", so they stay cached;
 # - playlist.json and lyrics are "no-cache" and are fetched fresh.
-# media.the-energy-hour.com keeps serving the same bucket through Scaleway
-# Edge Services until nothing links there any more.
+# media.the-energy-hour.com is the old address of the same files. No published
+# playlist uses it, but old links should keep working.
 resource "bunnynet_pullzone" "media" {
   name = "trakks-media"
 
@@ -50,6 +50,22 @@ resource "bunnynet_pullzone_hostname" "media" {
   count       = var.enable_media_hostname ? 1 : 0
   pullzone    = bunnynet_pullzone.media.id
   name        = "media.trakks.org"
+  tls_enabled = true
+  force_ssl   = true
+}
+
+# The old address. Its CNAME is in Route 53 (the-energy-hour.com) and must
+# point at trakks-media.b-cdn.net before Bunny can issue the certificate.
+# Set false to apply the other changes before the record has moved.
+variable "enable_old_media_hostname" {
+  type    = bool
+  default = true
+}
+
+resource "bunnynet_pullzone_hostname" "old_media" {
+  count       = var.enable_old_media_hostname ? 1 : 0
+  pullzone    = bunnynet_pullzone.media.id
+  name        = "media.the-energy-hour.com"
   tls_enabled = true
   force_ssl   = true
 }
