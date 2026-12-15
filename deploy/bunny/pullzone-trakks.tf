@@ -43,6 +43,16 @@ resource "bunnynet_pullzone_hostname" "trakks_trakks_org" {
   tls_enabled = true
 }
 
+# www.trakks.org only redirects to trakks.org (edge rule below). Its DNS record
+# is in deploy/trakks-pilot and must exist before Bunny can issue the
+# certificate.
+resource "bunnynet_pullzone_hostname" "trakks_www" {
+  force_ssl   = true
+  name        = "www.trakks.org"
+  pullzone    = 7108041
+  tls_enabled = true
+}
+
 # cache_expiration_time: Bunny keeps every file for a week, whatever the
 # origin's Cache-Control says. Everything this zone serves is static and published by the deploy
 # (publish-artist.sh, publish-trakks-directory), which purges each changed
@@ -360,6 +370,28 @@ resource "bunnynet_pullzone_edgerule" "trakks_pages_browser_cache" {
     parameter1 = null
     parameter2 = null
     patterns   = ["https://trakks.org/", "https://trakks.org/*/", "https://trakks.org/*.html"]
+    type       = "Url"
+  }]
+}
+
+# One address per page: www goes to the same path on trakks.org.
+resource "bunnynet_pullzone_edgerule" "trakks_www_to_apex" {
+  actions = [{
+    parameter1 = "https://trakks.org%%{Request.Path}"
+    parameter2 = "301"
+    parameter3 = null
+    type       = "Redirect"
+  }]
+  description = "www to trakks.org"
+  enabled     = true
+  match_type  = "MatchAll"
+  priority    = 9
+  pullzone    = 7108041
+  triggers = [{
+    match_type = "MatchAny"
+    parameter1 = null
+    parameter2 = null
+    patterns   = ["https://www.trakks.org/*"]
     type       = "Url"
   }]
 }

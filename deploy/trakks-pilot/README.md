@@ -1,9 +1,18 @@
-# AND-134 · Hjalmar pilot
+# Trakks hosting on Scaleway
 
-This OpenTofu root provisions an isolated Scaleway project for
-`https://test.trakks.org/hjalmar/`. Its local state lives in this directory.
-Keep that file backed up and available to the operator before any later apply.
-The production OpenTofu root and backend are in `deploy/infra/`.
+This OpenTofu root started as the AND-134 pilot and now holds production:
+
+- the bucket `trakks-and134-hjalmar-pilot`, which trakks.org is served from;
+- the DNS records for `trakks.org` and `www.trakks.org` (`dns.tf`);
+- the identity GitHub Actions publishes with, and its permissions
+  (`publisher.tf`). Its API key is only in the GitHub environment;
+- the pilot's Edge Services pipeline for `test.trakks.org` (`edge.tf`), which
+  production does not use.
+
+The state is in `ungap-live-tofu-state` under `trakks/site.tfstate` since
+2026-12-15. Set the Scaleway keys as described in `deploy/bunny/README.md`
+before `tofu init`. Never destroy this root: the bucket holds the live site.
+The other roots are `deploy/infra/` and `deploy/bunny/`.
 
 ## Local review
 
