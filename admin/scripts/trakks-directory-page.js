@@ -711,6 +711,7 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
     .back-title { margin: 2px 0 0; font-family: var(--display); font-size: 1.75rem; font-weight: 800; line-height: 1.02; letter-spacing: -.035em; overflow-wrap: anywhere; }
     .back-teaser { margin: 14px 0 0; color: #e4ddd6; }
     .back-remix { display: flex; align-items: center; gap: 12px; width: 100%; margin: 16px 0 0; padding: 8px 14px 8px 8px; border: 0; border-radius: 12px; background: rgb(0 0 0 / 30%); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+    .back-remix + .back-remix { margin-top: 8px; }
     @media (hover: hover) { .back-remix:hover { background: rgb(0 0 0 / 45%); } }
     .back-remix img { flex: 0 0 52px; width: 52px; height: 52px; object-fit: cover; clip-path: polygon(7% 0, 100% 0, 93% 100%, 0 100%); }
     .back-remix > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
