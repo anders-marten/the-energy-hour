@@ -379,3 +379,18 @@ test("language versions of a song link to each other with hreflang", async () =>
   assert.match(english, /hreflang="sv">Swedish version<\/a>/);
   assert.doesNotMatch(trackPage({ title: "Tokyo", audio: "" }, { slug: "tokyo" }), /hreflang/);
 });
+
+test("a track page counts listens only when the site build passes the counter", async () => {
+  const { trackPage } = await import("../src/track-page.js");
+  const track = { id: "42", title: "Song", audio: "https://media.trakks.org/a/42.m4a" };
+  assert.doesNotMatch(trackPage(track, { slug: "song" }), /startListenSession/);
+  const listeningScript = "function startListenSession(id) { calls.push(id); }\nfunction trackListening(audio) { calls.push(audio); }";
+  const html = trackPage(track, { slug: "song", listeningScript });
+  const script = html.match(/<script>(\(\(\) => \{\nfunction startListenSession.*?)<\/script>/s)[1];
+  const calls = [];
+  const audio = {};
+  new Function("calls", "document", script)(calls, { querySelector: (selector) => selector === ".player audio" ? audio : null });
+  assert.deepEqual(calls, ["42", audio]);
+  assert.ok(html.indexOf("<audio") < html.indexOf(script), "the player exists when the script runs");
+  assert.doesNotMatch(trackPage({ ...track, audio: "" }, { slug: "song", listeningScript }), /startListenSession/);
+});

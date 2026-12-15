@@ -62,9 +62,13 @@ for directory in tracks lyrics "$ARTIST/lyrics"; do
     echo "::warning::Could not remove deleted files under $ARTIST/$directory"
 done
 
+# A single slow answer must not fail the publication: curl tries again after a
+# timeout or a temporary server error. The time limit is per attempt.
+retry=(--retry 2 --retry-delay 2)
+
 purge() {
   printf 'AccessKey: %s\n' "$BUNNY_API_KEY" |
-    curl -fsS --max-time 30 --header @- --request POST --get \
+    curl -fsS --max-time 30 "${retry[@]}" --header @- --request POST --get \
       --data-urlencode "url=$1" --data-urlencode 'async=false' https://api.bunny.net/purge
 }
 
@@ -75,14 +79,14 @@ purge "$site/*"
 # published pages are then checked at the bucket's website origin, which is
 # what Bunny serves for every other artist.
 check="$site"
-moved=$(curl -sS --max-time 15 -o /dev/null -w '%{redirect_url}' "$site/")
+moved=$(curl -sS --max-time 15 "${retry[@]}" -o /dev/null -w '%{redirect_url}' "$site/")
 if [[ -z "${TRAKKS_TEST_SUFFIX:-}" && -n "$moved" && "$moved" != https://trakks.org/* ]]; then
   echo "$site/ redirects to $moved; checking pages at the origin"
   check="https://trakks-and134-hjalmar-pilot.s3-website.fr-par.scw.cloud/$prefix/$ARTIST"
 fi
 verify_page() {
   local file=$1 route=$2
-  curl -fsS --max-time 15 -D "$tmp/headers" -o "$tmp/page" "$check/$route"
+  curl -fsS --max-time 15 "${retry[@]}" -D "$tmp/headers" -o "$tmp/page" "$check/$route"
   cmp "$file" "$tmp/page"
   if [[ -z "${TRAKKS_TEST_SUFFIX:-}" ]] && grep -iEq '^x-robots-tag:.*noindex' "$tmp/headers"; then
     echo "Unexpected noindex header on $site/$route" >&2
@@ -98,5 +102,5 @@ done < <(find dist/tracks -type f -name index.html -print0)
 aws s3 cp dist/content-version.txt "$destination/content-version.txt" --endpoint-url "$origin" \
   --acl public-read --cache-control no-cache --only-show-errors
 purge "$site/content-version.txt"
-curl -fsS --max-time 15 -o "$tmp/version" "$site/content-version.txt"
+curl -fsS --max-time 15 "${retry[@]}" -o "$tmp/version" "$site/content-version.txt"
 cmp dist/content-version.txt "$tmp/version"

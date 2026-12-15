@@ -465,8 +465,10 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
       ${profileLinks(artist)}<p class="artist-more"><a href="${SITE}">${t.moreOnTrakks}</a></p>` : ""}
     </section>`;
   }).join("\n    ");
+  // The list of other artists has room for a short line only. A biography
+  // belongs on the artist's own page: here it would read as the page's own.
   const artistItems = sorted.map((artist) => {
-    const about = artist.tagline || firstParagraph(artist);
+    const about = artist.tagline || t.tracks(artist.tracks?.length || 0);
     return `<li data-artist="${escape(artist.slug)}"${hidden(artist !== current)}><a href="${escape(artist.href)}"><span class="name">${escape(artist.name)}</span>` +
       `${about ? `<span class="about">${escape(about)}</span>` : ""}</a></li>`;
   }).join("\n        ");

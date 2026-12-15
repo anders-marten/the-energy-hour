@@ -2,6 +2,18 @@
 
 Förslag, 2026-11-29. [AND-128](https://linear.app/ungap-ab/issue/AND-128/utred-hosting-och-cdn-for-trakksorg)
 
+## Utfall, 2026-12-15
+
+Det blev Bunny i stället för Scaleway Edge Services. Edge Services gav inget hanterat certifikat för `trakks.org` i provet den 30 november. Scaleway har kvar DNS och den gemensamma bucketen med ett prefix per artist. Rekommendationen nedan är kvar som underlag.
+
+| Del | Lösning i drift |
+|---|---|
+| `trakks.org` | `ALIAS` till Bunny pull zone 7108041, certifikat från Bunny. Regler i `deploy/bunny/`. |
+| `media.trakks.org` | Bunny pull zone `trakks-media`, samma mediabucket som tidigare. |
+| `admin.trakks.org` | `CNAME` till admin-funktionen på Scaleway. `admin.the-energy-hour.com` ligger kvar som alias. |
+| Artister | En sökväg per artist, `trakks.org/<artist>/`. Inga subdomäner och inget wildcard-certifikat. |
+| `the-energy-hour.com` | Oförändrat: CloudFront framför Scaleway. |
+
 ## Rekommendation
 
 Behåll Scaleway som registrar och DNS-leverantör. Använd en gemensam Scaleway Object Storage-bucket i website-läge och en Edge Services-pipeline för `trakks.org`. Publicera varje bygge under sitt artistprefix, exempelvis `hjalmar/` och `funkma/`. Använd en apex-`ALIAS` i Scaleway DNS om den valda Edge-endpointen kräver det och låt Edge Services hantera Let's Encrypt-certifikatet för `trakks.org`. Alla artistsökvägar delar certifikatet. Behåll The Energy Hours befintliga domän och distribution. [Scaleway om DNS-poster](https://www.scaleway.com/en/docs/domains-and-dns/reference-content/understanding-dns-records/) · [Edge Services-pipeline](https://www.scaleway.com/en/docs/edge-services/how-to/create-pipeline/)

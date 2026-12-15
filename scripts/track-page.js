@@ -338,7 +338,10 @@ const WAVE_PLAYER_SCRIPT = `(() => {
   if (document.readyState === "complete") load(); else window.addEventListener("load", load);
 })();`;
 
-function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous = null, next = null, more = [] } = {}) {
+// listeningScript is the source of src/listening-stats.js, passed in by the
+// site build (this renderer never reads files). Without it, or without a
+// track id, the page counts no listens.
+function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous = null, next = null, more = [], listeningScript = "" } = {}) {
   if (!slug) throw new Error("trackPage requires an explicit slug.");
   const url = trackUrl(slug);
   const title = `${track.title} – ${ARTIST_NAME}`;
@@ -363,6 +366,14 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
       ? `<div class="player" data-energy="${escapeHtml(energy)}" data-duration="${Number(track.duration) || 0}">${audioElement}</div>
     <script>${WAVE_PLAYER_SCRIPT}</script>`
       : `<div class="player">${audioElement}</div>`;
+  const listening = listeningScript && track.audio && track.id
+    ? `
+    <script>(() => {
+${listeningScript}
+startListenSession(${JSON.stringify(String(track.id)).replace(/</g, "\\u003c")});
+trackListening(document.querySelector(".player audio"));
+})();</script>`
+    : "";
 
   return `<!doctype html>
 <html lang="en">
@@ -436,7 +447,7 @@ function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous 
     <p class="byline">by <a href="${escapeHtml(SITE_HOME_URL)}">${escapeHtml(ARTIST_NAME)}</a></p>
     ${track.teaser ? `<p class="teaser">${escapeHtml(track.teaser)}</p>` : ""}
     ${languageLinksHtml(slug)}
-    ${audioSection}
+    ${audioSection}${listening}
     ${videoHtml(track, video)}
     ${openAppHtml(track)}
     ${trackNavHtml(previous, next)}
