@@ -51,6 +51,16 @@ excludes=(--exclude 'assets/*' --exclude content-version.txt)
 aws s3 cp dist/ "$destination/" --recursive --endpoint-url "$origin" \
   --acl public-read "${excludes[@]}" \
   --cache-control 'public,max-age=60' --only-show-errors
+# The copy above only adds and replaces. Remove the pages and lyrics of tracks
+# that are no longer in the build (deleted in the admin). Pages of tracks that
+# moved to another artist are in the build: they forward to the new address.
+# A failed cleanup does not stop the publication; the next one tries again.
+for directory in tracks lyrics "$ARTIST/lyrics"; do
+  mkdir -p "dist/$directory"
+  aws s3 sync "dist/$directory/" "$destination/$directory/" --delete --endpoint-url "$origin" \
+    --acl public-read --cache-control 'public,max-age=60' --no-progress ||
+    echo "::warning::Could not remove deleted files under $ARTIST/$directory"
+done
 
 purge() {
   printf 'AccessKey: %s\n' "$BUNNY_API_KEY" |
