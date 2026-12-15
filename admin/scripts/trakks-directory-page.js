@@ -97,6 +97,8 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       lyrics: onMedia(item.lyrics),
       credits: typeof item.credits === "string" ? item.credits.trim().slice(0, 300) : "",
       release: releaseFacts(item.release),
+      // The original of a remix, shown on the back when the page has it too.
+      ...(typeof item.remixOf === "string" && /^[A-Za-z0-9-]{1,80}$/.test(item.remixOf) ? { remixOf: item.remixOf } : {}),
       links: listeningLinks(item.links),
       artistSlug: artist.slug,
       // The track's own page (built with the artist's site) for search
@@ -708,6 +710,14 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
     body:has(.tile.playing) .back .eq i { animation: eq 1s ease-in-out infinite; }
     .back-title { margin: 2px 0 0; font-family: var(--display); font-size: 1.75rem; font-weight: 800; line-height: 1.02; letter-spacing: -.035em; overflow-wrap: anywhere; }
     .back-teaser { margin: 14px 0 0; color: #e4ddd6; }
+    .back-remix { display: flex; align-items: center; gap: 12px; width: 100%; margin: 16px 0 0; padding: 8px 14px 8px 8px; border: 0; border-radius: 12px; background: rgb(0 0 0 / 30%); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+    @media (hover: hover) { .back-remix:hover { background: rgb(0 0 0 / 45%); } }
+    .back-remix img { flex: 0 0 52px; width: 52px; height: 52px; object-fit: cover; clip-path: polygon(7% 0, 100% 0, 93% 100%, 0 100%); }
+    .back-remix > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .back-remix small { display: block; color: #c9c2cf; font-size: .8rem; }
+    .back-remix b { display: block; line-height: 1.25; }
+    .back-remix > i { flex: 0 0 32px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: #1b1110; }
+    .back-remix svg { width: 15px; height: 15px; fill: currentColor; }
     .back-section { margin-top: 24px; }
     .back-heading { margin: 0 0 8px; color: var(--accent); font-size: .7rem; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
     .back-section p { margin: 0; color: #dcd6df; line-height: 1.6; }
