@@ -613,12 +613,12 @@
           <div id="release-fields">
             <div class="section-title">Release <span class="save-state" aria-live="polite"></span></div>
             <div class="field-grid">
-              <div><label for="release-type">Typ</label><select id="release-type"><option value="">Ingen uppgift</option><option>Single</option><option>EP</option><option>Album</option><option>Remix</option></select></div>
+              <div><label for="release-type">Typ</label><select id="release-type"><option value="">Ingen uppgift</option><option>Single</option><option>EP</option><option>Album</option><option>Remix</option><option>Version</option></select></div>
               <div id="remix-of-field" class="combobox" hidden>
-                <label for="remix-of">Original</label>
+                <label for="remix-of" id="remix-of-label">Original</label>
                 <input id="remix-of" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="remix-of-list" aria-describedby="remix-of-hint" autocomplete="off" spellcheck="false" placeholder="Sök på titel eller artist">
-                <ul id="remix-of-list" role="listbox" aria-label="Förslag på original" hidden></ul>
-                <p class="hint" id="remix-of-hint">Låten som remixen bygger på. Lämna tomt om den inte finns på Trakks.</p>
+                <ul id="remix-of-list" role="listbox" aria-label="Förslag på låtar" hidden></ul>
+                <p class="hint" id="remix-of-hint"></p>
               </div>
               <div><label for="release-date">Releasedatum</label><input id="release-date" type="date"></div>
               <div><label for="release-label">Skivbolag</label><input id="release-label" autocomplete="off"></div>
@@ -2651,19 +2651,25 @@
     for (const input of Object.values(releaseInputs)) {
       input.addEventListener("change", async () => {
         const release = currentRelease();
+        const track = currentTrack;
+        // The server drops the link to another track when the type changes.
+        const dropped = track && release.type !== (track.release_type || "") ? track.remix_of : null;
+        if (dropped) track.remix_of = null;
         if (await saveGroup($("#release-fields"), { release })) {
           Object.assign(currentTrack, { release_type: release.type, release_date: release.date, label: release.label, isrc: release.isrc, barcode: release.barcode });
-          // The server drops the original when the track is no longer a remix.
-          if (release.type !== "Remix") currentTrack.remix_of = null;
           refreshEditor();
-        }
+        } else if (dropped && !track.remix_of) track.remix_of = dropped;
       });
     }
 
-    // The original of a remix: a search field with suggestions (a combobox),
-    // since the list of tracks can be long. Only a chosen suggestion is
-    // saved; other text goes back to the saved original, and an emptied
-    // field removes it.
+    // The original of a remix, or another version of the same song: a search
+    // field with suggestions (a combobox), since the list of tracks can be
+    // long. Only a chosen suggestion is saved; other text goes back to the
+    // saved track, and an emptied field removes it.
+    const REMIX_OF_TEXT = {
+      Remix: ["Original", "Låten som remixen bygger på."],
+      Version: ["Version av", "En annan version av samma låt. Det räcker att koppla den ena."]
+    };
     function remixOfLabel(original) {
       return original ? `${original.title} – ${original.artist}` : "";
     }
@@ -2681,7 +2687,9 @@
 
     function fillRemixOf(track) {
       closeRemixOf();
-      remixOfField.hidden = releaseInputs.type.value !== "Remix";
+      const words = REMIX_OF_TEXT[releaseInputs.type.value];
+      remixOfField.hidden = !words;
+      if (words) [$("#remix-of-label").textContent, $("#remix-of-hint").textContent] = words;
       remixOfInput.value = remixOfLabel(track?.remix_of);
     }
 

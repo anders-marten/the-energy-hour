@@ -479,19 +479,35 @@ function boot() {
   // link (remixOf), its original finds it among the page's tracks. A track
   // the page does not have is left out (an artist's own domain only has
   // their tracks).
-  const originalOf = (track) => track.remixOf && tracks.find((item) => item.id === track.remixOf);
-  const remixesOf = (track) => tracks.filter((item) => item.remixOf === track.id);
+  const isVersion = (track) => Boolean(track.remixOf) && track.release?.type === "Version";
+  const originalOf = (track) => track.remixOf && !isVersion(track) && tracks.find((item) => item.id === track.remixOf);
+  const remixesOf = (track) => tracks.filter((item) => item.remixOf === track.id && !isVersion(item));
 
-  // Whether a cover can be turned over: there is something to read or a
-  // remix or original to go on to.
-  function hasBack(track) {
-    return Boolean(track.story || track.lyrics || originalOf(track) || remixesOf(track).length);
+  // Versions of the same song are equals: each one shows all the others,
+  // whichever of them carries the links.
+  function versionsOf(track) {
+    const ids = new Set([track.id]);
+    let before;
+    do {
+      before = ids.size;
+      for (const item of tracks) {
+        if (isVersion(item) && (ids.has(item.id) || ids.has(item.remixOf))) ids.add(item.id).add(item.remixOf);
+      }
+    } while (ids.size > before);
+    return tracks.filter((item) => item !== track && ids.has(item.id));
   }
 
-  function remixButtons(track) {
+  // Whether a cover can be turned over: there is something to read or
+  // another track to go on to.
+  function hasBack(track) {
+    return Boolean(track.story || track.lyrics || linkedButtons(track).length);
+  }
+
+  function linkedButtons(track) {
     const original = originalOf(track);
     return [
       ...(original ? [remixButton(track, original, say("Remix av", "Remix of"))] : []),
+      ...versionsOf(track).map((version) => remixButton(track, version, say("Finns också som", "Also as"))),
       ...remixesOf(track).map((remix) => remixButton(track, remix, say("Finns också som remix", "Also as a remix")))
     ];
   }
@@ -569,7 +585,7 @@ function boot() {
     scroller.append(head);
 
     if (track.teaser) scroller.append(text("p", "back-teaser", track.teaser));
-    scroller.append(...remixButtons(track));
+    scroller.append(...linkedButtons(track));
 
     const story = section("story", say("Berättelse", "Story"));
     const storyText = document.createElement("div");

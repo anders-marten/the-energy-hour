@@ -171,11 +171,13 @@ export const LINK_PLATFORMS = {
 };
 
 // Single, EP and Album are schema.org's MusicAlbumReleaseType values, as used
-// on the track pages. A Remix can also point at its original (remixOf).
-export const REMIX = "Remix";
-export const RELEASE_TYPES = ["Single", "EP", "Album", REMIX];
+// on the track pages. The linked types can also point at another track
+// (remixOf): a Remix at its original, a Version at any other version of the
+// same song.
+export const LINKED_TYPES = ["Remix", "Version"];
+export const RELEASE_TYPES = ["Single", "EP", "Album", ...LINKED_TYPES];
 
-// A search for a remix's original as ILIKE patterns: every word has to occur
+// A search for the track to link to as ILIKE patterns: every word has to occur
 // somewhere in the title or the artist's name, in any order.
 export function searchPatterns(query) {
   return String(query ?? "").normalize("NFC").trim().slice(0, 200).split(/\s+/).filter(Boolean)
@@ -230,8 +232,8 @@ export function validateTrackUpdate(input) {
   }
   if (input?.remixOf !== undefined) {
     const id = input.remixOf || null;
-    if (id !== null && (typeof id !== "string" || !/^[A-Za-z0-9-]{1,80}$/.test(id))) throw new Error("Ogiltigt original.");
-    if (id && result.release && result.release.type !== REMIX) throw new Error("Bara en remix kan ha ett original.");
+    if (id !== null && (typeof id !== "string" || !/^[A-Za-z0-9-]{1,80}$/.test(id))) throw new Error("Ogiltig koppling.");
+    if (id && result.release && !LINKED_TYPES.includes(result.release.type)) throw new Error("Bara en remix eller version kan kopplas till en låt.");
     result.remixOf = id;
   }
   if (input?.links !== undefined) {

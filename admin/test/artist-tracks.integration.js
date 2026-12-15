@@ -543,6 +543,25 @@ test("database sign-in and workspace memberships scope the entire track workflow
       assert.equal(await link(trackId), null);
       assert.equal("remixOf" in (await entry()), false);
 
+      // Versions are equals: each can be found from, and point at, the other.
+      await request("PATCH", path, { ...remix, body: { release: { type: "Version" } } });
+      await request("PATCH", path, { ...remix, body: { remixOf: originalId } });
+      assert.equal((await entry()).remixOf, originalId);
+      assert.equal((await entry()).release.type, "Version");
+      await request("PATCH", originalPath, { ...original, body: { release: { type: "Version" } } });
+      assert.ok((await search(originalPath, createdArtistId, slug)).includes(trackId));
+      await request("PATCH", originalPath, { ...original, body: { remixOf: trackId } });
+      assert.equal(await link(originalId), trackId);
+      assert.ok(!(await search(path, artistId, slug)).includes(trackId));
+
+      // A version that becomes a remix starts without a link, and cannot be
+      // a remix of its own version.
+      await request("PATCH", path, { ...remix, body: { release: { type: "Remix" } } });
+      assert.equal(await link(trackId), null);
+      await request("PATCH", path, { ...remix, body: { remixOf: originalId }, status: 409 });
+      await request("PATCH", originalPath, { ...original, body: { release: {} } });
+      assert.equal(await link(originalId), null);
+
       // Deleting an original leaves the remix in place without a link.
       const temporary = randomUUID();
       await owner.query(
