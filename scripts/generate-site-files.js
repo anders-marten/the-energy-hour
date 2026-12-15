@@ -18,6 +18,7 @@ const {
   escapeHtml
 } = require("./generate-seo-content");
 const { trackPage } = require("./track-page");
+const { movedTracks, movedPage } = require("./moved-tracks");
 const {
   SITE_URL,
   SITE_BASE_PATH,
@@ -85,6 +86,16 @@ for (const track of tracks) {
       .map((other) => ({ title: other.title, slug: slugs.get(other.id) }))
   }));
   written += 1;
+}
+
+// Old addresses of tracks that now belong to another artist, unless a track
+// here has taken the address since.
+const taken = new Set(slugs.values());
+const moved = movedTracks();
+for (const track of moved.filter(({ slug }) => !taken.has(slug))) {
+  const dir = path.join(distDir, "tracks", track.slug);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "index.html"), movedPage(track));
 }
 
 // lastmod: a track page's release date, and for the home page the newest
@@ -156,6 +167,7 @@ async function writeDomainPage() {
   artist.tracks = normalizeTracks(playlist, artist, ARTIST.mediaBaseUrl);
   const html = await renderDirectoryPage([artist], artist.slug, {
     domain: true,
+    moved,
     icons: { icon32: "/images/favicon-32.png", icon192: "/images/icon-192.png", apple: "/images/icon-180.png" }
   });
   fs.writeFileSync(path.join(distDir, "index.html"), html);

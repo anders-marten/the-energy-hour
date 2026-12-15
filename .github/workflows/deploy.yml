@@ -402,6 +402,7 @@ jobs:
         env:
           ARTIST: ${{ matrix.artist }}
           BUILD_FROM_PROFILE: ${{ matrix.profile }}
+          MOVED_TRACKS: ${{ toJSON(matrix.moved) }}
           TEH_PLAYLIST_MODE: ${{ vars.TEH_PLAYLIST_MODE || 'root' }}
           VITE_STATS_URL: ${{ matrix.artist == 'the-energy-hour' && env.STATS_URL || '' }}
           ARTIST_PROFILE_DATABASE_URL: ${{ matrix.profile && secrets.ARTIST_PROFILE_DATABASE_URL || '' }}
@@ -496,6 +497,7 @@ jobs:
         env:
           ARTIST: the-energy-hour
           TEH_TRAKKS_BUILD: 'true'
+          MOVED_TRACKS: ${{ toJSON(matrix.moved) }}
           TEH_PLAYLIST_MODE: ${{ vars.TEH_PLAYLIST_MODE || 'root' }}
           VITE_STATS_URL: ${{ env.STATS_URL }}
         run: npm run build

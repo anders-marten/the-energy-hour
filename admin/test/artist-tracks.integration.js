@@ -384,6 +384,113 @@ test("database sign-in and workspace memberships scope the entire track workflow
       assert.equal(await readObject("the-energy-hour/playlist.json"), prefixed);
       assert.equal(await readObject("playlist.json"), prefixed);
     });
+    await t.test("a published track moves to another artist and back", async () => {
+      const createdKey = target.playlistKey;
+      const list = async (key) => JSON.parse(await readObject(key));
+      const ids = async (key) => (await list(key)).map(({ id }) => id);
+      const from = { artist: artistId };
+      const movePath = path + "/move";
+      const move = (artist, options) => request("POST", movePath, { artist, ...options });
+      const rowOf = async () => (await owner.query(
+        "SELECT artist_id, featured, lyrics_object_key FROM energy_hour.track WHERE id=$1", [trackId])).rows[0];
+      const moves = async () => (await owner.query(
+        "SELECT artist_id, slug FROM energy_hour.track_move WHERE track_id=$1", [trackId])).rows;
+      const movedTargets = () => readTargets(["scripts/select-artist-builds.js", "push"]).include
+        .find(({ artist }) => artist === slug)?.moved;
+      const body = { artistId: createdArtistId };
+      const audio = endpoint + "/" + bucket + "/" + slug + "/live.m4a";
+
+      // Only an owner of both artists, and not while the track is processed.
+      await request("GET", movePath, { ...own, status: 403 });
+      await move(artistId, { body, cookie: artistUser.cookie, status: 403 });
+      await owner.query("UPDATE energy_hour.workspace_member SET role='owner' WHERE user_id=$1", [artistUser.id]);
+      await move(artistId, { body: { artistId: THE_ENERGY_HOUR }, cookie: artistUser.cookie, status: 404 });
+      await owner.query("UPDATE energy_hour.workspace_member SET role='editor' WHERE user_id=$1", [artistUser.id]);
+      await move(artistId, { body: { artistId }, status: 400 });
+      assert.match((await move(artistId, { body, status: 409 })).error, /bearbetas/);
+
+      await request("PATCH", path, { ...from, body: { title: slug, lyrics: "Moved lyrics", featured: true, release: { date: "2025-05-05" } } });
+      await owner.query("UPDATE energy_hour.track SET status='published' WHERE id=$1", [trackId]);
+      const [before] = await list(playlistKey);
+      await s3.send(new PutObjectCommand({ Bucket: bucket, Key: playlistKey, Body: JSON.stringify([{ ...before, audio, duration: 12 }]) }));
+      const [first] = await list(createdKey);
+      const older = { ...first, id: "older", slug: "older", release: { date: "2024-01-01" } };
+      const newer = { ...first, release: { date: "2026-01-01" } };
+      await s3.send(new PutObjectCommand({ Bucket: bucket, Key: createdKey, Body: JSON.stringify([newer, older]) }));
+
+      // media-job holding the track's lock also counts as processing.
+      const job = await owner.connect();
+      try {
+        await job.query("SELECT pg_advisory_lock(hashtext($1))", [trackId]);
+        assert.match((await move(artistId, { body, status: 409 })).error, /bearbetas/);
+      } finally {
+        await job.query("SELECT pg_advisory_unlock(hashtext($1))", [trackId]);
+        job.release();
+      }
+
+      // An address that is taken at the new artist stops the move.
+      const { rows: [{ id: firstId }] } = await owner.query("SELECT id FROM energy_hour.track WHERE artist_id=$1", [createdArtistId]);
+      await owner.query("UPDATE energy_hour.track SET slug=$1 WHERE id=$2", [slug, firstId]);
+      const preview = async () => (await request("GET", movePath, from)).targets.find(({ id }) => id === createdArtistId);
+      assert.equal((await preview()).taken_by, "First track");
+      assert.match((await move(artistId, { body, status: 409 })).error, /redan en låt/);
+      await owner.query("UPDATE energy_hour.track SET slug='first-track' WHERE id=$1", [firstId]);
+      assert.deepEqual(await preview(), {
+        id: createdArtistId, name: edited.name, url: "http://127.0.0.1:9/" + profile.slug + "/tracks/" + slug + "/",
+        built: true, dated: true, taken_by: null
+      });
+      assert.equal((await rowOf()).artist_id, artistId);
+
+      // A failed write leaves everything as it was.
+      const put = S3Client.prototype.send;
+      const failing = t.mock.method(S3Client.prototype, "send", function send(command) {
+        if (command.input.Key === playlistKey && command instanceof PutObjectCommand && !failing.failed) {
+          failing.failed = true;
+          return Promise.reject(new Error("storage is down"));
+        }
+        return put.call(this, command);
+      });
+      const errors = t.mock.method(console, "error", () => {});
+      try {
+        await move(artistId, { body, status: 502 });
+      } finally {
+        failing.mock.restore();
+        errors.mock.restore();
+      }
+      assert.equal((await rowOf()).artist_id, artistId);
+      assert.deepEqual(await ids(playlistKey), [trackId]);
+      assert.deepEqual(await ids(createdKey), [firstId, "older"]);
+      assert.deepEqual(await moves(), []);
+
+      // Its release date places it; media, texts and id are unchanged.
+      await move(artistId, { body });
+      assert.deepEqual(await ids(playlistKey), []);
+      assert.deepEqual(await ids(createdKey), [firstId, trackId, "older"]);
+      const movedKey = profile.slug + "/lyrics/" + trackId + ".txt";
+      const moved = (await list(createdKey))[1];
+      assert.deepEqual([moved.audio, moved.duration, moved.slug, moved.featured, moved.lyrics],
+        [audio, 12, slug, false, endpoint + "/" + bucket + "/" + movedKey]);
+      assert.equal(await readObject(movedKey), "Moved lyrics");
+      assert.deepEqual(await rowOf(), { artist_id: createdArtistId, featured: false, lyrics_object_key: movedKey });
+      assert.deepEqual(await moves(), [{ artist_id: artistId, slug }]);
+      await request("PATCH", path, { ...from, body: { teaser: "x" }, status: 404 });
+      await request("PATCH", path, { artist: createdArtistId, body: { title: slug, teaser: "Edited after the move" } });
+      assert.equal((await list(createdKey))[1].teaser, "Edited after the move");
+
+      // The old artist's build learns where the track went.
+      await owner.query("UPDATE energy_hour.artist SET build_enabled=true WHERE id=$1", [artistId]);
+      const site = "https://trakks.org/" + profile.slug + "/";
+      assert.deepEqual(movedTargets(), [{ id: trackId, slug, page: site + "tracks/" + slug + "/", player: site + "?track=" + trackId }]);
+
+      // Moving back removes the forwarding at the address it returns to.
+      await move(createdArtistId, { body: { artistId } });
+      assert.deepEqual(await ids(playlistKey), [trackId]);
+      assert.deepEqual(await ids(createdKey), [firstId, "older"]);
+      assert.deepEqual(await moves(), [{ artist_id: createdArtistId, slug }]);
+      assert.equal(movedTargets(), undefined);
+      await owner.query("UPDATE energy_hour.artist SET build_enabled=false WHERE id=$1", [artistId]);
+      await s3.send(new PutObjectCommand({ Bucket: bucket, Key: createdKey, Body: JSON.stringify([first]) }));
+    });
     await request("PUT", profilePath, { body: { ...edited, build_enabled: false } });
 
     // Publishing an artist from the artist list turns its build on, once
@@ -406,7 +513,7 @@ test("database sign-in and workspace memberships scope the entire track workflow
     await request("POST", profilePath + "/publish");
     assert.equal((await listedArtist(createdArtistId)).publication, "unknown");
     const { rows: audit } = await owner.query(
-      "SELECT action FROM energy_hour.admin_audit WHERE artist_id=$1", [createdArtistId]
+      "SELECT action FROM energy_hour.admin_audit WHERE artist_id=$1 AND action <> 'move-track'", [createdArtistId]
     );
     assert.deepEqual(audit.map(({ action }) => action), ["publish-artist"]);
     await request("PUT", profilePath, { body: { ...edited, build_enabled: false } });

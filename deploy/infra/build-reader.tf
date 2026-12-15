@@ -4,7 +4,8 @@
 # provider requires a password argument, so a write-only one is given, but
 # ignore_changes on its version keeps OpenTofu from ever sending it. To rotate,
 # drop the ignore_changes, bump the version, apply, and set the secret anew. Its table grants live in
-# admin/migrations/019_build_reader_grants.sql: SELECT on energy_hour.artist only.
+# admin/migrations/019_build_reader_grants.sql and 022_track_moves.sql: SELECT on
+# energy_hour.artist and the view energy_hour.moved_track only.
 import {
   to = scaleway_rdb_user.build_reader
   id = "fr-par/56a5d49a-7901-44ec-ba11-8eb9c798846f/energy_hour_artist_build_reader"

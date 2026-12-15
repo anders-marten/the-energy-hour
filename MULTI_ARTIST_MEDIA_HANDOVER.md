@@ -171,3 +171,23 @@ For a routing rollback, restore the saved rule order and disable the shared rule
 - Deleting one artist's track leaves another artist's playlist entry and lyrics intact when both tracks have the same slug.
 - Edit an existing The Energy Hour lyric at `lyrics/<slug>.txt` through admin and refresh the entry through media-job. The updated text is served at the exact original URL, the playlist retains that URL, and no ID-based lyrics object is created for that track.
 - Publish first-time lyrics after the artist's cutover for both a new track and an already published track that previously had no lyrics. The object key is `<artistSlug>/lyrics/<trackId>.txt`, the playlist points to that object, and subsequent writes reuse it.
+
+## Moving a track to another artist
+
+An owner of both artists (or a superadmin) moves a published track from its
+Mer tab in the admin, "Flytta till annan artist…" (`moveTrack` in
+`admin/src/handler.js`).
+
+- The track keeps its id, so its listening statistics follow it. Audio, cover,
+  texts, release facts and links are unchanged, the label included. The media
+  files stay under their old object keys; only the lyrics file is written again,
+  under the new artist's prefix.
+- It is placed by release date in the new artist's playlist and is no longer
+  featured. It has one home: it leaves the old artist's playlist.
+- The move is refused while the track is being processed, and when the new
+  artist already has a track with the same address.
+- `energy_hour.track_move` remembers the old address. The view
+  `energy_hour.moved_track` gives it to the builds through the build matrix
+  (`MOVED_TRACKS`, `scripts/moved-tracks.js`): the old artist's site gets a page
+  at the old address that forwards to the new one, and its artist page forwards
+  old `?track=<id>` links. Moving the track back removes the forwarding.

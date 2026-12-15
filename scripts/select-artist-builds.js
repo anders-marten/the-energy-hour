@@ -19,7 +19,7 @@ function selectTargets(event, versionsDir) {
 
   const targets = readTargets();
   if (all) return targets;
-  return targets.filter(({ artist, profile }) => {
+  return targets.filter(({ artist, profile, moved }) => {
     try {
       const script = profile ? "admin/scripts/build-artist-site.js" : "scripts/fetch-playlist-data.js";
       const current = execFileSync(process.execPath, [script, "--fingerprint"], {
@@ -27,6 +27,7 @@ function selectTargets(event, versionsDir) {
         env: {
           ...process.env,
           ARTIST: artist,
+          MOVED_TRACKS: JSON.stringify(moved || []),
           PLAYLIST_DATA_BASE_URL: process.env.PLAYLIST_DATA_BASE_URL || "http://127.0.0.1:8791/the-energy-hour-media-local"
         },
         encoding: "utf8",

@@ -47,7 +47,20 @@ export function formatTime(seconds) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
+// An old ?track=<id> link to a track that now belongs to another artist
+// (scripts/moved-tracks.js) goes on to that artist's page.
+function movedLocation() {
+  const moved = JSON.parse(document.getElementById("trakks-moved")?.textContent || "{}");
+  const id = new URLSearchParams(location.search).get("track");
+  return id && Object.hasOwn(moved, id) ? moved[id] : null;
+}
+
 function boot() {
+  const movedTo = movedLocation();
+  if (movedTo) {
+    location.replace(movedTo);
+    return;
+  }
   const dataElement = document.getElementById("trakks-tracks");
   const root = document.getElementById("mosaic");
   if (!dataElement || !root) return;

@@ -394,7 +394,7 @@ const EN = {
  * page: every artist's tracks are embedded, and the script switches between
  * them in place (see trakks-mosaic.js), so the music keeps playing.
  */
-export async function renderDirectoryPage(artists, slug = null, { domain = false, icons = TRAKKS_ICONS } = {}) {
+export async function renderDirectoryPage(artists, slug = null, { domain = false, icons = TRAKKS_ICONS, moved = [] } = {}) {
   const current = slug ? artists.find((artist) => artist.slug === slug) : null;
   if (slug && !current) throw new Error("Unknown artist: " + slug);
   // On the artist's own domain (e.g. the-energy-hour.com) the page is the
@@ -904,7 +904,8 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
   </footer>
   <button class="player-peek" type="button" aria-label="${t.discover}" tabindex="-1"></button>
   <script type="application/json" id="trakks-tracks">${scriptJson(ordered)}</script>
-  <script type="application/json" id="trakks-artists">${scriptJson(artistCards)}</script>
+  <script type="application/json" id="trakks-artists">${scriptJson(artistCards)}</script>${moved.length ? `
+  <script type="application/json" id="trakks-moved">${scriptJson(Object.fromEntries(moved.map(({ id, player }) => [id, player])))}</script>` : ""}
   <script type="module">
 ${await mosaicScript()}
   </script>

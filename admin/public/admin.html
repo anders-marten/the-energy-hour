@@ -311,6 +311,11 @@
     .lock-btn.is-open .lock-open { display: block; }
     .lock-btn.is-open { color: var(--accent); border-color: var(--accent); }
     #artist-error, #publish-error, .field-problem { color: var(--bad); }
+    #move-dialog { width: min(480px, calc(100% - 24px)); padding: 18px; color: var(--text); background: var(--field); }
+    #move-dialog::backdrop { background: rgb(0 0 0 / 65%); }
+    #move-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    #move-facts { margin: 12px 0 0; padding-left: 20px; color: var(--muted); line-height: 1.7; overflow-wrap: anywhere; }
+    #move-error { color: var(--bad); }
     #publish-dialog { width: min(440px, calc(100% - 24px)); padding: 18px; color: var(--text); background: var(--field); }
     #publish-dialog::backdrop { background: rgb(0 0 0 / 65%); }
     #publish-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
@@ -639,6 +644,13 @@
             <label class="check"><input id="featured" type="checkbox"> Utvald låt</label>
             <p class="hint">Appen öppnar på den utvalda låten och den visas överst på startsidan. Bara en låt kan vara utvald, så en annan utvald låt avmarkeras.</p>
           </div>
+          <div id="move-fields" hidden>
+            <div class="section-title">Flytta</div>
+            <div class="danger-zone" style="margin-top:10px">
+              <span>Flyttar låten till en annan artist. Lyssningar, filer, texter och länkar följer med.</span>
+              <button id="move-track" class="btn" type="button" aria-haspopup="dialog">Flytta till annan artist…</button>
+            </div>
+          </div>
           <div class="section-title">Ta bort</div>
           <div class="danger-zone" style="margin-top:10px">
             <span id="danger-text">Tar bort låten, låtsidan och alla filer permanent.</span>
@@ -666,6 +678,20 @@
       <footer>
         <button id="publish-cancel" class="btn" type="button">Avbryt</button>
         <button id="publish-confirm" class="btn btn-primary" type="submit">Publicera</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="move-dialog" class="card" aria-labelledby="move-dialog-title">
+    <form id="move-form">
+      <h2 id="move-dialog-title"></h2>
+      <label for="move-artist">Ny artist</label>
+      <select id="move-artist" required></select>
+      <ul id="move-facts" aria-live="polite"></ul>
+      <p id="move-error" role="alert" hidden></p>
+      <footer>
+        <button id="move-cancel" class="btn" type="button">Avbryt</button>
+        <button id="move-confirm" class="btn btn-primary" type="submit" disabled>Flytta låten</button>
       </footer>
     </form>
   </dialog>
@@ -2104,6 +2130,7 @@
       $("#replace-audio-limiter-field").hidden = !selectedTrackPublished;
       cancelButton.hidden = selectedTrackPublished || !currentTrackId;
       deleteTrackButton.hidden = !selectedTrackPublished;
+      $("#move-fields").hidden = !selectedTrackPublished || activeWorkspace?.role !== "owner";
       dangerText.textContent = selectedTrackPublished
         ? "Tar bort låten, låtsidan och alla filer permanent."
         : "Kastar utkastet och dess uppladdade filer.";
@@ -2688,6 +2715,90 @@
     deleteTrackButton.addEventListener("click", () => {
       const title = titleInput.value || "Namnlös låt";
       if (currentTrackId) deleteTrack(currentTrackId, title);
+    });
+
+    // ---- Move to another artist ----
+
+    const moveDialog = $("#move-dialog");
+    const moveSelect = $("#move-artist");
+    const moveError = $("#move-error");
+    const moveConfirmButton = $("#move-confirm");
+    const moveCancelButton = $("#move-cancel");
+    let moveTargets = [];
+    let movingTrack = null;
+
+    function showMoveError(text) {
+      moveError.textContent = text;
+      moveError.hidden = !text;
+    }
+
+    function renderMoveFacts() {
+      const target = moveTargets.find((artist) => artist.id === moveSelect.value);
+      moveConfirmButton.disabled = !target || Boolean(target.taken_by);
+      showMoveError(target?.taken_by
+        ? `${target.name} har redan en låt med samma adress: ${target.taken_by}. Ta bort den först.` : "");
+      const facts = !target || target.taken_by ? [] : [
+        target.built
+          ? `Ny adress: ${target.url.replace(/^https?:\/\//, "")}. Den gamla adressen skickar vidare dit.`
+          : `${target.name} är inte publicerad på trakks.org än. Låten syns inte förrän artisten publiceras.`,
+        "Lyssningar, ljud, omslag, texter, utgivningsfakta och länkar följer med.",
+        target.dated ? "Låten hamnar i listan efter sitt utgivningsdatum." : "Låten saknar utgivningsdatum och hamnar sist i listan.",
+        ...(featuredInput.checked ? ["Låten är inte längre utvald."] : []),
+        "Läs igenom berättelse, medverkande och skivbolag efter flytten. De ändras inte.",
+        "Sajterna uppdateras inom cirka tio minuter."
+      ];
+      $("#move-facts").replaceChildren(...facts.map((text) => {
+        const item = document.createElement("li");
+        item.textContent = text;
+        return item;
+      }));
+    }
+
+    $("#move-track").addEventListener("click", async () => {
+      if (!currentTrackId || pendingTrackWork || moveDialog.open) return;
+      const track = { id: currentTrackId, title: titleInput.value || "Namnlös låt" };
+      setMessage("");
+      try {
+        ({ targets: moveTargets } = await api(`/api/tracks/${encodeURIComponent(track.id)}/move`));
+      } catch (error) {
+        setMessage(error.message, true);
+        return;
+      }
+      if (currentTrackId !== track.id || moveDialog.open) return;
+      if (!moveTargets.length) {
+        setMessage("Det finns ingen annan artist att flytta låten till.", true);
+        return;
+      }
+      movingTrack = track;
+      $("#move-dialog-title").textContent = `Flytta "${track.title}"`;
+      moveSelect.replaceChildren(new Option("Välj artist", ""), ...moveTargets.map((artist) => new Option(artist.name, artist.id)));
+      renderMoveFacts();
+      moveDialog.showModal();
+    });
+    moveSelect.addEventListener("change", renderMoveFacts);
+    moveCancelButton.addEventListener("click", () => moveDialog.close());
+    moveDialog.addEventListener("cancel", (event) => {
+      if (moveCancelButton.disabled) event.preventDefault();
+    });
+    $("#move-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const target = moveTargets.find((artist) => artist.id === moveSelect.value);
+      if (!target || !movingTrack || moveConfirmButton.disabled) return;
+      moveConfirmButton.disabled = moveCancelButton.disabled = moveSelect.disabled = true;
+      showMoveError("");
+      try {
+        await api(`/api/tracks/${encodeURIComponent(movingTrack.id)}/move`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ artistId: target.id })
+        });
+        moveDialog.close();
+        resetForm();
+        setMessage(`"${movingTrack.title}" är flyttad till ${target.name}. Läs igenom låtens texter där.`);
+      } catch (error) {
+        showMoveError(error.message);
+        moveConfirmButton.disabled = false;
+      } finally {
+        moveCancelButton.disabled = moveSelect.disabled = false;
+      }
     });
 
     // "Kasta utkastet": removes an unpublished draft (and its uploads).
