@@ -222,6 +222,7 @@ export function buildPlaylistEntry(row, mediaBase, lyricsUrl = "") {
     color: row.cover_color || "",
     duration: Number(row.duration_seconds),
     featured: Boolean(row.featured),
+    remixOf: orUndefined(row.remix_of_id),
     links: row.links && typeof row.links === "object" ? row.links : {}
   };
 }

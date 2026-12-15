@@ -59,6 +59,8 @@ test("builds an absolute-URL playlist entry from a track row", () => {
   assert.equal(entry.duration, 123.4);
   assert.equal(entry.release.type, "Single");
   assert.equal(entry.release.label, undefined);
+  assert.equal(entry.remixOf, undefined);
+  assert.equal(buildPlaylistEntry({ id: "t2", remix_of_id: "t1" }, "https://media.trakks.org").remixOf, "t1");
   assert.deepEqual(entry.links, { spotify: "https://open.spotify.com/x" });
 });
 

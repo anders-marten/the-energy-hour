@@ -1188,6 +1188,8 @@ async function publishTrackEntry(trackId) {
       story: row.story || "",
       credits: row.credits || "",
       featured: row.featured === true,
+      // Undefined drops an earlier link from the entry.
+      remixOf: row.remix_of_id || undefined,
       lyrics: lyrics.url,
       release: {
         type: row.release_type || undefined,

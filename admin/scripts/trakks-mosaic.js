@@ -475,6 +475,33 @@ function boot() {
     return element;
   }
 
+  // On a remix: the track it was made from, which plays when chosen. An
+  // original by another artist says whose it is. Nothing when the page does
+  // not have the original (an artist's own domain only has their tracks).
+  function originalButton(track) {
+    const original = track.remixOf && tracks.find((item) => item.id === track.remixOf);
+    if (!original) return null;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "back-remix";
+    button.setAttribute("aria-label", say(`Remix av ${original.title}. Spela originalet`, `Remix of ${original.title}. Play the original`));
+    const image = document.createElement("img");
+    image.src = smallCover(original);
+    image.alt = "";
+    const words = document.createElement("span");
+    words.append(text("small", "", say("Remix av", "Remix of")), text("b", "", original.title));
+    if (original.artistSlug !== track.artistSlug) words.append(text("small", "", original.artist));
+    button.append(image, words);
+    button.insertAdjacentHTML("beforeend", `<i aria-hidden="true">${PLAY_ICON}</i>`);
+    button.addEventListener("click", () => {
+      closeStory();
+      // On an artist's page, another artist's cover is on that artist's page.
+      if (!order.includes(original)) setFilter(original.artistSlug, true);
+      start(original, true, true);
+    });
+    return button;
+  }
+
   function buildStory(track, page) {
     const artist = artists.find((item) => item.slug === track.artistSlug);
     const back = document.createElement("div");
@@ -524,6 +551,8 @@ function boot() {
     scroller.append(head);
 
     if (track.teaser) scroller.append(text("p", "back-teaser", track.teaser));
+    const original = originalButton(track);
+    if (original) scroller.append(original);
 
     const story = section("story", say("Berättelse", "Story"));
     const storyText = document.createElement("div");

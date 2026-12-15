@@ -477,6 +477,14 @@ test("the page opens on the latest release, preloads its cover and composes text
   assert.equal(preload(await renderDirectoryPage([])), undefined, "no tracks, no preload");
 });
 
+test("a remix keeps its original's id for the back of the cover", () => {
+  const entry = (id, remixOf) => ({ id, title: id, cover: `${MEDIA}/${id}.jpg`, audio: `${MEDIA}/${id}.m4a`, remixOf });
+  const [remix, plain, bad] = normalizeTracks([entry("r1", "o-1"), entry("p1"), entry("b1", "<o>")], { slug: "a", name: "A", href: "/a/" }, MEDIA);
+  assert.equal(remix.remixOf, "o-1");
+  assert.equal("remixOf" in plain, false);
+  assert.equal("remixOf" in bad, false);
+});
+
 test("cover variants reach the page as a srcset, and the preload offers the same choice", async () => {
   const entry = (id, coverSet) => ({ id, title: id, cover: `${MEDIA}/${id}-cover-aaaa1111.jpg`, audio: `${MEDIA}/${id}.m4a`, coverSet,
     release: { date: "2026-11-20" } });

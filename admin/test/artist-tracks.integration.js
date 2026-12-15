@@ -524,6 +524,8 @@ test("database sign-in and workspace memberships scope the entire track workflow
       await request("PATCH", path, { ...remix, body: { remixOf: originalId } });
       assert.equal(await link(trackId), originalId);
       assert.equal(await link(originalId), null);
+      const entry = async () => JSON.parse(await readObject(playlistKey)).find(({ id }) => id === trackId);
+      assert.equal((await entry()).remixOf, originalId);
       const listed = (await request("GET", "/api/tracks", remix)).tracks.find(({ id }) => id === trackId);
       assert.equal(listed.remix_of.id, originalId);
       assert.equal(listed.remix_of.title, originalTitle);
@@ -539,6 +541,7 @@ test("database sign-in and workspace memberships scope the entire track workflow
       assert.equal(await link(trackId), originalId);
       await request("PATCH", path, { ...remix, body: { release: { type: "EP" } } });
       assert.equal(await link(trackId), null);
+      assert.equal("remixOf" in (await entry()), false);
 
       // Deleting an original leaves the remix in place without a link.
       const temporary = randomUUID();
