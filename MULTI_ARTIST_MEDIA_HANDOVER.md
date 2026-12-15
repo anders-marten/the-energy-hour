@@ -157,7 +157,7 @@ For a routing rollback, restore the saved rule order and disable the shared rule
 ## Working conventions
 
 - Chat in Swedish; write "ungap" in lower case.
-- Work on `feature/track-upload-admin`; merge with `git push origin HEAD:refs/heads/main`. Never stash, reset or switch branches (shared folder). Commit only your own files, never `.claude/`.
+- The shared folder stays on `main`. Make every change in a git worktree of its own, on its own branch from `origin/main`, and merge it with a pull request. Never stash, reset or switch branches in the shared folder. Commit only your own files, never `.claude/`.
 - Ask Anders before every commit and deploy, and before running anything against production.
 - Never enter real credentials; local test values from `admin/scripts/serve-local.js` are fine.
 
