@@ -11,7 +11,11 @@
     #assistant.over { z-index: 12; }
     #assistant.quiet { opacity: .42; }
     html.drawer-open #assistant, html.story-page-open #assistant { opacity: 0; visibility: hidden; }
-    .scene-burst { position: fixed; z-index: 11; width: 20px; height: 32px; background: var(--c); clip-path: polygon(22% 8%, 100% 0, 78% 92%, 0 100%); pointer-events: none; }
+    /* Safari on the iPhone gives the status bar the background colour of a
+       fixed element at the top of the screen, and keeps it. So the shards that
+       fly off are not fixed themselves, and are drawn as a picture. */
+    .scene-burst { position: fixed; inset: 0; z-index: 11; overflow: hidden; pointer-events: none; }
+    .scene-burst i { position: absolute; width: 20px; height: 32px; background: linear-gradient(var(--c), var(--c)); clip-path: polygon(22% 8%, 100% 0, 78% 92%, 0 100%); }
     html.scene-open, html.scene-open body { overflow: hidden; }
     @media (min-width: 700px) {
       #assistant { width: 64px; height: 64px; top: 4px; right: calc(50% - 342px); }
