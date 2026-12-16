@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isNew, weightedOrder, keepTogether, linkedGroups, pack, layout, unitsFor, MOSAIC, waveBars, controlsOnScreen } from "../../src/mosaic.js";
 import { formatTime, lockScreenControls, resumeStalled, shareMode } from "../scripts/trakks-mosaic.js";
+import { nextTelling, phraseAt, readingTime, sceneCuts, songColours, storyPhrases } from "../scripts/trakks-scene.js";
 import { normalizeTracks, renderDirectoryPage, fetchArtistTracks, DEFAULT_ACCENT } from "../scripts/trakks-directory-page.js";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
@@ -635,4 +636,66 @@ test("coming back to the page restarts audio that stands still, and only that", 
   assert.deepEqual(await visit({ paused: true }), [], "paused by the listener");
   assert.deepEqual(await visit({ ended: true }), [], "played to the end");
   assert.deepEqual(await visit({ hidden: true }), [], "still out of view");
+});
+
+test("the scene tells a story a sentence at a time, and divides long ones at a clause", () => {
+  assert.deepEqual(storyPhrases("Resan gick norrut. Men det var en illusion!\n\nÄndå blir det fler resor."),
+    ["Resan gick norrut.", "Men det var en illusion!", "Ändå blir det fler resor."]);
+  const long = storyPhrases("The question catches them off guard: how are you supposed to choose between the person you love and the groove that won't let you go?");
+  assert.deepEqual(long, ["The question catches them off guard:", "how are you supposed to choose between the person you love and the groove that won't let you go?"]);
+  assert.deepEqual(storyPhrases("Version 2.0 av låten"), ["Version 2.0 av låten"], "a number is not the end of a sentence");
+  assert.deepEqual(storyPhrases(""), []);
+  assert.deepEqual(storyPhrases(undefined), []);
+});
+
+test("the story starts where the listener comes in, pauses between phrases and ends", () => {
+  const phrases = ["One two three.", "Four."];
+  const first = readingTime(phrases[0]);
+  assert.equal(nextTelling(null, 0, phrases), null, "not before the song has begun");
+  assert.equal(nextTelling(null, 60, []), null);
+  let telling = nextTelling(null, 60, phrases);
+  assert.equal(phraseAt(telling, 60, phrases), "One two three.");
+  telling = nextTelling(telling, 60 + first + 0.3, phrases);
+  assert.equal(phraseAt(telling, 60 + first + 0.3, phrases), null, "a pause between two phrases");
+  telling = nextTelling(telling, 60 + first + 0.7, phrases);
+  assert.equal(phraseAt(telling, 60 + first + 0.7, phrases), "Four.");
+  assert.deepEqual(nextTelling(telling, 20, phrases), { index: 1, from: 20 }, "a seek tells the same phrase again");
+  telling = nextTelling(telling, 60 + first + 0.7 + readingTime("Four.") + 0.7, phrases);
+  assert.equal(telling.index, 2);
+  assert.equal(phraseAt(telling, 90, phrases), null);
+  assert.equal(nextTelling(telling, 120, phrases), telling, "told once");
+  assert.equal(nextTelling(telling, 0.1, phrases), null, "and again when the song starts over");
+});
+
+test("the scene changes picture where the music lifts", () => {
+  assert.deepEqual(sceneCuts(40, null), [0, 12, 24]);
+  const energy = new Uint8Array(400).fill(50).fill(200, 135);
+  const cuts = sceneCuts(40, energy);
+  assert.equal(cuts[1], 13.5);
+  assert.equal(cuts[2], 24);
+  assert.deepEqual(sceneCuts(0, null), [0]);
+});
+
+test("the assistant's colours come from the cover", () => {
+  assert.deepEqual(songColours("#5a2230"), ["hsl(345, 96%, 70%)", "#f8f5ef", "hsl(190, 58%, 52%)"]);
+  assert.match(songColours("#39363f")[0], /, 14%, 70%\)$/, "a grey cover gives greys");
+  assert.deepEqual(songColours(null), ["#ff9d16", "#ffc061", "#c96a00"]);
+});
+
+test("every page carries the assistant and the scene in its own language", async () => {
+  const artist = { slug: "teh", name: "TEH", href: "/teh/", site: "https://teh.example/" };
+  artist.tracks = normalizeTracks([{ id: "1", title: "T", cover: `${MEDIA}/t.jpg`, audio: `${MEDIA}/t.m4a`, release: { date: "2026-11-28" } }], artist, MEDIA);
+  const home = await renderDirectoryPage([artist]);
+  const domain = await renderDirectoryPage([artist], "teh", { domain: true });
+  for (const html of [home, domain]) {
+    assert.match(html, /<button id="assistant" type="button" hidden>/);
+    assert.match(html, /<div id="scene" role="dialog"[^>]* hidden>/);
+    assert.match(html, /#assistant \{ position: fixed/);
+    assert.match(html, /function startScene\(/);
+    const script = html.slice(html.indexOf('<script type="module">') + 22, html.lastIndexOf("</script>"));
+    assert.doesNotMatch(script, /^(import|export) /m);
+    assert.doesNotThrow(() => new Function(script), "the inlined files do not collide");
+  }
+  assert.match(home, />Följ med in<\/button>/);
+  assert.match(domain, />Step inside<\/button>/);
 });
