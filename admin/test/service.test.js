@@ -362,16 +362,16 @@ test("loginThrottled trips at the failure limit", () => {
 test("admin is installable: manifest, icons and the head tags that point to them", async () => {
   const html = await readFile(new URL("../public/admin.html", import.meta.url), "utf8");
   assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest">/);
-  assert.match(html, /<link rel="apple-touch-icon" href="\/icons\/icon-180\.png"/);
+  assert.match(html, /<link rel="apple-touch-icon" href="\/icons\/trakks-180\.png"/);
   assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes">/);
   const manifest = JSON.parse(await readFile(new URL("../public/manifest.webmanifest", import.meta.url), "utf8"));
   assert.equal(manifest.display, "standalone");
   assert.equal(manifest.start_url, "/");
   assert.deepEqual(manifest.icons.map((icon) => icon.sizes).sort(), ["192x192", "512x512"]);
   for (const size of [32, 180, 192, 512]) {
-    const png = await readFile(new URL(`../public/icons/icon-${size}.png`, import.meta.url));
+    const png = await readFile(new URL(`../public/icons/trakks-${size}.png`, import.meta.url));
     assert.equal(png.subarray(1, 4).toString(), "PNG");
-    assert.equal(png.readUInt32BE(16), size, `icon-${size}.png is ${size} px wide`);
+    assert.equal(png.readUInt32BE(16), size, `trakks-${size}.png is ${size} px wide`);
   }
 });
 
