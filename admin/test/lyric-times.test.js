@@ -30,6 +30,15 @@ test("edited lyrics keep the times of the lines that are left", () => {
   assert.deepEqual(mergeTimes("Ett\nTvå"), [{ text: "Ett", at: null, unsure: false }, { text: "Två", at: null, unsure: false }]);
 });
 
+test("a time set by hand stays marked, until the line is gone", () => {
+  const before = [{ text: "Ett", at: 1, unsure: false, adjusted: true }, { text: "Två", at: 2, unsure: false }];
+  assert.deepEqual(mergeTimes("Ett\nTvå\nTre", before).map((line) => line.adjusted), [true, undefined, undefined]);
+  assert.deepEqual(mergeTimes("Ett nu\nTvå", before)[0], { text: "Ett nu", at: 1, unsure: true, adjusted: true });
+  assert.deepEqual(validateLyricTimes({ lines: before }).lines, before);
+  assert.equal("adjusted" in validateLyricTimes({ lines: [{ text: "Ett", at: 1, adjusted: "ja" }] }).lines[0], false);
+  assert.equal("adjusted" in validateLyricTimes({ lines: [{ text: "Ett", at: null, adjusted: true }] }).lines[0], false);
+});
+
 test("repeated lines keep their own times", () => {
   const chorus = ["Höj den", "Sänder", "Höj den", "Sänder"].map((text, index) => ({ text, at: index + 1, unsure: false }));
   assert.deepEqual(mergeTimes("Höj den\nSänder\nHöj den\nSänder", chorus).map((line) => line.at), [1, 2, 3, 4]);
