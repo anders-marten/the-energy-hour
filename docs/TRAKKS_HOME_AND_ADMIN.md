@@ -28,6 +28,8 @@ Every artist's page at `trakks.org/<slug>/` is the homepage with that artist cho
 
 The artist drawer hides behind the Trakks bar. On a wide screen the bar is the folded drawer, a tab as wide as the player panel. On an artist's page the bar names the artist. A tap on the bar or a pull down opens the drawer. It lists every artist with three covers, the number of tracks, the latest track and two lines of text, whoever released last first; on an artist's page it starts with "Alla artister". A swipe up, the grip line, the dimmed page or Escape closes it. Choosing an artist there, or following any link to an artist's page, changes the page in place and the address with `history.pushState`, so the music keeps playing. "Alla artister" in the drawer and the browser's back button lead back to all artists. On a phone, a chosen cover first scrolls to where it will unfold and then grows.
 
+At the end of an artist's page, above the other artists, are the links set for the artist in the admin ("Länkar"): one per service, other sites by their name. Links to databases such as MusicBrainz and Wikidata are only in the structured data.
+
 The artist's own build still publishes the track pages, sitemap, `llms.txt` and `playlist.json` under its prefix. While `TRAKKS_DIRECTORY_ENABLED=true`, `publish-artist.sh` leaves out the build's root `index.html`, and the directory job publishes the generated page to `published/<slug>/index.html` instead. The Energy Hour's page is at `trakks.org/the-energy-hour/`; its track pages stay on the-energy-hour.com until that site moves to trakks.org and the old domain redirects there.
 
 ## The assistant and the song's scene

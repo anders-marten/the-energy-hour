@@ -1251,6 +1251,18 @@ function boot() {
       else row.removeAttribute("aria-current");
     }
     for (const item of document.querySelectorAll(".artists li")) item.hidden = (item.dataset.artist || null) === filter;
+    const places = document.querySelector(".artist-links");
+    if (places) {
+      places.hidden = !artist?.links?.length;
+      places.querySelector("ul").replaceChildren(...(artist?.links || []).map(({ label, url }) => {
+        const item = document.createElement("li");
+        const link = text("a", "", label);
+        link.href = url;
+        link.rel = "noopener";
+        item.append(link);
+        return item;
+      }));
+    }
     const heading = document.getElementById("artists-heading");
     if (heading) heading.textContent = artist
       ? say("Fler artister på Trakks", "More artists from the label on Trakks") : say("Artister", "Artists");

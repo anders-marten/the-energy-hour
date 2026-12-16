@@ -462,7 +462,7 @@ test("an artist with its own domain gets its page there, in English", async () =
   const { domainSchema, renderSiteFiles } = await import("../scripts/trakks-directory-page.js");
   const site = "https://the-energy-hour.com/";
   const teh = { slug: "the-energy-hour", name: "The Energy Hour", href: "/", site, bio: "From outer space.\n\nMore.",
-    summary: "The Energy Hour is an electronic music project.", links: ["https://www.wikidata.org/wiki/Q142282293"],
+    summary: "The Energy Hour is an electronic music project.", links: ["https://www.wikidata.org/wiki/Q142282293", "https://open.spotify.com/artist/1"],
     label: { name: "THE ENERGY HOUR", sameAs: ["https://musicbrainz.org/label/5a2a3c67-297c-4c1c-9c13-0b72cde7094e"] } };
   teh.tracks = normalizeTracks([{ id: "1", slug: "tokyo", title: "Tokyo", cover: `${MEDIA}/t.jpg`, audio: `${MEDIA}/t.m4a`, release: { date: "2026-11-20" } }], teh, MEDIA);
   assert.equal(teh.tracks[0].page, "https://the-energy-hour.com/tracks/tokyo/", "track pages live on the domain");
@@ -482,6 +482,9 @@ test("an artist with its own domain gets its page there, in English", async () =
   assert.match(html, /<p class="artist-about">From outer space.<\/p>/, "the bio shows");
   assert.match(html, /<a href="https:\/\/trakks.org\/">More artists from the label on Trakks<\/a>/);
   assert.match(html, /<a class="bar-home" href="https:\/\/trakks.org\/"/, "Trakks links go to trakks.org");
+  assert.match(html, /The artist's links<\/h2>\s*<ul><li><a href="https:\/\/open.spotify.com\/artist\/1" rel="noopener">Spotify<\/a><\/li><\/ul>/);
+  assert.ok(html.indexOf('class="artist-links"') > html.indexOf('class="catalog"') && html.indexOf('class="artist-links"') < html.indexOf('class="artists"'),
+    "between the tracks and the other artists");
   assert.match(html, /<body [^>]*data-home="the-energy-hour"/);
   assert.match(html, /<link rel="icon" href="\/i32.png"/);
   assert.doesNotMatch(html, /Trakks<\/title>/);
@@ -751,4 +754,18 @@ test("every page carries the assistant and the scene in its own language", async
   }
   assert.match(home, />Följ med in<\/button>/);
   assert.match(domain, />Step inside<\/button>/);
+});
+
+test("an artist's links: one per service, other sites by name, databases left out", async () => {
+  const { artistLinks } = await import("../scripts/trakks-directory-page.js");
+  assert.deepEqual(artistLinks(["https://open.spotify.com/artist/6", "https://www.konst.org/swe/annat/funkma.html", "https://www.youtube.com/@a",
+    "https://www.youtube.com/channel/b", "https://musicbrainz.org/artist/c", "http://example.com/", "javascript:alert(1)", "https://"]), [
+    { label: "Spotify", url: "https://open.spotify.com/artist/6" },
+    { label: "konst.org", url: "https://www.konst.org/swe/annat/funkma.html" },
+    { label: "YouTube", url: "https://www.youtube.com/@a" }
+  ]);
+  assert.deepEqual(artistLinks(undefined), []);
+  const artists = [{ slug: "a", name: "A", href: "/a/", tracks: [], links: ["https://www.konst.org/?a=1&b=2"] }, { slug: "b", name: "B", href: "/b/", tracks: [] }];
+  assert.match(await renderDirectoryPage(artists, "a"), /Artistens länkar<\/h2>\s*<ul><li><a href="https:\/\/www.konst.org\/\?a=1&amp;b=2" rel="noopener">konst.org</);
+  for (const slug of ["b", null]) assert.match(await renderDirectoryPage(artists, slug), /<section class="artist-links" aria-labelledby="links-heading" hidden>/);
 });

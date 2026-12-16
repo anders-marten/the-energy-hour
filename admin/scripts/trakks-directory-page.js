@@ -330,13 +330,24 @@ export function domainSchema(artist) {
   };
 }
 
-// Where to follow the artist elsewhere, shown on its own domain: one link per
-// service (the first of each from artist.json "sameAs").
-const PROFILES = [["Spotify", /^https:\/\/open\.spotify\.com\//], ["YouTube", /^https:\/\/www\.youtube\.com\//], ["SoundCloud", /^https:\/\/soundcloud\.com\//]];
-function profileLinks(artist) {
-  const items = PROFILES.map(([label, pattern]) => [label, (artist.links || []).find((link) => pattern.test(link))]).filter(([, link]) => link);
-  return items.length ? `<ul class="artist-links">${items.map(([label, link]) => `<li><a href="${escape(link)}" rel="noopener">${label}</a></li>`).join("")}</ul>
-      ` : "";
+// The artist's places elsewhere, as set in the admin (or artist.json "sameAs"),
+// for the list at the end of their page: one link per service, anything else
+// by its site's name. Databases are for machines and stay in the structured
+// data.
+const SERVICES = [["Spotify", "open.spotify.com"], ["YouTube", "www.youtube.com", "youtube.com"], ["YouTube Music", "music.youtube.com"],
+  ["SoundCloud", "soundcloud.com"], ["Apple Music", "music.apple.com"], ["TIDAL", "tidal.com", "listen.tidal.com"],
+  ["Instagram", "www.instagram.com", "instagram.com"], ["Facebook", "www.facebook.com", "facebook.com"]];
+const DATABASES = ["musicbrainz.org", "www.wikidata.org", "isni.org", "www.discogs.com"];
+export function artistLinks(links) {
+  const places = new Map();
+  for (const url of links || []) {
+    if (!/^https:\/\//.test(url) || !URL.canParse(url)) continue;
+    const { hostname } = new URL(url);
+    if (DATABASES.includes(hostname)) continue;
+    const label = SERVICES.find(([, ...hosts]) => hosts.includes(hostname))?.[0] || hostname.replace(/^www\./, "");
+    if (!places.has(label)) places.set(label, url);
+  }
+  return [...places].map(([label, url]) => ({ label, url }));
 }
 
 /** What search engines show for an artist's page on its own domain. */
@@ -391,7 +402,7 @@ const SV = {
   homeLabel: "Trakks, alla artister", showArtists: "Visa artister", closeArtists: "Stäng artister", artistsLabel: "Artister",
   newestFirst: "Senast släppt först", allArtists: "Alla artister", tracksLabel: "Spår",
   catalogArtist: "Spår med länkar till låtarnas egna sidor", catalogAll: "Alla spår med länkar till låtarnas egna sidor",
-  moreArtists: "Fler artister på Trakks", moreOnTrakks: "Fler artister på Trakks",
+  artistLinks: "Artistens länkar", moreArtists: "Fler artister på Trakks", moreOnTrakks: "Fler artister på Trakks",
   noArtists: "Här visas artisterna när deras musik är publicerad.", story: "Berättelse", seek: "Position i spåret",
   playback: "Uppspelning", previous: "Föregående spår", play: "Spela", next: "Nästa spår", discover: "Upptäck historien",
   scene: "Låtens scen", stepInside: "Följ med in", cancel: "Avbryt"
@@ -402,7 +413,7 @@ const EN = {
   homeLabel: "Trakks, all artists", showArtists: "Show artists", closeArtists: "Close artists", artistsLabel: "Artists",
   newestFirst: "Newest release first", allArtists: "All artists on Trakks", tracksLabel: "Tracks",
   catalogArtist: "Tracks, with links to each track's own page", catalogAll: "All tracks, with links to each track's own page",
-  moreArtists: "More artists from the label on Trakks", moreOnTrakks: "More artists from the label on Trakks",
+  artistLinks: "The artist's links", moreArtists: "More artists from the label on Trakks", moreOnTrakks: "More artists from the label on Trakks",
   noArtists: "Artists appear here once their music is published.", story: "Story", seek: "Position in the track",
   playback: "Playback", previous: "Previous track", play: "Play", next: "Next track", discover: "Discover the story",
   scene: "The song's scene", stepInside: "Step inside", cancel: "Cancel"
@@ -438,10 +449,10 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   const firstSrcset = first?.coverSet?.length
     ? ` imagesrcset="${escape(first.coverSet.map(({ url, width }) => `${url} ${width}w`).join(", "))}" imagesizes="(max-width: 599px) 100vw, (max-width: 999px) 50vw, (max-width: 1599px) 34vw, 25vw"`
     : "";
-  // The artist card on the back of a cover.
+  // The artist card on the back of a cover, and the links on their page.
   const artistCards = sorted.map(({ slug, name, href, tracks: own = [], ...artist }) => ({
     slug, name, href, count: own.length,
-    about: firstParagraph({ ...artist }).slice(0, 600)
+    about: firstParagraph({ ...artist }).slice(0, 600), links: artistLinks(artist.links)
   }));
   // On an artist's own domain the page only knows that artist, so the counts
   // of all Trakks artists give way to a plain pointer to Trakks.
@@ -481,7 +492,7 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
       <h1 class="artist-name">${escape(artist.name)}</h1>
       ${about ? `<p class="artist-about">${escape(about)}</p>` : ""}
       <p class="artist-stats">${escape(t.tracks(own.length))}${own[0] ? ` · ${t.latest} ${escape(own[0].title)}` : ""}</p>${domain ? `
-      ${profileLinks(artist)}<p class="artist-more"><a href="${SITE}">${t.moreOnTrakks}</a></p>` : ""}
+      <p class="artist-more"><a href="${SITE}">${t.moreOnTrakks}</a></p>` : ""}
     </section>`;
   }).join("\n    ");
   // The list of other artists has room for a short line only. A biography
@@ -491,6 +502,8 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
     return `<li data-artist="${escape(artist.slug)}"${hidden(artist !== current)}><a href="${escape(artist.href)}"><span class="name">${escape(artist.name)}</span>` +
       `${about ? `<span class="about">${escape(about)}</span>` : ""}</a></li>`;
   }).join("\n        ");
+  // Above the other artists; the script fills it in for the artist chosen.
+  const currentLinks = artistLinks(current?.links);
   // A plain index of the tracks, linking to their own pages: readable without
   // JavaScript and by search engines and AI assistants. The homepage lists
   // every artist's tracks, an artist's page only their own.
@@ -639,8 +652,6 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
     .artist-stats { margin: 0; color: var(--muted); font-size: .8rem; }
     .artist-more { margin: 4px 0 0; font-size: .8rem; }
     .artist-more a { color: var(--ink); }
-    .artist-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 0; padding: 0; list-style: none; font-size: .8rem; }
-    .artist-links a { color: var(--ink); }
     #mosaic { position: relative; overflow: hidden; transition: height .45s cubic-bezier(.2,.8,.2,1); }
     /* Until the script has laid out the covers, the mosaic holds the screen,
        so the catalog below does not flash up first and then jump away. */
@@ -789,11 +800,14 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
     .open .play svg { width: 22px; height: 22px; }
     .artists { padding: 40px max(16px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
     body.has-player main > section:last-of-type { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
-    .catalog + .artists { padding-top: 0; }
-    .artists h2 { margin: 0 0 12px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+    .artist-links { padding: 40px max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+    .artist-links[hidden] { display: none; }
+    .catalog + .artist-links { padding-top: 0; }
+    .catalog + .artist-links[hidden] + .artists { padding-top: 0; }
+    :is(.artists, .artist-links) h2 { margin: 0 0 12px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
     .artists li[hidden], .catalog-artist[hidden] { display: none; }
-    .artists ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-    .artists li a { display: grid; padding: 10px 16px; border: 1px solid var(--rule); border-radius: 14px; text-decoration: none; }
+    :is(.artists, .artist-links) ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+    :is(.artists, .artist-links) li a { display: grid; padding: 10px 16px; border: 1px solid var(--rule); border-radius: 14px; text-decoration: none; }
     .artists .name { font-family: var(--display); font-weight: 750; }
     .artists .about { font-size: .85rem; color: var(--muted); }
     .catalog { padding: 40px max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); columns: 18rem; column-gap: 32px; }
@@ -911,6 +925,10 @@ ${await sceneStyles()}  </style>
       <h2 id="catalog-heading">${current ? t.catalogArtist : t.catalogAll}</h2>
       ${catalog}
     </section>` : ""}
+    <section class="artist-links" aria-labelledby="links-heading"${hidden(currentLinks.length)}>
+      <h2 id="links-heading">${t.artistLinks}</h2>
+      <ul>${currentLinks.map(({ label, url }) => `<li><a href="${escape(url)}" rel="noopener">${escape(label)}</a></li>`).join("")}</ul>
+    </section>
     <section class="artists" aria-labelledby="artists-heading">
       <h2 id="artists-heading">${current ? t.moreArtists : t.artistsLabel}</h2>
       ${artists.length ? `<ul>
