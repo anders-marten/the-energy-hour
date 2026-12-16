@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isNew, weightedOrder, keepTogether, linkedGroups, pack, layout, unitsFor, MOSAIC, waveBars, controlsOnScreen } from "../../src/mosaic.js";
-import { formatTime, shareMode } from "../scripts/trakks-mosaic.js";
+import { formatTime, lockScreenControls, shareMode } from "../scripts/trakks-mosaic.js";
 import { normalizeTracks, renderDirectoryPage, fetchArtistTracks, DEFAULT_ACCENT } from "../scripts/trakks-directory-page.js";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
@@ -586,4 +586,31 @@ test("the page ships the track index's share button and notice, added by script 
   assert.match(html, /\.share-track \{/);
   assert.match(html, /\.share-notice \{/);
   assert.match(html, /Länken är kopierad/);
+});
+
+test("the lock screen gets track buttons instead of ten-second skips, again each time the audio starts", () => {
+  const audio = Object.assign(new EventTarget(), { currentTime: 0 });
+  const calls = [];
+  let handlers = {};
+  const mediaSession = {
+    setActionHandler(action, handler) {
+      if (action === "seekforward") throw new TypeError("unknown action");
+      handlers[action] = handler;
+    }
+  };
+  lockScreenControls(mediaSession, audio, { previous: () => calls.push("previous"), next: () => calls.push("next") });
+  assert.equal(typeof handlers.nexttrack, "function", "set before anything has played");
+
+  handlers = {};
+  audio.dispatchEvent(new Event("playing"));
+  assert.equal(handlers.seekbackward, null, "the skip is turned off");
+  handlers.previoustrack();
+  handlers.nexttrack();
+  assert.deepEqual(calls, ["previous", "next"], "an unknown action does not stop the others");
+
+  handlers.seekto({ seekTime: 42 });
+  assert.equal(audio.currentTime, 42);
+  handlers.seekto({});
+  assert.equal(audio.currentTime, 42, "no time, no seek");
+  assert.equal("play" in handlers || "pause" in handlers, false, "play and pause are the browser's own");
 });
