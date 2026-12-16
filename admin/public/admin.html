@@ -300,6 +300,9 @@
        the screen, where a thumb reaches it. */
     .lt-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
     .lt-status .hint { flex: 1 1 100%; margin: 0; }
+    .lt-subtitles { margin-top: 6px; }
+    .lt-download { display: flex; gap: 8px; margin-top: 4px; }
+    .lt-download select { flex: 1; min-width: 0; margin: 0; }
     .lt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .lt-head h3 { flex: 1 1 100%; margin: 0; font-size: 1.05rem; }
     .lt-head .btn, .lt-player .btn { min-height: 44px; }
@@ -640,6 +643,10 @@
             <span class="badge draft" id="lt-badge"></span>
             <button id="lt-open" class="btn" type="button">Rätta tiderna</button>
             <p class="hint" id="lt-hint"></p>
+          </div>
+          <div class="field-grid lt-subtitles">
+            <div><label for="lt-offset"><span>Förskjutning i videon, sekunder</span><span class="save-state" id="lt-offset-state" aria-live="polite"></span></label><input id="lt-offset" autocomplete="off" spellcheck="false" placeholder="0" aria-describedby="lt-offset-hint"><p class="hint" id="lt-offset-hint">3,5 om låten börjar 3,5 sekunder in i videon, −2 om videon börjar 2 sekunder in i låten.</p></div>
+            <div><label for="lt-format">Undertexter</label><div class="lt-download"><select id="lt-format"><option value="srt">SRT</option><option value="vtt">VTT</option></select><button id="lt-download" class="btn" type="button" aria-describedby="lt-subtitles-hint">Ladda ner</button></div><p class="hint" id="lt-subtitles-hint"></p></div>
           </div>
           </div>
           <section id="lyric-times" aria-labelledby="lt-title" hidden>
@@ -2705,6 +2712,56 @@
         : times?.approved ? "När varje rad sjungs. Ändras texten behöver tiderna godkännas igen."
         : left ? `${left} av ${lines.length} rader är inte kontrollerade.`
         : "När varje rad sjungs. Visas inte för lyssnare än.";
+      const offset = $("#lt-offset");
+      if (document.activeElement !== offset) offset.value = String(times?.videoOffset || "").replace(".", ",").replace("-", "−");
+      offset.disabled = !lines.length;
+      $("#lt-download").disabled = !times?.approved;
+      $("#lt-subtitles-hint").textContent = times?.approved
+        ? "Filen laddas upp på videon i YouTube Studio."
+        : "Kan laddas ner när tiderna är godkända.";
+    }
+
+    // Saves the offset if it changed; false when it is wrong or not saved.
+    async function saveVideoOffset() {
+      const field = $("#lt-offset");
+      const state = $("#lt-offset-state");
+      const track = currentTrack;
+      if (!track?.lyric_times) return false;
+      // A text field, so that a decimal comma and a minus can be typed on
+      // every device and in every language.
+      const offset = Number(field.value.trim().replace(",", ".").replace(/^[−–]/, "-"));
+      if (!(Math.abs(offset) <= 3600)) {
+        setSaveState(state, "Skriv sekunder, till exempel 3,5", "error");
+        return false;
+      }
+      if (offset === (track.lyric_times.videoOffset ?? 0)) {
+        setSaveState(state, "");
+        return true;
+      }
+      setSaveState(state, "Sparar…");
+      try {
+        await saveLyricTimes(track.id, { ...track.lyric_times, videoOffset: offset });
+        setSaveState(state, "Sparat", "is-saved");
+        return true;
+      } catch (error) {
+        setSaveState(state, error.message, "error");
+        return false;
+      }
+    }
+
+    async function downloadSubtitles() {
+      const track = currentTrack;
+      if (!await saveVideoOffset() || currentTrack !== track || !track.lyric_times.approved) return;
+      lyricTimesModule ??= await import("/lyric-times.js");
+      const format = $("#lt-format").value;
+      const { lines, videoOffset } = track.lyric_times;
+      const type = format === "vtt" ? "text/vtt" : "application/x-subrip";
+      const url = URL.createObjectURL(new Blob([lyricTimesModule.subtitles(lines, format, videoOffset)], { type }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${track.slug || track.id}.${format}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
 
     function setLyricTimesState(text, kind) {
@@ -2753,6 +2810,8 @@
       closeLyricTimes();
       $("#lt-open").focus();
     });
+    $("#lt-offset").addEventListener("change", saveVideoOffset);
+    $("#lt-download").addEventListener("click", () => downloadSubtitles().catch((error) => setMessage(error.message, true)));
     $("#lt-file-button").addEventListener("click", () => $("#lt-file").click());
     $("#lt-file").addEventListener("change", async () => {
       const file = $("#lt-file").files[0];

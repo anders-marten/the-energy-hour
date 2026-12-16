@@ -3,13 +3,17 @@
 // by ear. The times are kept as {audio, approved, lines: [{text, at,
 // unsure}]}: `at` is in seconds, or null for a line without a time;
 // `unsure` marks a time nobody has checked; `audio` is the key of the file
-// the times were made for.
+// the times were made for. `videoOffset`, left out when it is 0, is how many
+// seconds into the song's video the song begins.
 
 export const MAX_LINES = 500;
 const MAX_SECONDS = 6 * 3600;
 export const STEP_SECONDS = 5;
 const NUDGE_SECONDS = 0.1;
 const LEAD_SECONDS = 2;
+const MAX_OFFSET_SECONDS = 3600;
+// How long a subtitle stays when the next line is far off.
+const SUBTITLE_SECONDS = 7;
 
 // The lines that are sung: no blank lines and no "[Verse 1]" headings.
 export function lyricLines(lyrics) {
@@ -99,7 +103,9 @@ export function validateLyricTimes(input) {
   if (audio !== null && (typeof audio !== "string" || audio.length > 500)) fail();
   const approved = input.approved === true;
   if (approved && !canApprove(lines)) throw new Error("Alla rader behöver en tid, i rätt ordning, innan tiderna kan godkännas.");
-  return { audio, approved, lines };
+  const offset = input.videoOffset ?? 0;
+  if (typeof offset !== "number" || !(Math.abs(offset) <= MAX_OFFSET_SECONDS)) throw new Error("Ogiltig förskjutning.");
+  return { audio, approved, lines, ...(round(offset) && { videoOffset: round(offset) }) };
 }
 
 // Whether the times are for these lyrics, line by line.
@@ -120,6 +126,25 @@ export function readTimesFile(text) {
       text: line?.text, at: line?.at ?? line?.from ?? null, unsure: line?.unsure === true || line?.sure === false
     }))
   }).lines;
+}
+
+// The lines as a subtitle file, "srt" or "vtt", for a video where the song
+// begins `offset` seconds in (negative: the video starts inside the song).
+// Only the start of a line is known, so it stays until the next one.
+export function subtitles(lines, format, offset = 0) {
+  const milliseconds = (seconds) => Math.max(0, Math.round((seconds + offset) * 1000));
+  const stamp = (ms) => {
+    const part = (value, size = 2) => String(Math.floor(value)).padStart(size, "0");
+    return `${part(ms / 3600000)}:${part(ms / 60000 % 60)}:${part(ms / 1000 % 60)}${format === "vtt" ? "." : ","}${part(ms % 1000, 3)}`;
+  };
+  // VTT reads & and < as markup.
+  const escape = (text) => (format === "vtt" ? text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") : text);
+  const cues = lines.flatMap(({ text, at }, index) => {
+    const start = milliseconds(at);
+    const end = milliseconds(Math.min(lines[index + 1]?.at ?? Infinity, at + SUBTITLE_SECONDS));
+    return end > start ? [`${stamp(start)} --> ${stamp(end)}\n${escape(text)}\n`] : [];
+  });
+  return format === "vtt" ? `WEBVTT\n\n${cues.join("\n")}` : cues.map((cue, index) => `${index + 1}\n${cue}`).join("\n");
 }
 
 export function clock(seconds) {
@@ -340,6 +365,7 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
       track = nextTrack;
       const earlier = track.lyric_times;
       times = { audio: earlier?.audio ?? track.audio_object_key, approved: false, lines: mergeTimes(lyrics, earlier?.lines) };
+      if (earlier?.videoOffset) times.videoOffset = earlier.videoOffset;
       times.approved = earlier?.approved === true && timesMatchLyrics(earlier, lyrics);
       history = [];
       playing = -1;

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
-  lyricLines, mergeTimes, outOfOrder, lineAt, canApprove, validateLyricTimes, timesMatchLyrics, readTimesFile, clock
+  lyricLines, mergeTimes, outOfOrder, lineAt, canApprove, validateLyricTimes, timesMatchLyrics, readTimesFile, subtitles, clock
 } from "../public/lyric-times.js";
 import { validateTrackUpdate } from "../src/service.js";
 import { handle } from "../src/handler.js";
@@ -68,6 +68,26 @@ test("reads a draft from the computer", () => {
     [{ text: "Hej", at: 1.5, unsure: true }, { text: "Då", at: 3, unsure: false }]);
   assert.throws(() => readTimesFile("nej"), /går inte att läsa/);
   assert.throws(() => readTimesFile("[]"), /inga texttider/);
+});
+
+test("the video offset is kept only when there is one", () => {
+  const lines = at(1);
+  assert.equal(validateLyricTimes({ lines, videoOffset: -2.504 }).videoOffset, -2.5);
+  assert.equal("videoOffset" in validateLyricTimes({ lines, videoOffset: 0 }), false);
+  for (const videoOffset of ["3", NaN, 3601]) assert.throws(() => validateLyricTimes({ lines, videoOffset }), /förskjutning/);
+});
+
+test("subtitles show a line until the next, but not through a long break", () => {
+  const lines = [{ text: "Här & nu", at: 1.5 }, { text: "<Hej>", at: 4 }, { text: "Sist", at: 3661.25 }];
+  assert.equal(subtitles(lines, "srt", 3.5),
+    "1\n00:00:05,000 --> 00:00:07,500\nHär & nu\n\n2\n00:00:07,500 --> 00:00:14,500\n<Hej>\n\n3\n01:01:04,750 --> 01:01:11,750\nSist\n");
+  assert.equal(subtitles(lines.slice(0, 2), "vtt"),
+    "WEBVTT\n\n00:00:01.500 --> 00:00:04.000\nHär &amp; nu\n\n00:00:04.000 --> 00:00:11.000\n&lt;Hej&gt;\n");
+});
+
+test("a video that starts inside the song leaves out what is sung before", () => {
+  assert.equal(subtitles(at(1, 3, 6), "srt", -4),
+    "1\n00:00:00,000 --> 00:00:02,000\nRad 2\n\n2\n00:00:02,000 --> 00:00:09,000\nRad 3\n");
 });
 
 test("clock shows tenths and rounds over the minute", () => {

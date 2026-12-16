@@ -321,6 +321,10 @@ test("database sign-in and workspace memberships scope the entire track workflow
       const { track } = await request("PATCH", path, { ...own, body: { lyricTimes: times } });
       assert.deepEqual(track.lyric_times, times);
       assert.deepEqual(await saved(), times);
+      await request("PATCH", path, { ...own, body: { lyricTimes: { ...times, videoOffset: 3.5 } } });
+      assert.deepEqual(await saved(), { ...times, videoOffset: 3.5 });
+      await request("PATCH", path, { ...own, body: { lyricTimes: { ...times, videoOffset: 0 } } });
+      assert.deepEqual(await saved(), times);
       // A blank line is no change to what is sung; another word is.
       await request("PATCH", path, { ...own, body: { lyrics: "Ett\nTvå" } });
       assert.equal((await saved()).approved, true);
