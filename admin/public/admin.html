@@ -124,6 +124,10 @@
     .track-row .sub { display: block; color: var(--muted); font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .track-row .todo { color: var(--wip); }
     .track-row .app-link { font-size: 0.85rem; white-space: nowrap; text-decoration: none; }
+    .track-row .state { display: grid; gap: 3px; justify-items: center; }
+    .track-row .lyrics-state { color: var(--muted); font-size: 0.75rem; white-space: nowrap; }
+    .track-row .lyrics-state.ok { color: var(--ok); }
+    .track-row .lyrics-state.wip { color: var(--wip); }
     .badge { padding: 2px 9px; border-radius: 999px; font-size: 0.78rem; white-space: nowrap; }
     .badge.ok { background: var(--ok-bg); color: var(--ok); }
     .badge.wip { background: var(--wip-bg); color: var(--wip); }
@@ -1982,6 +1986,15 @@
       return { key: "draft", label: "Utkast", kind: "draft", detail: track.audio_object_key ? "Ljudfil uppladdad" : "Ingen ljudfil än" };
     }
 
+    // Whether a track has lyrics, and whether the app shows them in time with
+    // the music (`lyrics_synced`: the times are in the published playlist).
+    function lyricsState(track) {
+      if (track.lyrics_synced) return { label: "Synkad i appen", kind: "ok", detail: "Sångtexten följer musiken i låtens scen" };
+      if (!track.lyrics?.trim()) return null;
+      if (track.lyric_times?.approved && track.lyrics_synced === false) return { label: "Synk ej i appen", kind: "wip", detail: "Tiderna är godkända men inte publicerade. Godkänn dem igen när låten är publicerad." };
+      return { label: "Sångtext", kind: "", detail: track.lyric_times?.approved ? "Låten har sångtext och godkända tider" : "Låten har sångtext, men inga godkända tider" };
+    }
+
     // The list follows the app's order (the server sends each track's
     // position in playlist.json), with drafts and tracks not yet in the
     // playlist first, newest first.
@@ -2027,7 +2040,8 @@
         row.className = "track-row";
         row.tabIndex = 0;
         row.setAttribute("role", "button");
-        row.setAttribute("aria-label", `Öppna ${track.title || "Namnlös låt"}`);
+        const lyrics = lyricsState(track);
+        row.setAttribute("aria-label", `Öppna ${track.title || "Namnlös låt"}${lyrics ? `. ${lyrics.detail}` : ""}`);
 
         const thumb = document.createElement("img");
         thumb.className = "thumb";
@@ -2053,6 +2067,16 @@
         const badge = document.createElement("span");
         badge.className = `badge ${status.kind}`;
         badge.textContent = status.label;
+        const state = document.createElement("div");
+        state.className = "state";
+        state.append(badge);
+        if (lyrics) {
+          const note = document.createElement("span");
+          note.className = `lyrics-state ${lyrics.kind}`;
+          note.textContent = lyrics.label;
+          note.title = lyrics.detail;
+          state.append(note);
+        }
 
         const link = document.createElement("a");
         link.className = "app-link";
@@ -2064,7 +2088,7 @@
           link.addEventListener("click", (event) => event.stopPropagation());
         }
 
-        row.append(thumb, main, badge, link);
+        row.append(thumb, main, state, link);
         row.addEventListener("click", () => openTrack(track));
         row.addEventListener("keydown", (event) => {
           if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openTrack(track); }

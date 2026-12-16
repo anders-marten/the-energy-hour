@@ -816,9 +816,16 @@ async function listTracks(artist) {
   // lists tracks in the same order as the app. Best effort: the list still
   // works (in creation order) if the playlist cannot be read.
   const bucket = required("ADMIN_MEDIA_BUCKET");
-  const playlist = await fetchCurrentPlaylist(bucket, playlistKey(artist.slug)).catch(() => []);
-  const positions = new Map(playlist.map((entry, index) => [entry.id, index]));
-  for (const row of rows) row.playlist_position = positions.get(row.id) ?? null;
+  const playlist = await fetchCurrentPlaylist(bucket, playlistKey(artist.slug)).catch(() => null);
+  const positions = new Map((playlist || []).map((entry, index) => [entry.id, index]));
+  // Whether the app shows the lyrics in time with the music: what is
+  // published, which can differ from what is approved in the database. Null
+  // when the playlist cannot be read.
+  const synced = new Set((playlist || []).filter((entry) => entry.lyrics && entry.lyricTimes?.length).map(({ id }) => id));
+  for (const row of rows) {
+    row.playlist_position = positions.get(row.id) ?? null;
+    row.lyrics_synced = playlist && synced.has(row.id);
+  }
   // A cover media-job has not processed yet lives in the private upload
   // bucket; a short-lived presigned URL lets the admin show it anyway.
   await Promise.all(rows.map(async (row) => {
