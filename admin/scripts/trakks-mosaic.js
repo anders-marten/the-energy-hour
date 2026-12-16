@@ -13,7 +13,7 @@
 // behind the Trakks bar, or from a link) the mosaic shows only their tracks
 // and the address becomes /<artist>/, without loading a new page, so the
 // music keeps playing.
-import { weightedOrder, unitsFor, pack, layout, tileStyle, isNew, waveBars, controlsOnScreen } from "../../src/mosaic.js";
+import { weightedOrder, keepTogether, unitsFor, pack, layout, tileStyle, isNew, waveBars, controlsOnScreen } from "../../src/mosaic.js";
 
 // The same icons as the artist pages (src/app.js).
 const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10-6.4a1 1 0 0 0 0-1.7l-10-6.4A1 1 0 0 0 8 5.6z"/></svg>';
@@ -69,12 +69,14 @@ function boot() {
   const artists = JSON.parse(document.getElementById("trakks-artists")?.textContent || "[]");
 
   const now = Date.now();
-  const homeOrder = weightedOrder(tracks, now);
+  let homeOrder = weightedOrder(tracks, now);
   // The page opens on the latest release, which the build puts first in the
   // data and preloads the cover of (see trakks-directory-page.js).
   homeOrder.unshift(...homeOrder.splice(homeOrder.indexOf(tracks[0]), 1));
+  // A song's remixes and other versions are shown next to it.
+  homeOrder = keepTogether(homeOrder);
   // An artist's page shows their tracks newest first, as in their playlist.
-  const orderFor = (slug) => (slug ? tracks.filter((track) => track.artistSlug === slug) : homeOrder);
+  const orderFor = (slug) => (slug ? keepTogether(tracks.filter((track) => track.artistSlug === slug)) : homeOrder);
   let filter = artists.some((artist) => artist.slug === document.body.dataset.artist) ? document.body.dataset.artist : null;
   let order = orderFor(filter);
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
