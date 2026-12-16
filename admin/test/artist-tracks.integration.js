@@ -327,9 +327,12 @@ test("database sign-in and workspace memberships scope the entire track workflow
       assert.deepEqual(await saved(), times);
       // Approved times are published with the track, but only for its audio.
       const published = async () => (await playlist()).find(({ id }) => id === trackId).lyricTimes;
+      const synced = async () => (await request("GET", "/api/tracks", own)).tracks.find(({ id }) => id === trackId).lyrics_synced;
+      assert.equal(await synced(), false, "approved, but not in the app");
       assert.equal(await published(), undefined, "made for another audio file");
       await request("PATCH", path, { ...own, body: { lyricTimes: { ...times, audio: null } } });
       assert.deepEqual(await published(), [1, 2.5]);
+      assert.equal(await synced(), true);
       await request("PATCH", path, { ...own, body: { lyricTimes: { ...times, audio: null, approved: false } } });
       assert.equal(await published(), undefined, "the approval was taken back");
       await request("PATCH", path, { ...own, body: { lyricTimes: times } });
