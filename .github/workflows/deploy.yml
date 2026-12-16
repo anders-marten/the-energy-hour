@@ -612,6 +612,16 @@ jobs:
               sleep "$attempt"
             done
           }
+          # Whether a page is live. The CDN can take a moment to let go of the
+          # old copy after a purge, so an old page is looked at a few times.
+          live_is() {
+            local page="$1" url="$2" look
+            for look in 1 2 3 4; do
+              if [ "$look" -gt 1 ]; then sleep 5; fi
+              if fetch_live "verify after purge, look $look/4" "$url" -fsS && cmp -s "$page" "$live"; then return 0; fi
+            done
+            return 1
+          }
           # The homepage and the files next to it at the root of trakks.org
           # (manifest, robots, sitemap, llms.txt, icons, share image). Only
           # changed files are uploaded and purged; index.html goes last.
@@ -653,6 +663,10 @@ jobs:
           # Each artist's page at trakks.org/<slug>/ is the homepage with that
           # artist chosen. It replaces the root page of the artist's own build,
           # which publish-artist.sh leaves out while the directory is enabled.
+          # A page that still shows its old copy must not hold back the other
+          # pages or the homepage, so it is noted and dealt with at the end.
+          old_pages=()
+          old_urls=()
           for page in "$dir"/*/index.html; do
             slug=$(basename "$(dirname "$page")")
             [[ "$slug" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || { echo "Invalid artist page $slug" >&2; exit 1; }
@@ -677,10 +691,35 @@ jobs:
                 curl -fsS --max-time 30 --retry 2 --retry-delay 2 --header @- --request POST --get \
                   --data-urlencode "url=$purge" --data-urlencode 'async=false' https://api.bunny.net/purge
             done
-            fetch_live 'verify artist page after purge' "$check" -fsS
-            cmp "$page" "$live"
-            echo "Published $slug/."
+            if live_is "$page" "$check"; then
+              echo "Published $slug/."
+            else
+              echo "$slug/ is uploaded, but its old page is still live."
+              old_pages+=("$page")
+              old_urls+=("$check")
+            fi
           done
           publish index.html 'text/html; charset=utf-8' 'public,max-age=60'
-          fetch_live 'verify homepage' https://trakks.org/ -fsS
-          cmp "$dir/index.html" "$live"
+          if ! live_is "$dir/index.html" https://trakks.org/; then
+            echo 'The homepage is uploaded, but its old page is still live.'
+            old_pages+=("$dir/index.html")
+            old_urls+=(https://trakks.org/)
+          fi
+          if [ "${#old_pages[@]}" -eq 0 ]; then exit 0; fi
+          # The purge of a single address has been seen to miss a copy, which
+          # the CDN would then keep for a week. Empty the whole zone for
+          # trakks.org (7108041, see deploy/bunny) and look once more.
+          echo "::warning::Purging all of trakks.org, as old pages were still live: ${old_urls[*]}"
+          printf 'AccessKey: %s\n' "$BUNNY_API_KEY" |
+            curl -fsS --max-time 60 --retry 2 --retry-delay 2 --header @- --request POST --data '' \
+              https://api.bunny.net/pullzone/7108041/purgeCache
+          failed=0
+          for i in "${!old_pages[@]}"; do
+            if live_is "${old_pages[$i]}" "${old_urls[$i]}"; then
+              echo "${old_urls[$i]} is now current."
+            else
+              echo "::error::${old_urls[$i]} still shows its old page"
+              failed=1
+            fi
+          done
+          exit "$failed"
