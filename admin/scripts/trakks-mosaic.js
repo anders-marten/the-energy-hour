@@ -14,6 +14,7 @@
 // and the address becomes /<artist>/, without loading a new page, so the
 // music keeps playing.
 import { weightedOrder, keepTogether, unitsFor, pack, layout, tileStyle, isNew, waveBars, controlsOnScreen } from "../../src/mosaic.js";
+import { startScene } from "./trakks-scene.js";
 
 // The same icons as the artist pages (src/app.js).
 const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10-6.4a1 1 0 0 0 0-1.7l-10-6.4A1 1 0 0 0 8 5.6z"/></svg>';
@@ -150,6 +151,8 @@ function boot() {
   let lastWidth = 0;
   let dragging = null;
   let glide = false;
+  // The Trakks assistant and the song's scene (trakks-scene.js).
+  let scene = null;
 
   // ---- covers: the ones on screen first ----------------------------------
   // Native lazy loading fetches every image within a screen or two of view,
@@ -372,7 +375,7 @@ function boot() {
   }
 
   function seeks() {
-    return [...document.querySelectorAll(".player-seek, .tile.open .seek")];
+    return [...document.querySelectorAll(".player-seek, .tile.open .seek, #scene .seek")];
   }
 
   function progress() {
@@ -418,11 +421,12 @@ function boot() {
       if (!values?.length || current !== track) return;
       energy = values;
       drawWaves();
+      scene?.trackChanged();
     });
   }
 
   function drawWaves() {
-    for (const canvas of document.querySelectorAll(".player-wave, .tile.open .wave")) {
+    for (const canvas of document.querySelectorAll(".player-wave, .tile.open .wave, #scene .wave")) {
       canvas.parentElement.classList.toggle("has-wave", Boolean(energy));
       if (energy && canvas.clientWidth) drawWave(canvas);
     }
@@ -443,7 +447,7 @@ function boot() {
     const played = progress() * bars;
     waveBars(energy, bars).forEach((value, bar) => {
       const barHeight = Math.max(2, value * height);
-      context.fillStyle = bar < played ? current.accent : "rgba(248, 245, 239, 0.35)";
+      context.fillStyle = bar < played ? canvas.dataset.colour || current.accent : "rgba(248, 245, 239, 0.35)";
       context.beginPath();
       context.roundRect(bar * (WAVE_BAR + WAVE_GAP), (height - barHeight) / 2, WAVE_BAR, barHeight, 1);
       context.fill();
@@ -467,7 +471,7 @@ function boot() {
     const bar = barBottom();
     const tucked = Boolean(tile) && !storyOpen && controlsOnScreen(tile.getBoundingClientRect(), bar, innerHeight);
     player.classList.toggle("tucked", tucked);
-    player.inert = tucked;
+    player.inert = tucked || Boolean(scene?.isOpen());
   }
 
   // Brings the open tile into view if it is not already, once it has grown.
@@ -908,7 +912,7 @@ function boot() {
     if (event.target === storyPage) closeStory();
   });
   addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || scene?.escape()) return;
     if (!drawer.hidden) closeDrawer();
     else closeStory();
   });
@@ -1405,6 +1409,7 @@ function boot() {
     document.body.classList.add("has-player");
     render(true);
     showEnergy(track);
+    scene?.trackChanged();
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title, artist: track.artist, artwork: [{ src: track.cover, sizes: "500x500", type: "image/jpeg" }]
@@ -1441,7 +1446,8 @@ function boot() {
   // The cover the page opens on is unfolded before it has played; it too
   // plays on the first click.
   let begun = null;
-  audio.addEventListener("play", () => { begun = current?.id ?? null; });
+  // (The assistant starts and stops the audio at once, which begins nothing.)
+  audio.addEventListener("play", () => { if (!audio.paused) begun = current?.id ?? null; });
   root.addEventListener("click", (event) => {
     if (event.target.closest(".discover")) {
       openStory();
@@ -1467,14 +1473,14 @@ function boot() {
   toggleButton.addEventListener("click", () => current && toggle(current));
   $(".player-prev").addEventListener("click", previous);
   $(".player-next").addEventListener("click", () => step(1));
-  // Both seek bars (the panel's and the open tile's) share one handler.
+  // The seek bars (the panel's, the open tile's and the scene's) share one handler.
   document.addEventListener("input", (event) => {
-    if (!event.target.matches(".player-seek, .tile .seek")) return;
+    if (!event.target.matches(".player-seek, .tile .seek, #scene .seek")) return;
     dragging = event.target;
     showProgress();
   });
   document.addEventListener("change", (event) => {
-    if (!event.target.matches(".player-seek, .tile .seek")) return;
+    if (!event.target.matches(".player-seek, .tile .seek, #scene .seek")) return;
     if (Number.isFinite(audio.duration)) audio.currentTime = Number(event.target.value);
     dragging = null;
     showProgress();
@@ -1530,6 +1536,12 @@ function boot() {
   const linkedTrack = order.find(track => track.id === linkedId);
   start(linkedTrack || order[0], false);
   if (linkedTrack) requestAnimationFrame(reveal);
+  scene = startScene({
+    audio, say, icons: { play: PLAY_ICON, pause: PAUSE_ICON },
+    getTrack: () => current, getEnergy: () => energy, getCover: smallCover,
+    toggle: () => current && toggle(current), onPlayFail: syncState,
+    onChange: () => { tuck(); showProgress(); }
+  });
 }
 
 // The track index ("Spår med länkar till låtarnas egna sidor") gets a share

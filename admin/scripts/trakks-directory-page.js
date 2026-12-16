@@ -130,8 +130,9 @@ const mosaicScript = async () => {
     .replace(/^export /gm, "");
   const listening = (await read("../../src/listening-stats.js"))
     .replace("import.meta.env.VITE_STATS_URL", "['https://trakks.org', 'https://the-energy-hour.com'].includes(location.origin) ? 'https://stats.the-energy-hour.com' : ''");
-  return `${await read("../../src/mosaic.js")}\n${listening}\n${await read("./trakks-mosaic.js")}`;
+  return `${await read("../../src/mosaic.js")}\n${listening}\n${await read("./trakks-scene.js")}\n${await read("./trakks-mosaic.js")}`;
 };
+const sceneStyles = () => readFile(new URL("./trakks-scene.css", import.meta.url), "utf8");
 
 const absolute = (href) => new URL(href, SITE).href;
 const isoDuration = (seconds) => seconds > 0 ? `PT${Math.floor(seconds / 60)}M${seconds % 60}S` : undefined;
@@ -384,7 +385,8 @@ const SV = {
   catalogArtist: "Spår med länkar till låtarnas egna sidor", catalogAll: "Alla spår med länkar till låtarnas egna sidor",
   moreArtists: "Fler artister på Trakks", moreOnTrakks: "Fler artister på Trakks",
   noArtists: "Här visas artisterna när deras musik är publicerad.", story: "Berättelse", seek: "Position i spåret",
-  playback: "Uppspelning", previous: "Föregående spår", play: "Spela", next: "Nästa spår", discover: "Upptäck historien"
+  playback: "Uppspelning", previous: "Föregående spår", play: "Spela", next: "Nästa spår", discover: "Upptäck historien",
+  scene: "Låtens scen", stepInside: "Följ med in", cancel: "Avbryt"
 };
 const EN = {
   lang: "en", locale: "en_US", latest: "latest", eyebrow: "Artist on Trakks", cover: "Cover",
@@ -394,7 +396,8 @@ const EN = {
   catalogArtist: "Tracks, with links to each track's own page", catalogAll: "All tracks, with links to each track's own page",
   moreArtists: "More artists from the label on Trakks", moreOnTrakks: "More artists from the label on Trakks",
   noArtists: "Artists appear here once their music is published.", story: "Story", seek: "Position in the track",
-  playback: "Playback", previous: "Previous track", play: "Play", next: "Next track", discover: "Discover the story"
+  playback: "Playback", previous: "Previous track", play: "Play", next: "Next track", discover: "Discover the story",
+  scene: "The song's scene", stepInside: "Step inside", cancel: "Cancel"
 };
 
 /**
@@ -546,15 +549,16 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
        above the screen: a tap on the bar or a pull down opens it, which the
        grip line under the bar hints at. */
     :root { --bar-bg: rgb(0 0 0 / 72%); --bar-radius: 0 0 20px 20px; }
-    .bar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-      min-height: 54px; padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left));
+    .bar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 1rem;
+      min-height: 54px; padding: env(safe-area-inset-top) calc(88px + env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left));
       border-bottom: 1px solid rgb(255 255 255 / 14%); border-radius: var(--bar-radius); cursor: pointer; touch-action: none; user-select: none;
       background: var(--bar-bg); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
     /* The wordmark leads home, as logos do: the homepage goes back to its
        start, an artist's page to all artists. A pull from it still opens
        the drawer. */
     .bar-home { color: inherit; text-decoration: none; }
-    /* The bar names the artist shown, or all of them on the homepage. */
+    /* The bar names the artist shown, or all of them on the homepage, next to
+       the wordmark: the right end belongs to the assistant (trakks-scene.js). */
     .bar-artist, .bar-count { min-width: 0; margin: 0; color: #ffa733; font: 750 1rem/1.2 var(--display); letter-spacing: -.01em;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .bar-artist[hidden], .bar-count[hidden] { display: none; }
@@ -586,10 +590,10 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
     /* On a wide screen the bar counts its padding and edge in its 54px; so
        does the foot. */
     @media (min-width: 700px) { .drawer-foot { min-height: 47px; } }
-    /* The way to all artists sits in the foot, right-aligned where the bar
-       names the artist (or all of them): the name gives way to it as the
-       drawer opens. */
-    .drawer-end { display: grid; justify-items: end; align-items: center; min-width: 0; }
+    /* The way to all artists sits at the right of the foot. The name, where
+       the bar has it, gives way to it as the drawer opens. */
+    .drawer-end { flex: 1; display: grid; justify-items: start; align-items: center; min-width: 0; }
+    .drawer-end > .drawer-all { justify-self: end; }
     .drawer-end > * { grid-area: 1 / 1; max-width: 100%; transition: opacity .3s; }
     .drawer.pulling .drawer-end > * { transition: none; }
     .drawer-foot .bar-artist, .drawer-foot .bar-count { opacity: calc(1 - var(--shade, 1)); pointer-events: none; }
@@ -874,7 +878,7 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
     .player-play { width: 56px; height: 56px; box-shadow: none; }
     .player-play svg { width: 22px; height: 22px; }
     @media (prefers-reduced-motion: reduce) { .tile, .tile > img, #mosaic, .player, .player.tucked { transition: none; } .playing .eq i { animation: none; height: 8px; } }
-  </style>
+${await sceneStyles()}  </style>
 </head>
 <body data-artist="${escape(current?.slug || "")}" data-home-title="${escape(HOME_TITLE)}"${domain ? ` data-home="${escape(current.slug)}"` : ""}>
   <header class="bar">
@@ -918,6 +922,14 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
     </div>
   </footer>
   <button class="player-peek" type="button" aria-label="${t.discover}" tabindex="-1"></button>
+  <div id="scene" role="dialog" aria-label="${t.scene}" hidden>
+    <div class="scene-blur"></div><div class="scene-shots"></div><div class="scene-dim"></div><div class="scene-shade"></div>
+    <div class="scene-text"></div>
+    <div class="scene-top"><b class="scene-title"></b><span class="scene-artist"></span></div>
+    <div class="scene-foot"><button class="player-play scene-play" type="button" aria-label="${t.play}"></button><span class="seek-wrap"><canvas class="wave" aria-hidden="true"></canvas><input class="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="${t.seek}" disabled></span></div>
+  </div>
+  <div id="scene-ask" role="dialog" aria-modal="true" aria-label="${t.scene}" inert><button class="scene-yes" type="button">${t.stepInside}</button><button class="scene-no" type="button" aria-label="${t.cancel}"><i></i><i></i></button></div>
+  <button id="assistant" type="button" hidden><i></i><i></i><i></i></button>
   <script type="application/json" id="trakks-tracks">${scriptJson(ordered)}</script>
   <script type="application/json" id="trakks-artists">${scriptJson(artistCards)}</script>${moved.length ? `
   <script type="application/json" id="trakks-moved">${scriptJson(Object.fromEntries(moved.map(({ id, player }) => [id, player])))}</script>` : ""}

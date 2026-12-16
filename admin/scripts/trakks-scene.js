@@ -1,0 +1,583 @@
+// The Trakks assistant and the song's scene.
+//
+// Three slanted shards at the top right, the same as the app icon. They lie
+// still in Trakks' orange until something plays; then they take the song's
+// colours and turn. A tap lays them as a ring in the middle of the page, with
+// a way in and a way out, and after three seconds the scene opens: the cover
+// in motion over the whole screen, with the song's story told a phrase at a
+// time. The music goes on when the scene closes.
+//
+// Inlined into the page together with trakks-mosaic.js, which starts it (see
+// trakks-directory-page.js), so the top-level names here must not collide
+// with the ones there.
+
+const REST_COLOURS = ["#ff9d16", "#ffc061", "#c96a00"];
+const INVITE_MS = 3000;
+// The pause between two phrases of the story, in seconds.
+const PHRASE_GAP = 0.6;
+const LONG_PHRASE = 100;
+// Where each cut looks in the cover: x %, y %, zoom. No per-cover data, so it
+// starts with the whole picture and then visits its parts.
+const VIEWS = [[50, 50, 1], [78, 80, 1.6], [16, 24, 1.6], [42, 34, 1.4], [76, 18, 1.6], [36, 88, 1.6], [96, 54, 1.5]];
+
+/**
+ * The story as phrases to show one at a time: its sentences, with a long one
+ * divided at the clause nearest its middle.
+ */
+export function storyPhrases(story) {
+  const sentences = String(story || "").replace(/\s+/g, " ").trim()
+    .split(/(?<=[.!?…]["”’»)]?) (?=["“”‘«(¿¡–-]*\s?[\p{Lu}\d])/u).filter(Boolean);
+  const divide = (text) => {
+    if (text.length <= LONG_PHRASE) return [text];
+    const breaks = [...text.matchAll(/[,;:] | [–—] /g)].map((match) => match.index + (match[0].startsWith(" ") ? 2 : 1))
+      .filter((at) => at > text.length * 0.25 && at < text.length * 0.75);
+    if (!breaks.length) return [text];
+    const at = breaks.reduce((best, value) => Math.abs(value - text.length / 2) < Math.abs(best - text.length / 2) ? value : best);
+    return [...divide(text.slice(0, at).trim()), ...divide(text.slice(at).trim())];
+  };
+  return sentences.flatMap(divide);
+}
+
+/** How long a phrase stays, in seconds: time to read it calmly. */
+export const readingTime = (phrase) => 1.6 + phrase.split(" ").length * 0.3;
+
+/**
+ * Which phrase is told at `time` in the song, given the one told before
+ * ({ index, from }). The story starts where the listener comes in, starts
+ * over when the song does, and a seek tells the current phrase again.
+ */
+export function nextTelling(telling, time, phrases) {
+  if (!phrases.length || time < 0.8) return null;
+  if (!telling) return { index: 0, from: time };
+  if (telling.index >= phrases.length) return telling;
+  const end = telling.from + readingTime(phrases[telling.index]);
+  if (time < telling.from - 0.3 || time > end + 2) return { index: telling.index, from: time };
+  return time > end + PHRASE_GAP ? { index: telling.index + 1, from: time } : telling;
+}
+
+/** The phrase to show, or null between phrases and when the story is told. */
+export function phraseAt(telling, time, phrases) {
+  const phrase = telling ? phrases[telling.index] : undefined;
+  return phrase && time <= telling.from + readingTime(phrase) ? phrase : null;
+}
+
+/**
+ * When the picture changes, in seconds: about every twelve, at the moment
+ * near there where the music lifts the most.
+ */
+export function sceneCuts(duration, energy) {
+  const cuts = [0];
+  const rate = energy?.length && duration > 0 ? energy.length / duration : 0;
+  for (let goal = 12; goal < duration - 5; goal += 12) {
+    let cut = goal;
+    let lift = 0;
+    for (let i = Math.ceil((goal - 3) * rate); rate && i <= (goal + 3) * rate; i += 1) {
+      const rise = (energy[i] || 0) - (energy[i - 1] || 0);
+      if (rise > lift) {
+        lift = rise;
+        cut = i / rate;
+      }
+    }
+    cuts.push(cut);
+  }
+  return cuts;
+}
+
+/**
+ * The song's three colours, from the dark cover colour the playlist carries:
+ * the same hue made bright, the page's ink, and a tone from across the colour
+ * wheel. A grey cover gives greys.
+ */
+export function songColours(colour) {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(colour || "");
+  if (!hex) return REST_COLOURS;
+  const [r, g, b] = hex.slice(1).map((part) => parseInt(part, 16) / 255);
+  const high = Math.max(r, g, b);
+  const spread = high - Math.min(r, g, b);
+  const turn = !spread ? 0 : high === r ? (g - b) / spread : high === g ? 2 + (b - r) / spread : 4 + (r - g) / spread;
+  const hue = Math.round((turn * 60 + 360) % 360);
+  if (!high || spread / high < 0.2) return [`hsl(${hue}, 14%, 70%)`, "#f8f5ef", `hsl(${hue}, 10%, 48%)`];
+  return [`hsl(${hue}, 96%, 70%)`, "#f8f5ef", `hsl(${(hue + 205) % 360}, 58%, 52%)`];
+}
+
+/**
+ * Starts the assistant. `host` is what the mosaic lends it: the audio, the
+ * chosen track, its energy curve and cover, play/pause, the progress display,
+ * the icons and the page's language.
+ */
+export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, toggle, onPlayFail, onChange }) {
+  const assistant = document.getElementById("assistant");
+  const ask = document.getElementById("scene-ask");
+  const yes = ask.querySelector(".scene-yes");
+  const no = ask.querySelector(".scene-no");
+  const scene = document.getElementById("scene");
+  const part = (name) => scene.querySelector(`.scene-${name}`);
+  const [blur, shots, dim, words, title, artist, play] = ["blur", "shots", "dim", "text", "title", "artist", "play"].map(part);
+  const behind = [...document.body.children].filter((node) => !["SCRIPT", "STYLE"].includes(node.tagName) && ![assistant, ask, scene].includes(node));
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  let at = "corner"; // the assistant: corner, mid (the invitation) or scene
+  let begun = false; // something has played
+  let leaving = false;
+  let shownTrack = null;
+  let phrases = [];
+  let telling = null;
+  let shownPhrase = null;
+  let cuts = [0];
+  let cut = -1;
+  let opening = 0;
+  let idleTimer = 0;
+  let glow = 0;
+
+  // ---- the shards --------------------------------------------------------
+  // Every frame sets where they are from the turn, the size and the place.
+  // When the shape changes (to the cross and back) the distance to the new
+  // shape fades out, so nothing lags or jumps. The frames stop when nothing
+  // moves: the shards lie still until something plays, and when it is paused.
+  const SHAPE = ["x", "y", "r", "sx", "sy", "o"];
+  const pieces = [...assistant.children].map((element, k) => {
+    element.style.setProperty("--px", `${[8, 52, 96][k]}%`);
+    element.style.setProperty("--py", `${[30, 18, 70][k]}%`);
+    return { element, x: 0, y: 0, r: 0, sx: 0, sy: 0, o: 0, off: null };
+  });
+  let colours = REST_COLOURS;
+  let turn = 0;
+  let amp = 0; // 0 at rest, 1 while playing
+  let last = 0;
+  let cx = 0;
+  let cy = 0;
+  let big = 1;
+  let ring = 13;
+  let kind = "ring";
+  let frame = 0;
+  const near = (from, to, share) => Math.abs(to - from) < 0.0005 ? to : from + (to - from) * share;
+  const zoom = () => Math.min(innerWidth / 108, innerHeight / 114, 4.6);
+  const middle = () => [assistant.offsetLeft + assistant.offsetWidth / 2, assistant.offsetTop + assistant.offsetHeight / 2];
+
+  // While the song plays the shards are larger and move in a little, clear of
+  // the screen's edges.
+  function inward(share) {
+    const reach = 24 * 1.5 * assistant.offsetWidth / 52 + 5;
+    const [x, y] = middle();
+    return [share * Math.min(0, innerWidth - reach - x), share * Math.max(0, reach - y)];
+  }
+
+  function shape(now) {
+    const still = motion.matches;
+    const passed = Math.min(50, Math.max(0, now - last));
+    last = now;
+    const mid = at === "mid";
+    const share = 1 - Math.exp(-passed / (mid ? 95 : 80));
+    amp = near(amp, audio.paused ? 0 : 1, 1 - Math.exp(-passed / 450));
+    if (!begun && !mid) turn = still ? 0 : near(turn, Math.round(turn / 360) * 360, share);
+    else turn += passed / 1000 * (still ? 0 : mid ? 26 : amp * 38);
+    const base = assistant.offsetWidth / 52;
+    const size = base * (1 + (mid ? 0 : 0.5 * amp));
+    const cross = at === "scene" && !scene.classList.contains("idle");
+    const changed = kind !== (cross ? "cross" : "ring");
+    kind = cross ? "cross" : "ring";
+    const [x, y] = middle();
+    const [tx, ty] = mid ? [innerWidth / 2 - x, innerHeight * 0.45 - y] : inward(amp);
+    const glide = still ? 1 : share;
+    ring = near(ring, mid ? 36 : 13, glide);
+    cx = near(cx, tx, glide);
+    cy = near(cy, ty, glide);
+    big = near(big, mid ? zoom() / base : 1, glide);
+    assistant.style.transform = `translate(${cx.toFixed(2)}px,${cy.toFixed(2)}px) scale(${big.toFixed(4)})`;
+    let moving = mid || !audio.paused || amp > 0 || cx !== tx || cy !== ty || big !== 1 || ring !== 13 || (!begun && turn % 360 !== 0);
+    pieces.forEach((piece, k) => {
+      const angle = turn + k * 120;
+      const radians = angle * Math.PI / 180;
+      const distance = ring * size;
+      const grown = size * (1 + (ring - 13) * 0.0284);
+      const goal = cross
+        ? { x: 0, y: 0, r: [42, -50, 0][k], sx: k < 2 ? 0.048 * base : 0, sy: k < 2 ? 0.184 * base : 0, o: k < 2 ? 1 : 0 }
+        : { x: Math.sin(radians) * distance, y: -Math.cos(radians) * distance, r: angle + 58, sx: 0.118 * grown, sy: 0.132 * grown, o: 1 };
+      if (changed && !still) {
+        piece.off = {};
+        for (const key of SHAPE) piece.off[key] = piece[key] - goal[key];
+        piece.off.r = ((piece.off.r % 360) + 540) % 360 - 180;
+      }
+      let left = 0;
+      for (const key of SHAPE) {
+        const off = piece.off ? piece.off[key] *= 1 - share : 0;
+        piece[key] = goal[key] + off;
+        left += Math.abs(off);
+      }
+      if (left < 0.01) piece.off = null;
+      else moving = true;
+      const { style } = piece.element;
+      style.transform = `translate(${piece.x.toFixed(3)}px,${piece.y.toFixed(3)}px) rotate(${piece.r.toFixed(3)}deg) scale(${piece.sx.toFixed(4)},${piece.sy.toFixed(4)})`;
+      style.opacity = piece.o.toFixed(2);
+      style.setProperty("--c", cross ? "#f8f5ef" : colours[k]);
+    });
+    return moving;
+  }
+
+  function step(now) {
+    frame = 0;
+    const moving = shape(now);
+    if (!scene.hidden) draw();
+    if (moving) move();
+  }
+  function move() {
+    if (!frame) frame = requestAnimationFrame(step);
+  }
+
+  // ---- the invitation ----------------------------------------------------
+
+  function lock(on) {
+    for (const node of behind) node.inert = on;
+    document.documentElement.classList.toggle("scene-open", on);
+    if (!on) onChange();
+  }
+
+  function name() {
+    const label = at === "corner" ? say("Öppna låtens scen", "Open the song's scene")
+      : at === "mid" ? say("Öppna scenen", "Open the scene")
+        : scene.classList.contains("idle") ? say("Visa kontrollerna", "Show the controls") : say("Stäng scenen", "Close the scene");
+    assistant.setAttribute("aria-label", label);
+  }
+
+  function placeInvitation() {
+    const [x, y] = middle();
+    const [inX, inY] = inward(audio.paused ? 0 : 1);
+    no.style.left = `${x + inX}px`;
+    no.style.top = `${y + inY}px`;
+    no.style.setProperty("--base", assistant.offsetWidth / 52);
+    ask.style.setProperty("--ring", `${Math.round(zoom() * 49)}px`);
+  }
+
+  function invite() {
+    if (leaving || !getTrack()) return;
+    at = "mid";
+    // Safari only lets a tap start sound. A start and stop here, within the
+    // tap, keeps that right for when the scene opens by itself.
+    if (audio.paused) {
+      audio.play().catch(() => {});
+      audio.pause();
+    }
+    takeTrack();
+    assistant.classList.add("mid");
+    placeInvitation();
+    yes.setAttribute("aria-label", say(`Följ med in i ${getTrack().title}. Öppnas av sig själv om tre sekunder`,
+      `Step inside ${getTrack().title}. Opens by itself in three seconds`));
+    ask.classList.add("on");
+    ask.inert = false;
+    lock(true);
+    name();
+    yes.focus({ preventScroll: true });
+    opening = setTimeout(enter, INVITE_MS);
+    move();
+  }
+
+  function endInvitation() {
+    clearTimeout(opening);
+    ask.classList.remove("on");
+    ask.inert = true;
+    assistant.classList.remove("mid");
+  }
+
+  function cancel() {
+    if (at !== "mid") return;
+    endInvitation();
+    at = "corner";
+    lock(false);
+    name();
+    assistant.focus({ preventScroll: true });
+    move();
+  }
+
+  // ---- in and out --------------------------------------------------------
+
+  const sliver = (x, y, w, h) => `polygon(${x - w * 0.3}px ${y - h * 0.42}px,${x + w * 0.5}px ${y - h * 0.5}px,${x + w * 0.3}px ${y + h * 0.42}px,${x - w * 0.5}px ${y + h * 0.5}px)`;
+  const whole = () => `polygon(0px 0px,${innerWidth}px 0px,${innerWidth}px ${innerHeight}px,0px ${innerHeight}px)`;
+  const center = (box) => [box.x + box.width / 2, box.y + box.height / 2];
+
+  function enter() {
+    if (at !== "mid") return;
+    const boxes = pieces.map(({ element }) => element.getBoundingClientRect());
+    const [x, y] = center(assistant.getBoundingClientRect());
+    endInvitation();
+    at = "scene";
+    assistant.classList.add("over");
+    if (audio.paused) audio.play().catch(onPlayFail);
+    scene.hidden = false;
+    scene.style.transform = "";
+    telling = null;
+    shownPhrase = null;
+    words.replaceChildren();
+    scene.classList.remove("tells");
+    cut = -1;
+    shots.replaceChildren();
+    keepAwake();
+    sync();
+    onChange();
+    move();
+    assistant.focus({ preventScroll: true });
+    // The browser's back button closes the scene. The page then stays where it
+    // is: if the next track has begun meanwhile, it has moved to that cover.
+    history.scrollRestoration = "manual";
+    history.pushState({ ...history.state, scene: true }, "");
+    if (motion.matches) return;
+    scene.animate([{ clipPath: sliver(x, y, 60, 96) }, { clipPath: whole() }], { duration: 620, easing: "cubic-bezier(.6,0,.15,1)" });
+    boxes.forEach((box, k) => {
+      const shard = document.createElement("div");
+      shard.className = "scene-burst";
+      const [left, top] = center(box);
+      shard.style.cssText = `left:${left - 10}px;top:${top - 16}px;--px:${[8, 52, 96][k]}%;--py:${[30, 18, 70][k]}%`;
+      shard.style.setProperty("--cover", assistant.style.getPropertyValue("--cover"));
+      document.body.append(shard);
+      const way = Math.atan2(top - y, left - x);
+      const size = box.width / 30;
+      const turned = pieces[k].r;
+      const gone = () => shard.remove();
+      shard.animate([{ transform: `rotate(${turned}deg) scale(${size})`, opacity: 1 },
+        { transform: `translate(${Math.cos(way) * innerWidth * 0.5}px,${Math.sin(way) * innerHeight * 0.45}px) rotate(${turned + 30}deg) scale(${size * 5})`, opacity: 0 }],
+      { duration: 640, easing: "cubic-bezier(.5,0,.3,1)" }).finished.then(gone, gone);
+    });
+  }
+
+  function leave(fromHistory = false) {
+    if (at !== "scene" || leaving) return;
+    leaving = true;
+    at = "corner";
+    clearTimeout(idleTimer);
+    scene.classList.remove("idle");
+    assistant.classList.remove("quiet");
+    name();
+    keepAwake();
+    move();
+    if (!fromHistory && history.state?.scene) history.back();
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      leaving = false;
+      scene.hidden = true;
+      scene.getAnimations().forEach((animation) => animation.cancel());
+      scene.style.transform = "";
+      shots.replaceChildren();
+      assistant.classList.remove("over");
+      lock(false);
+      assistant.focus({ preventScroll: true });
+    };
+    if (motion.matches) {
+      finish();
+      return;
+    }
+    const [x, y] = center(assistant.getBoundingClientRect());
+    const pulled = new DOMMatrixReadOnly(getComputedStyle(scene).transform).m42;
+    scene.animate([{ clipPath: whole(), opacity: 1 }, { clipPath: sliver(x, y - pulled, 44, 70), opacity: 1, offset: 0.9 }, { clipPath: sliver(x, y - pulled, 18, 30), opacity: 0 }],
+      { duration: 480, easing: "cubic-bezier(.5,0,.2,1)", fill: "forwards" }).finished.then(finish, finish);
+    // In a tab that is not being drawn the animation never ends.
+    setTimeout(finish, 700);
+  }
+  addEventListener("popstate", () => {
+    history.scrollRestoration = "auto";
+    leave(true);
+  });
+
+  // The screen stays lit while the scene is open. The browser lets go of the
+  // lock when the page is hidden, so it is asked for again.
+  let awake = null;
+  async function keepAwake() {
+    const wanted = () => at === "scene" && !document.hidden;
+    try {
+      if (wanted() && (!awake || awake.released)) awake = await navigator.wakeLock?.request("screen");
+      if (!wanted()) {
+        await awake?.release();
+        awake = null;
+      }
+    } catch {}
+  }
+  document.addEventListener("visibilitychange", keepAwake);
+
+  // ---- the scene ---------------------------------------------------------
+
+  // Takes over the chosen track: its colours, pictures and story.
+  function takeTrack() {
+    const track = getTrack();
+    if (!track) return;
+    if (begun) colours = songColours(track.color);
+    const cover = `url("${getCover(track)}")`;
+    if (at !== "corner") {
+      for (const node of [assistant, scene]) node.style.setProperty("--cover", cover);
+    }
+    scene.style.setProperty("--cover-color", track.color || "#26222d");
+    scene.querySelector(".wave").dataset.colour = songColours(track.color)[0];
+    title.textContent = track.title;
+    artist.textContent = track.artist;
+    if (shownTrack !== track) {
+      shownTrack = track;
+      phrases = storyPhrases(track.story);
+      telling = null;
+      cut = -1;
+    }
+    takeEnergy();
+    move();
+  }
+
+  function takeEnergy() {
+    const track = getTrack();
+    cuts = sceneCuts(audio.duration || track?.duration || 0, getEnergy());
+  }
+
+  function showShot(index) {
+    cut = index;
+    const track = getTrack();
+    const [x, y, s] = VIEWS[index % VIEWS.length];
+    const shot = document.createElement("div");
+    const picture = document.createElement("i");
+    shot.className = "scene-shot";
+    picture.style.backgroundImage = `url("${track.coverSet?.at(-1)?.url || track.cover}")`;
+    for (const [key, value] of [["--x", `${x}%`], ["--y", `${y}%`], ["--s", s], ["--dx", index % 2 ? "-2%" : "2%"]]) picture.style.setProperty(key, value);
+    shot.append(picture);
+    const before = [...shots.children];
+    shots.append(shot);
+    setTimeout(() => before.forEach((node) => node.remove()), 1200);
+  }
+
+  function draw() {
+    const time = audio.currentTime;
+    const index = Math.max(0, cuts.findLastIndex((from) => from <= time));
+    if (index !== cut) showShot(index);
+    const energy = getEnergy();
+    const length = audio.duration || getTrack()?.duration || 0;
+    const loud = energy?.length && length && !audio.paused ? energy[Math.min(energy.length - 1, Math.floor(time / length * energy.length))] / 255 : 0;
+    glow += (loud - glow) * 0.12;
+    dim.style.opacity = (0.26 * (1 - glow)).toFixed(3);
+    telling = nextTelling(telling, time, phrases);
+    const phrase = phraseAt(telling, time, phrases);
+    if (phrase === shownPhrase) return;
+    shownPhrase = phrase;
+    const line = document.createElement("p");
+    line.textContent = phrase || "";
+    line.classList.toggle("long", (phrase?.length || 0) > 75);
+    words.replaceChildren(...(phrase ? [line] : []));
+    // Between two phrases the picture keeps its place; when the story is told
+    // it takes the whole screen.
+    scene.classList.toggle("tells", Boolean(telling) && telling.index < phrases.length);
+  }
+
+  function rest() {
+    if (at !== "scene") return;
+    scene.classList.add("idle");
+    assistant.classList.add("quiet");
+    name();
+    move();
+  }
+
+  function wake() {
+    clearTimeout(idleTimer);
+    scene.classList.remove("idle");
+    assistant.classList.remove("quiet");
+    if (at === "scene" && !audio.paused) idleTimer = setTimeout(rest, 3400);
+    name();
+    move();
+  }
+
+  function sync() {
+    play.innerHTML = audio.paused ? icons.play : icons.pause;
+    play.setAttribute("aria-label", audio.paused ? say("Spela", "Play") : say("Pausa", "Pause"));
+    if (at === "scene") wake();
+    move();
+  }
+
+  // A play that was stopped at once (see invite) has not begun anything.
+  audio.addEventListener("play", () => {
+    if (!audio.paused) {
+      begun = true;
+      takeTrack();
+    }
+    sync();
+  });
+  audio.addEventListener("pause", sync);
+  audio.addEventListener("durationchange", takeEnergy);
+  audio.addEventListener("seeked", move);
+
+  // ---- taps, drags and keys ----------------------------------------------
+
+  // The first tap in a resting scene only shows the controls.
+  let rested = false;
+  const resting = () => at === "scene" && scene.classList.contains("idle");
+  assistant.addEventListener("pointerdown", () => { rested = resting(); });
+  assistant.addEventListener("keydown", (event) => { if (event.key === "Enter") rested = resting(); });
+  assistant.addEventListener("pointermove", (event) => { if (at === "scene" && event.pointerType === "mouse") wake(); });
+  assistant.addEventListener("click", () => {
+    if (at === "corner") invite();
+    else if (at === "mid") enter();
+    else if (rested) {
+      rested = false;
+      wake();
+    } else leave();
+  });
+  yes.addEventListener("click", enter);
+  no.addEventListener("click", cancel);
+  ask.addEventListener("click", (event) => { if (event.target === ask) cancel(); });
+  play.addEventListener("click", toggle);
+  scene.addEventListener("focusin", wake);
+  scene.addEventListener("input", wake);
+
+  // Pull the scene down to close it; a tap shows or hides the controls.
+  let drag = null;
+  scene.addEventListener("pointerdown", (event) => {
+    if (drag || at !== "scene" || event.target.closest("button, input")) return;
+    drag = { id: event.pointerId, y: event.clientY, idle: resting(), by: 0 };
+    scene.setPointerCapture(event.pointerId);
+  });
+  scene.addEventListener("pointermove", (event) => {
+    if (drag?.id === event.pointerId) {
+      drag.by = Math.max(0, event.clientY - drag.y);
+      if (drag.by > 8) scene.style.transform = `translateY(${drag.by * 0.8}px)`;
+    } else if (event.pointerType === "mouse") wake();
+  });
+  const drop = (event) => {
+    if (drag?.id !== event.pointerId) return;
+    const { by, idle } = drag;
+    drag = null;
+    if (by > 110 && event.type === "pointerup") leave();
+    else if (by > 8) {
+      const from = scene.style.transform;
+      scene.style.transform = "";
+      if (!motion.matches) scene.animate([{ transform: from }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" });
+    } else if (idle || audio.paused) wake();
+    else {
+      clearTimeout(idleTimer);
+      rest();
+    }
+  };
+  scene.addEventListener("pointerup", drop);
+  scene.addEventListener("pointercancel", drop);
+  addEventListener("keydown", (event) => {
+    if (at !== "scene") return;
+    const button = event.target.closest?.("button");
+    if (event.code === "Space" && (!button || button === assistant)) {
+      event.preventDefault();
+      if (!event.repeat) toggle();
+    }
+    if (event.key !== "Escape") wake();
+  });
+  addEventListener("resize", () => {
+    placeInvitation();
+    move();
+  });
+
+  ask.inert = true;
+  assistant.hidden = false;
+  name();
+  sync();
+
+  return {
+    /** Whether the invitation or the scene covers the page. */
+    isOpen: () => at !== "corner" || leaving,
+    /** Escape: closes the invitation or the scene. False if neither is open. */
+    escape() {
+      if (at === "corner") return leaving;
+      if (at === "mid") cancel();
+      else leave();
+      return true;
+    },
+    /** The mosaic has chosen another track, or its energy curve has come. */
+    trackChanged: takeTrack
+  };
+}

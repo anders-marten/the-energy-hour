@@ -30,6 +30,16 @@ The artist drawer hides behind the Trakks bar. On a wide screen the bar is the f
 
 The artist's own build still publishes the track pages, sitemap, `llms.txt` and `playlist.json` under its prefix. While `TRAKKS_DIRECTORY_ENABLED=true`, `publish-artist.sh` leaves out the build's root `index.html`, and the directory job publishes the generated page to `published/<slug>/index.html` instead. The Energy Hour's page is at `trakks.org/the-energy-hour/`; its track pages stay on the-energy-hour.com until that site moves to trakks.org and the old domain redirects there.
 
+## The assistant and the song's scene
+
+Three slanted shards, the same drawing as the app icon, lie in a layer of their own at the top right of every mosaic page, artists' own domains included ("Trakks-assistenten" is the internal name). The bar's right end is kept free for them, so the artist's name sits next to the wordmark. Until something plays the shards lie still in Trakks' orange. While a track plays they take its colours, grow by half, move in from the edge and turn at an even pace; on pause they shrink, go back and stop. The colours are computed from the track's `color` in `playlist.json`.
+
+A tap lays the shards as a ring in the middle of the page with "Följ med in" inside. The scene opens by itself after three seconds, or at once on a tap in the ring; a cross where the assistant was cancels. If nothing has played, the open cover's track starts. The tap itself starts and stops the audio once, because Safari only lets a tap start sound.
+
+The scene shows the cover in motion over the whole screen, cut where the energy curve lifts. The story is told a sentence at a time from where the listener comes in, over a slanted half; after it, or without a story, the picture fills the screen. The controls fade after a few seconds and a tap brings them back. The cross, a pull down, Escape and the browser's back button close the scene, and the music goes on. The next track takes over the scene when one ends. The screen is kept lit where the browser allows it.
+
+The code is `admin/scripts/trakks-scene.js` and `admin/scripts/trakks-scene.css`, inlined into the page like the mosaic. Lyrics are not shown in the scene yet: they have no timings.
+
 ## Files at the root
 
 The build also writes the files that sit next to the page at the root of trakks.org: `manifest.webmanifest`, the icons and `og-image.jpg` from `admin/trakks-home/`, `robots.txt`, `sitemap.xml` and `llms.txt`. The fonts (Bricolage Grotesque for headings, Inter for text) are self-hosted from `src/fonts/` and published next to the page as well. With the manifest and the Apple tags, the homepage can be installed as an app from Chrome on desktop and Android, and added to the home screen from Safari on iPhone. The page carries Open Graph and Twitter tags, JSON-LD for the site, every artist and every track, and a plain index of all tracks that links to each track's own page. `robots.txt` lists the root sitemap and the sitemaps of the artists hosted on trakks.org. The publish job uploads and purges only the files that changed, with `index.html` last.
