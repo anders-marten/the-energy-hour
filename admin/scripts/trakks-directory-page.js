@@ -181,9 +181,9 @@ export function renderSiteFiles(artists, today = new Date().toISOString().slice(
     id: "/", start_url: "/", scope: "/", display: "standalone",
     background_color: "#000000", theme_color: "#000000",
     icons: [
-      { src: "/trakks-icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-      { src: "/trakks-icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-      { src: "/trakks-icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }
+      { src: "/trakks-shards-icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/trakks-shards-icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/trakks-shards-icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }
     ]
   };
   const robots = ["User-agent: *", "Allow: /", "", `Sitemap: ${SITE}sitemap.xml`,
@@ -222,9 +222,11 @@ ${urls.map((url) => `  <url><loc>${escape(url)}</loc><lastmod>${today}</lastmod>
 /** Static files copied next to the homepage (see admin/trakks-home). */
 // The icons have names of their own: phones keep a home screen icon by its
 // address, so a new icon needs a new one. The generic names carry the same
-// image for devices that ask for /apple-touch-icon.png directly, and the
-// snitt-t names stay for apps installed with the previous icon.
-export const HOME_ICONS = ["trakks-favicon-32.png", "trakks-apple-touch-icon.png", "trakks-icon-192.png", "trakks-icon-512.png",
+// image for devices that ask for /apple-touch-icon.png directly, and so do
+// the names of earlier icons, for apps installed with them.
+export const HOME_ICONS = ["trakks-shards-favicon-32.png", "trakks-shards-apple-touch-icon.png", "trakks-shards-icon-192.png",
+  "trakks-shards-icon-512.png", "trakks-shards-icon-maskable-512.png",
+  "trakks-favicon-32.png", "trakks-apple-touch-icon.png", "trakks-icon-192.png", "trakks-icon-512.png",
   "trakks-icon-maskable-512.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png",
   "favicon-snitt-t-32.png", "apple-touch-icon-snitt-t.png", "icon-snitt-t-192.png", "icon-snitt-t-512.png", "icon-snitt-t-maskable-512.png"];
 export const HOME_ASSETS = [...HOME_ICONS, "og-image.jpg"];
@@ -369,7 +371,7 @@ const latestDate = (artist) => (artist.tracks || []).reduce((latest, track) => (
 const WORDMARK = '<svg role="img" aria-label="Trakks" viewBox="0 0 598 190"><g transform="translate(-90 -98)"><path fill="#080808" d="M93 273L110 161Q112 144 129 143L670 101Q687 100 684 117L666 234Q664 248 650 249L106 284Q91 285 93 273Z"/><g fill="#FF9D16" fill-rule="evenodd"><path d="M126 211L135 181L161 179L173 155Q174 153 177 153L206 151L198 176L232 174L223 204L189 207L184 225Q180 241 216 225L210 251C170 275 137 261 149 224L154 209Z"/><path d="M218 255L245 174L275 172L270 188Q285 168 305 169L292 201Q262 199 255 231L248 253Z"/><path d="M307 177C353 156 402 159 388 201L373 246L342 248L345 239C319 263 273 252 288 221Q296 199 358 195Q363 176 299 202ZM352 210Q314 210 318 225Q334 235 352 210Z"/><path d="M376 246L411 139Q412 136 415 136L444 134L425 192L459 159L494 157L451 201L469 241L435 243L416 211L406 244Z"/><path d="M472 240L507 133Q508 130 511 130L540 128L521 186L555 153L590 151L547 195L565 235L531 237L512 205L502 238Z"/><path d="M565 226L582 206Q596 218 616 213Q625 207 603 203C546 191 607 128 656 157L639 177Q625 169 612 173Q604 179 628 183C682 197 615 257 565 226Z"/></g></g></svg>';
 
 /** Trakks' own icons; an artist's domain passes its own (see scripts/generate-site-files.js). */
-export const TRAKKS_ICONS = { icon32: "/trakks-favicon-32.png", icon192: "/trakks-icon-192.png", apple: "/trakks-apple-touch-icon.png" };
+export const TRAKKS_ICONS = { icon32: "/trakks-shards-favicon-32.png", icon192: "/trakks-shards-icon-192.png", apple: "/trakks-shards-apple-touch-icon.png" };
 
 // The words the page itself writes: Swedish on trakks.org, English on an
 // artist's own domain. (The script's texts, such as the story sheet, stay

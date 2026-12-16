@@ -387,9 +387,9 @@ test("the page and manifest use the icons' own names, and the deploy publishes e
   const { HOME_ICONS, renderSiteFiles } = await import("../scripts/trakks-directory-page.js");
   const { readFile } = await import("node:fs/promises");
   const html = await renderDirectoryPage([]);
-  assert.match(html, /<link rel="apple-touch-icon" href="\/trakks-apple-touch-icon\.png" sizes="180x180">/);
+  assert.match(html, /<link rel="apple-touch-icon" href="\/trakks-shards-apple-touch-icon\.png" sizes="180x180">/);
   const manifest = JSON.parse(renderSiteFiles([], "2026-12-02")["manifest.webmanifest"]);
-  assert.ok(manifest.icons.every((icon) => /^\/trakks-icon-/.test(icon.src)), "the manifest icons have new names");
+  assert.ok(manifest.icons.every((icon) => /^\/trakks-shards-icon-/.test(icon.src)), "the manifest icons have new names");
   const workflow = await readFile(new URL("../../.github/workflows/deploy.yml", import.meta.url), "utf8");
   for (const name of HOME_ICONS) assert.ok(workflow.includes(name), `the deploy does not publish ${name}`);
 });
