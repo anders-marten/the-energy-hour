@@ -31,8 +31,8 @@ const adminHtml = readFileSync(new URL("../public/admin.html", import.meta.url),
 // change. Public like admin.html itself, and read once like it.
 const STATIC_FILES = new Map([
   ["/manifest.webmanifest", { type: "application/manifest+json", file: "manifest.webmanifest" }],
-  ...[32, 180, 192, 512].flatMap((size) => [`/icons/trakks-${size}.png`, `/icons/icon-${size}.png`]
-    .map((path) => [path, { type: "image/png", file: `icons/trakks-${size}.png` }]))
+  ...[32, 180, 192, 512].flatMap((size) => [`/icons/trakks-shards-${size}.png`, `/icons/trakks-${size}.png`, `/icons/icon-${size}.png`]
+    .map((path) => [path, { type: "image/png", file: `icons/trakks-shards-${size}.png` }]))
 ].map(([path, entry]) => [path, { ...entry, bytes: readFileSync(new URL(`../public/${entry.file}`, import.meta.url)) }]));
 
 function required(name) {

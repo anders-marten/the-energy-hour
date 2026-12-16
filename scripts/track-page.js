@@ -19,7 +19,7 @@ const {
 // An artist's own domain has its own icon; pages on trakks.org use Trakks'.
 const FAVICON = SITE_BASE_PATH === "/"
   ? '<link rel="icon" href="/images/favicon.ico" sizes="any">'
-  : '<link rel="icon" href="/trakks-favicon-32.png" sizes="32x32" type="image/png">';
+  : '<link rel="icon" href="/trakks-shards-favicon-32.png" sizes="32x32" type="image/png">';
 
 // The artist's accent colour, validated so it is safe inside CSS and JS.
 const hexColour = (value, fallback) => (/^#[0-9a-f]{6}$/i.test(value || "") ? value : fallback);
