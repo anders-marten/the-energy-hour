@@ -35,6 +35,7 @@
     #scene { position: fixed; inset: 0; z-index: 10; overflow: hidden; background: #0d0a0e; user-select: none; -webkit-user-select: none; touch-action: none; }
     #scene[hidden] { display: none; }
     .scene-blur { position: absolute; inset: -12%; background: var(--cover) center / cover; filter: blur(38px) saturate(1.25) brightness(.72); }
+    .scene-shots { position: absolute; inset: 0; }
     .scene-shot { position: absolute; inset: 0; --from: polygon(0 0, 100% 0, 100% 0, 0 0); --to: polygon(0 0, 100% 0, 100% 100%, 0 100%);
       clip-path: var(--to); animation: scene-cut 1.1s cubic-bezier(.2, .8, .2, 1); transition: clip-path 1s cubic-bezier(.2, .8, .2, 1); }
     .scene-shot i { position: absolute; inset: 0; background-size: cover; background-position: var(--x) var(--y); transform-origin: var(--x) var(--y); animation: scene-drift 22s linear both; }

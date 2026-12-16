@@ -1427,9 +1427,9 @@ function boot() {
   }
 
   // Skipping follows the order of the covers in the mosaic.
+  const neighbour = (offset) => order[order.findIndex((track) => track.id === current?.id) + offset];
   function step(offset) {
-    const index = order.findIndex((track) => track.id === current?.id);
-    const next = order[index + offset];
+    const next = neighbour(offset);
     if (next) start(next);
     return Boolean(next);
   }
@@ -1539,7 +1539,7 @@ function boot() {
   scene = startScene({
     audio, say, icons: { play: PLAY_ICON, pause: PAUSE_ICON },
     getTrack: () => current, getEnergy: () => energy, getCover: smallCover,
-    toggle: () => current && toggle(current), previous, skip: step, onPlayFail: syncState,
+    toggle: () => current && toggle(current), previous, skip: step, neighbour, onPlayFail: syncState,
     onChange: () => { tuck(); showProgress(); }
   });
 }

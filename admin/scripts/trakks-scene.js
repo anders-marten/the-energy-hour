@@ -103,9 +103,10 @@ export function songColour(colour) {
  * chosen track, its energy curve and cover, play/pause and skipping, the
  * progress display, the icons and the page's language. `previous` is the
  * player's button, which first goes back to the start of the track; `skip`
- * always changes track, and says whether there was one to change to.
+ * always changes track, and says whether there was one to change to;
+ * `neighbour` is the track it would change to, if there is one.
  */
-export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, toggle, previous, skip, onPlayFail, onChange }) {
+export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, toggle, previous, skip, neighbour, onPlayFail, onChange }) {
   const assistant = document.getElementById("assistant");
   const ask = document.getElementById("scene-ask");
   const yes = ask.querySelector(".scene-yes");
@@ -128,6 +129,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
   let idleTimer = 0;
   let glow = 0;
   let slide = null; // the way to the next track: { way: 1 or -1, from: px }
+  let peek = null; // the picture a swipe pulls in: { track, way, shot }
 
   // ---- the shards --------------------------------------------------------
   // Every frame sets where they are from the turn, the size and the place.
@@ -355,6 +357,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
       scene.hidden = true;
       scene.getAnimations().forEach((animation) => animation.cancel());
       scene.style.transform = "";
+      letGo();
       shots.replaceChildren();
       assistant.classList.remove("over");
       lock(false);
@@ -417,20 +420,49 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
     cuts = sceneCuts(audio.duration || track?.duration || 0, getEnergy());
   }
 
-  function showShot(index) {
-    cut = index;
-    const track = getTrack();
+  function makeShot(track, index) {
     const [x, y, s] = VIEWS[index % VIEWS.length];
     const shot = document.createElement("div");
     const picture = document.createElement("i");
     shot.className = "scene-shot";
-    picture.style.backgroundImage = `url("${track.coverSet?.at(-1)?.url || track.cover}")`;
+    // The small cover, which the page has already, shows until the large one
+    // has come.
+    picture.style.backgroundImage = `url("${track.coverSet?.at(-1)?.url || track.cover}"), url("${getCover(track)}")`;
     for (const [key, value] of [["--x", `${x}%`], ["--y", `${y}%`], ["--s", s], ["--dx", index % 2 ? "-2%" : "2%"]]) picture.style.setProperty(key, value);
     shot.append(picture);
-    const before = [...shots.children];
-    shots.append(shot);
+    return shot;
+  }
+
+  function showShot(index) {
+    cut = index;
+    const track = getTrack();
+    const pulled = !index && peek?.track === track ? peek.shot : null;
+    const shot = pulled || makeShot(track, index);
+    const before = [...shots.children].filter((node) => node !== shot && node !== peek?.shot);
+    if (pulled) {
+      peek = null;
+      shot.style.translate = "";
+    }
+    if (!shot.isConnected) shots.append(shot);
     if (slide) slideIn(shot, before);
     setTimeout(() => before.forEach((node) => node.remove()), 1200);
+  }
+
+  // While a swipe goes on, the cover it leads to lies beside this one.
+  function pull(way) {
+    const track = neighbour(way);
+    if (track && peek?.track === track && peek.way === way) return;
+    letGo();
+    if (!track) return;
+    const shot = makeShot(track, 0);
+    shot.style.animation = "none";
+    shot.style.translate = `${way * 100}%`;
+    shots.append(shot);
+    peek = { track, way, shot };
+  }
+  function letGo() {
+    peek?.shot.remove();
+    peek = null;
   }
 
   // The next track's picture pushes the last one out, the way of the finger.
@@ -465,15 +497,16 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
     dim.style.opacity = (0.26 * (1 - glow)).toFixed(3);
     telling = nextTelling(telling, time, phrases);
     const phrase = phraseAt(telling, time, phrases);
+    // Between two phrases the picture keeps its place, and so it does from one
+    // track's story to the next; when the story is told it takes the whole
+    // screen.
+    if (telling || !phrases.length) scene.classList.toggle("tells", Boolean(telling) && telling.index < phrases.length);
     if (phrase === shownPhrase) return;
     shownPhrase = phrase;
     const line = document.createElement("p");
     line.textContent = phrase || "";
     line.classList.toggle("long", (phrase?.length || 0) > 75);
     words.replaceChildren(...(phrase ? [line] : []));
-    // Between two phrases the picture keeps its place; when the story is told
-    // it takes the whole screen.
-    scene.classList.toggle("tells", Boolean(telling) && telling.index < phrases.length);
   }
 
   function rest() {
@@ -560,8 +593,10 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
       const [x, y] = [event.clientX - drag.x, event.clientY - drag.y];
       if (!drag.way && Math.hypot(x, y) > 8) drag.way = Math.abs(x) > Math.abs(y) ? "side" : "down";
       if (drag.way === "side") {
-        drag.by = x;
-        shots.style.translate = words.style.translate = `${x}px`;
+        if (x) pull(-Math.sign(x));
+        // Past the first or the last track the cover only gives a little.
+        drag.by = peek ? x : x * 0.3;
+        shots.style.translate = words.style.translate = `${drag.by}px`;
       } else if (drag.way) {
         drag.by = Math.max(0, y);
         scene.style.transform = `translateY(${drag.by * 0.8}px)`;
@@ -578,6 +613,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
       shots.style.translate = words.style.translate = "";
       if (done && Math.abs(by) > Math.min(80, innerWidth * 0.2) && change(-Math.sign(by), () => skip(-Math.sign(by)), by)) return;
       if (!motion.matches) for (const node of [shots, words]) node.animate([{ translate: `${by}px` }, { translate: "0px" }], back);
+      setTimeout(() => { if (!drag) letGo(); }, 300);
     } else if (way && by > 110 && done) leave();
     else if (way) {
       const from = scene.style.transform;
