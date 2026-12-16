@@ -1,18 +1,17 @@
 // The Trakks assistant and the song's scene.
 //
 // Three slanted shards at the top right, the same as the app icon. They lie
-// still in Trakks' orange until something plays; then they take the song's
-// colours and turn. A tap lays them as a ring in the middle of the page, with
-// a way in and a way out, and after three seconds the scene opens: the cover
-// in motion over the whole screen, with the song's story told a phrase at a
-// time. The music goes on when the scene closes.
+// still until something plays; then they turn. A tap lays them as a ring in
+// the middle of the page, with a way in and a way out, and after two seconds
+// the scene opens: the cover in motion over the whole screen, with the song's
+// story told a phrase at a time. The music goes on when the scene closes.
 //
 // Inlined into the page together with trakks-mosaic.js, which starts it (see
 // trakks-directory-page.js), so the top-level names here must not collide
 // with the ones there.
 
-const REST_COLOURS = ["#ff9d16", "#ffc061", "#c96a00"];
-const INVITE_MS = 3000;
+const SHARD_COLOURS = ["#ff9d16", "#ffc061", "#c96a00"];
+const INVITE_MS = 2000;
 // The pause between two phrases of the story, in seconds.
 const PHRASE_GAP = 0.6;
 const LONG_PHRASE = 100;
@@ -84,35 +83,36 @@ export function sceneCuts(duration, energy) {
 }
 
 /**
- * The song's three colours, from the dark cover colour the playlist carries:
- * the same hue made bright, the page's ink, and a tone from across the colour
- * wheel. A grey cover gives greys.
+ * The song's colour in the scene's waveform, from the dark cover colour the
+ * playlist carries: the same hue made bright. A grey cover gives a grey.
  */
-export function songColours(colour) {
+export function songColour(colour) {
   const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(colour || "");
-  if (!hex) return REST_COLOURS;
+  if (!hex) return SHARD_COLOURS[0];
   const [r, g, b] = hex.slice(1).map((part) => parseInt(part, 16) / 255);
   const high = Math.max(r, g, b);
   const spread = high - Math.min(r, g, b);
   const turn = !spread ? 0 : high === r ? (g - b) / spread : high === g ? 2 + (b - r) / spread : 4 + (r - g) / spread;
   const hue = Math.round((turn * 60 + 360) % 360);
-  if (!high || spread / high < 0.2) return [`hsl(${hue}, 14%, 70%)`, "#f8f5ef", `hsl(${hue}, 10%, 48%)`];
-  return [`hsl(${hue}, 96%, 70%)`, "#f8f5ef", `hsl(${(hue + 205) % 360}, 58%, 52%)`];
+  if (!high || spread / high < 0.2) return `hsl(${hue}, 14%, 70%)`;
+  return `hsl(${hue}, 96%, 70%)`;
 }
 
 /**
  * Starts the assistant. `host` is what the mosaic lends it: the audio, the
- * chosen track, its energy curve and cover, play/pause, the progress display,
- * the icons and the page's language.
+ * chosen track, its energy curve and cover, play/pause and skipping, the
+ * progress display, the icons and the page's language. `previous` is the
+ * player's button, which first goes back to the start of the track; `skip`
+ * always changes track, and says whether there was one to change to.
  */
-export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, toggle, onPlayFail, onChange }) {
+export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, toggle, previous, skip, onPlayFail, onChange }) {
   const assistant = document.getElementById("assistant");
   const ask = document.getElementById("scene-ask");
   const yes = ask.querySelector(".scene-yes");
   const no = ask.querySelector(".scene-no");
   const scene = document.getElementById("scene");
   const part = (name) => scene.querySelector(`.scene-${name}`);
-  const [blur, shots, dim, words, title, artist, play] = ["blur", "shots", "dim", "text", "title", "artist", "play"].map(part);
+  const [shots, dim, words, title, artist, play] = ["shots", "dim", "text", "title", "artist", "play"].map(part);
   const behind = [...document.body.children].filter((node) => !["SCRIPT", "STYLE"].includes(node.tagName) && ![assistant, ask, scene].includes(node));
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   let at = "corner"; // the assistant: corner, mid (the invitation) or scene
@@ -127,6 +127,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
   let opening = 0;
   let idleTimer = 0;
   let glow = 0;
+  let slide = null; // the way to the next track: { way: 1 or -1, from: px }
 
   // ---- the shards --------------------------------------------------------
   // Every frame sets where they are from the turn, the size and the place.
@@ -135,11 +136,8 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
   // moves: the shards lie still until something plays, and when it is paused.
   const SHAPE = ["x", "y", "r", "sx", "sy", "o"];
   const pieces = [...assistant.children].map((element, k) => {
-    element.style.setProperty("--px", `${[8, 52, 96][k]}%`);
-    element.style.setProperty("--py", `${[30, 18, 70][k]}%`);
     return { element, x: 0, y: 0, r: 0, sx: 0, sy: 0, o: 0, off: null };
   });
-  let colours = REST_COLOURS;
   let turn = 0;
   let amp = 0; // 0 at rest, 1 while playing
   let last = 0;
@@ -208,7 +206,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
       const { style } = piece.element;
       style.transform = `translate(${piece.x.toFixed(3)}px,${piece.y.toFixed(3)}px) rotate(${piece.r.toFixed(3)}deg) scale(${piece.sx.toFixed(4)},${piece.sy.toFixed(4)})`;
       style.opacity = piece.o.toFixed(2);
-      style.setProperty("--c", cross ? "#f8f5ef" : colours[k]);
+      style.setProperty("--c", cross ? "#f8f5ef" : SHARD_COLOURS[k]);
     });
     return moving;
   }
@@ -259,8 +257,8 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
     takeTrack();
     assistant.classList.add("mid");
     placeInvitation();
-    yes.setAttribute("aria-label", say(`Följ med in i ${getTrack().title}. Öppnas av sig själv om tre sekunder`,
-      `Step inside ${getTrack().title}. Opens by itself in three seconds`));
+    yes.setAttribute("aria-label", say(`Följ med in i ${getTrack().title}. Öppnas av sig själv om två sekunder`,
+      `Step inside ${getTrack().title}. Opens by itself in two seconds`));
     ask.classList.add("on");
     ask.inert = false;
     lock(true);
@@ -300,13 +298,13 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
     endInvitation();
     at = "scene";
     assistant.classList.add("over");
-    if (audio.paused) audio.play().catch(onPlayFail);
+    if (audio.paused) audio.play().catch(() => { onPlayFail(); sync(); });
     scene.hidden = false;
     scene.style.transform = "";
     telling = null;
     shownPhrase = null;
     words.replaceChildren();
-    scene.classList.remove("tells");
+    scene.classList.remove("tells", "controls");
     cut = -1;
     shots.replaceChildren();
     keepAwake();
@@ -324,8 +322,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
       const shard = document.createElement("div");
       shard.className = "scene-burst";
       const [left, top] = center(box);
-      shard.style.cssText = `left:${left - 10}px;top:${top - 16}px;--px:${[8, 52, 96][k]}%;--py:${[30, 18, 70][k]}%`;
-      shard.style.setProperty("--cover", assistant.style.getPropertyValue("--cover"));
+      shard.style.cssText = `left:${left - 10}px;top:${top - 16}px;--c:${SHARD_COLOURS[k]}`;
       document.body.append(shard);
       const way = Math.atan2(top - y, left - x);
       const size = box.width / 30;
@@ -342,7 +339,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
     leaving = true;
     at = "corner";
     clearTimeout(idleTimer);
-    scene.classList.remove("idle");
+    scene.classList.remove("idle", "controls");
     assistant.classList.remove("quiet");
     name();
     keepAwake();
@@ -398,13 +395,9 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
   function takeTrack() {
     const track = getTrack();
     if (!track) return;
-    if (begun) colours = songColours(track.color);
-    const cover = `url("${getCover(track)}")`;
-    if (at !== "corner") {
-      for (const node of [assistant, scene]) node.style.setProperty("--cover", cover);
-    }
+    if (at !== "corner") scene.style.setProperty("--cover", `url("${getCover(track)}")`);
     scene.style.setProperty("--cover-color", track.color || "#26222d");
-    scene.querySelector(".wave").dataset.colour = songColours(track.color)[0];
+    scene.querySelector(".wave").dataset.colour = songColour(track.color);
     title.textContent = track.title;
     artist.textContent = track.artist;
     if (shownTrack !== track) {
@@ -434,7 +427,29 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
     shot.append(picture);
     const before = [...shots.children];
     shots.append(shot);
+    if (slide) slideIn(shot, before);
     setTimeout(() => before.forEach((node) => node.remove()), 1200);
+  }
+
+  // The next track's picture pushes the last one out, the way of the finger.
+  function slideIn(shot, before) {
+    const { way, from } = slide;
+    slide = null;
+    if (motion.matches) return;
+    const timing = { duration: 380, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" };
+    shot.style.animation = "none";
+    shot.animate([{ translate: `${way * innerWidth + from}px` }, { translate: "0px" }], { ...timing, fill: "none" });
+    for (const node of before) node.animate([{ translate: `${from}px` }, { translate: `${-way * innerWidth}px` }], timing);
+  }
+
+  // Changes track with `action`. False if it stays on the same one.
+  function change(way, action, from = 0) {
+    const track = getTrack();
+    slide = { way, from };
+    action();
+    if (getTrack() !== track) return true;
+    slide = null;
+    return false;
   }
 
   function draw() {
@@ -462,14 +477,18 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
   function rest() {
     if (at !== "scene") return;
     scene.classList.add("idle");
+    scene.classList.remove("controls");
     assistant.classList.add("quiet");
     name();
     move();
   }
 
-  function wake() {
+  // The scene opens with only the track's name and the way out; the controls
+  // in the middle come with a tap, the mouse or a key, and when it is paused.
+  function wake(controls = false) {
     clearTimeout(idleTimer);
     scene.classList.remove("idle");
+    if (at === "scene" && (controls || audio.paused)) scene.classList.add("controls");
     assistant.classList.remove("quiet");
     if (at === "scene" && !audio.paused) idleTimer = setTimeout(rest, 3400);
     name();
@@ -502,45 +521,69 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
   const resting = () => at === "scene" && scene.classList.contains("idle");
   assistant.addEventListener("pointerdown", () => { rested = resting(); });
   assistant.addEventListener("keydown", (event) => { if (event.key === "Enter") rested = resting(); });
-  assistant.addEventListener("pointermove", (event) => { if (at === "scene" && event.pointerType === "mouse") wake(); });
+  assistant.addEventListener("pointermove", (event) => { if (at === "scene" && event.pointerType === "mouse") wake(true); });
   assistant.addEventListener("click", () => {
     if (at === "corner") invite();
     else if (at === "mid") enter();
     else if (rested) {
       rested = false;
-      wake();
+      wake(true);
     } else leave();
   });
   yes.addEventListener("click", enter);
   no.addEventListener("click", cancel);
   ask.addEventListener("click", (event) => { if (event.target === ask) cancel(); });
   play.addEventListener("click", toggle);
-  scene.addEventListener("focusin", wake);
-  scene.addEventListener("input", wake);
+  part("prev").addEventListener("click", () => {
+    change(-1, previous);
+    wake(true);
+  });
+  part("next").addEventListener("click", () => {
+    change(1, () => skip(1));
+    wake(true);
+  });
+  scene.addEventListener("focusin", () => wake(true));
+  scene.addEventListener("input", () => wake(true));
 
-  // Pull the scene down to close it; a tap shows or hides the controls.
+  // Pull the scene down to close it, or to the side to change track; a tap
+  // shows or hides the controls. The first few pixels decide which way.
   let drag = null;
   scene.addEventListener("pointerdown", (event) => {
     if (drag || at !== "scene" || event.target.closest("button, input")) return;
-    drag = { id: event.pointerId, y: event.clientY, idle: resting(), by: 0 };
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, way: null, by: 0 };
     scene.setPointerCapture(event.pointerId);
   });
   scene.addEventListener("pointermove", (event) => {
     if (drag?.id === event.pointerId) {
-      drag.by = Math.max(0, event.clientY - drag.y);
-      if (drag.by > 8) scene.style.transform = `translateY(${drag.by * 0.8}px)`;
-    } else if (event.pointerType === "mouse") wake();
+      const [x, y] = [event.clientX - drag.x, event.clientY - drag.y];
+      if (!drag.way && Math.hypot(x, y) > 8) drag.way = Math.abs(x) > Math.abs(y) ? "side" : "down";
+      if (drag.way === "side") {
+        drag.by = x;
+        shots.style.translate = words.style.translate = `${x}px`;
+      } else if (drag.way) {
+        drag.by = Math.max(0, y);
+        scene.style.transform = `translateY(${drag.by * 0.8}px)`;
+      }
+    } else if (event.pointerType === "mouse") wake(true);
   });
   const drop = (event) => {
     if (drag?.id !== event.pointerId) return;
-    const { by, idle } = drag;
+    const { by, way } = drag;
     drag = null;
-    if (by > 110 && event.type === "pointerup") leave();
-    else if (by > 8) {
+    const done = event.type === "pointerup";
+    const back = { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" };
+    if (way === "side") {
+      shots.style.translate = words.style.translate = "";
+      if (done && Math.abs(by) > Math.min(80, innerWidth * 0.2) && change(-Math.sign(by), () => skip(-Math.sign(by)), by)) return;
+      if (!motion.matches) for (const node of [shots, words]) node.animate([{ translate: `${by}px` }, { translate: "0px" }], back);
+    } else if (way && by > 110 && done) leave();
+    else if (way) {
       const from = scene.style.transform;
       scene.style.transform = "";
-      if (!motion.matches) scene.animate([{ transform: from }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" });
-    } else if (idle || audio.paused) wake();
+      if (!motion.matches) scene.animate([{ transform: from }, { transform: "none" }], back);
+    } else if (!done) return;
+    // With a mouse the controls came as it moved, so a click keeps them.
+    else if (!scene.classList.contains("controls") || audio.paused || event.pointerType === "mouse") wake(true);
     else {
       clearTimeout(idleTimer);
       rest();
@@ -555,7 +598,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
       event.preventDefault();
       if (!event.repeat) toggle();
     }
-    if (event.key !== "Escape") wake();
+    if (event.key !== "Escape") wake(true);
   });
   addEventListener("resize", () => {
     placeInvitation();

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isNew, weightedOrder, keepTogether, linkedGroups, pack, layout, unitsFor, MOSAIC, waveBars, controlsOnScreen } from "../../src/mosaic.js";
 import { formatTime, lockScreenControls, resumeStalled, shareMode } from "../scripts/trakks-mosaic.js";
-import { nextTelling, phraseAt, readingTime, sceneCuts, songColours, storyPhrases } from "../scripts/trakks-scene.js";
+import { nextTelling, phraseAt, readingTime, sceneCuts, songColour, storyPhrases } from "../scripts/trakks-scene.js";
 import { normalizeTracks, renderDirectoryPage, fetchArtistTracks, DEFAULT_ACCENT } from "../scripts/trakks-directory-page.js";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
@@ -676,10 +676,10 @@ test("the scene changes picture where the music lifts", () => {
   assert.deepEqual(sceneCuts(0, null), [0]);
 });
 
-test("the assistant's colours come from the cover", () => {
-  assert.deepEqual(songColours("#5a2230"), ["hsl(345, 96%, 70%)", "#f8f5ef", "hsl(190, 58%, 52%)"]);
-  assert.match(songColours("#39363f")[0], /, 14%, 70%\)$/, "a grey cover gives greys");
-  assert.deepEqual(songColours(null), ["#ff9d16", "#ffc061", "#c96a00"]);
+test("the scene's waveform takes its colour from the cover", () => {
+  assert.equal(songColour("#5a2230"), "hsl(345, 96%, 70%)");
+  assert.match(songColour("#39363f"), /, 14%, 70%\)$/, "a grey cover gives a grey");
+  assert.equal(songColour(null), "#ff9d16");
 });
 
 test("every page carries the assistant and the scene in its own language", async () => {
@@ -692,6 +692,8 @@ test("every page carries the assistant and the scene in its own language", async
     assert.match(html, /<div id="scene" role="dialog"[^>]* hidden>/);
     assert.match(html, /#assistant \{ position: fixed/);
     assert.match(html, /function startScene\(/);
+    const controls = html.slice(html.indexOf('class="scene-controls"'), html.indexOf('id="scene-ask"'));
+    assert.match(controls, /scene-prev.*scene-play.*scene-next[\s\S]*class="seek"/, "skip, play and skip, then the waveform");
     const script = html.slice(html.indexOf('<script type="module">') + 22, html.lastIndexOf("</script>"));
     assert.doesNotMatch(script, /^(import|export) /m);
     assert.doesNotThrow(() => new Function(script), "the inlined files do not collide");
