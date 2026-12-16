@@ -3,8 +3,9 @@
 // Three slanted shards at the top right, the same as the app icon. They lie
 // still until something plays; then they turn. A tap lays them as a ring in
 // the middle of the page, with a way in and a way out, and after two seconds
-// the scene opens: the cover in motion over the whole screen, with the song's
-// story told a phrase at a time. The music goes on when the scene closes.
+// the scene opens: the cover in motion over the whole screen, with the lyrics
+// line by line as they are sung, and the song's story told a phrase at a time
+// where nobody sings. The music goes on when the scene closes.
 //
 // Inlined into the page together with trakks-mosaic.js, which starts it (see
 // trakks-directory-page.js), so the top-level names here must not collide
@@ -15,6 +16,15 @@ const INVITE_MS = 2000;
 // The pause between two phrases of the story, in seconds.
 const PHRASE_GAP = 0.6;
 const LONG_PHRASE = 100;
+// A sung line stays until the next one, but when that is far off only for
+// SUNG_HOLD seconds. The next line then shows SUNG_LEAD seconds before it
+// begins. Less than SUNG_GAP seconds between is no gap.
+const SUNG_HOLD = 7;
+const SUNG_LEAD = 2;
+const SUNG_GAP = 3;
+// A line scrolls up, still dim, SUNG_ROLL seconds before it is sung, so that
+// it only has to light up then. Between quick lines it has less time.
+const SUNG_ROLL = 0.9;
 // Where each cut looks in the cover: x %, y %, zoom. No per-cover data, so it
 // starts with the whole picture and then visits its parts.
 const VIEWS = [[50, 50, 1], [78, 80, 1.6], [16, 24, 1.6], [42, 34, 1.4], [76, 18, 1.6], [36, 88, 1.6], [96, 54, 1.5]];
@@ -44,20 +54,64 @@ export const readingTime = (phrase) => 1.6 + phrase.split(" ").length * 0.3;
  * Which phrase is told at `time` in the song, given the one told before
  * ({ index, from }). The story starts where the listener comes in, starts
  * over when the song does, and a seek tells the current phrase again.
+ * `free` is how long nobody sings from now on: a phrase that does not fit
+ * waits for the next gap, with `from` null.
  */
-export function nextTelling(telling, time, phrases) {
+export function nextTelling(telling, time, phrases, free = Infinity) {
   if (!phrases.length || time < 0.8) return null;
-  if (!telling) return { index: 0, from: time };
+  const tell = (index) => ({ index, from: index >= phrases.length || free >= readingTime(phrases[index]) ? time : null });
+  if (!telling) return tell(0);
   if (telling.index >= phrases.length) return telling;
+  if (telling.from === null) {
+    const next = tell(telling.index);
+    return next.from === null ? telling : next;
+  }
   const end = telling.from + readingTime(phrases[telling.index]);
-  if (time < telling.from - 0.3 || time > end + 2) return { index: telling.index, from: time };
-  return time > end + PHRASE_GAP ? { index: telling.index + 1, from: time } : telling;
+  if (time < telling.from - 0.3 || time > end + 2) return tell(telling.index);
+  if (time > end + PHRASE_GAP) return tell(telling.index + 1);
+  return time < end && free < end - time - 0.5 ? { index: telling.index, from: null } : telling;
 }
 
 /** The phrase to show, or null between phrases and when the story is told. */
 export function phraseAt(telling, time, phrases) {
-  const phrase = telling ? phrases[telling.index] : undefined;
+  const phrase = telling && telling.from !== null ? phrases[telling.index] : undefined;
   return phrase && time <= telling.from + readingTime(phrase) ? phrase : null;
+}
+
+/**
+ * The sung lines with their times, or null when the two do not belong
+ * together. The same lines as in the admin (admin/public/lyric-times.js):
+ * no blank ones and no "[Verse 1]" headings.
+ */
+export function sungLines(lyrics, times) {
+  const lines = String(lyrics || "").normalize("NFC").split(/\r?\n/).map((line) => line.trim())
+    .filter((line) => line && !/^\[.*\]$/.test(line));
+  return lines.length && lines.length === times?.length ? lines.map((text, index) => ({ text, at: times[index] })) : null;
+}
+
+/**
+ * What is sung at `time`: the `lines` to show, the one being sung (`now`) or
+ * null, and `free`, the seconds left until the lyrics are back. It is 0 while
+ * they are on the screen. A line keeps the next one below it, unless a gap
+ * comes between.
+ */
+export function sungAt(lines, time, duration = Infinity) {
+  const index = lines.findLastIndex(({ at }) => at <= time);
+  const gapAfter = (k) => {
+    const from = k < 0 ? 0 : lines[k].at + SUNG_HOLD;
+    const until = k + 1 < lines.length ? lines[k + 1].at - SUNG_LEAD : duration;
+    return until - from < SUNG_GAP ? null : { from, until };
+  };
+  const pair = (k) => lines.slice(k, gapAfter(k) ? k + 1 : k + 2);
+  const line = lines[index] || null;
+  const next = lines[index + 1] || null;
+  const gap = gapAfter(index);
+  if (gap && time >= gap.from) {
+    return time < gap.until ? { lines: [], now: null, free: gap.until - time } : { lines: next ? pair(index + 1) : [], now: null, free: 0 };
+  }
+  if (!line) return { lines: pair(0), now: null, free: 0 };
+  const rolls = !gap && next && time >= next.at - Math.min(SUNG_ROLL, (next.at - line.at) * 0.4);
+  return rolls ? { lines: pair(index + 1), now: null, free: 0 } : { lines: pair(index), now: line, free: 0 };
 }
 
 /**
@@ -100,13 +154,13 @@ export function songColour(colour) {
 
 /**
  * Starts the assistant. `host` is what the mosaic lends it: the audio, the
- * chosen track, its energy curve and cover, play/pause and skipping, the
+ * chosen track, its energy curve, cover and lyrics, play/pause and skipping, the
  * progress display, the icons and the page's language. `previous` is the
  * player's button, which first goes back to the start of the track; `skip`
  * always changes track, and says whether there was one to change to;
  * `neighbour` is the track it would change to, if there is one.
  */
-export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, toggle, previous, skip, neighbour, onPlayFail, onChange }) {
+export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, getLyrics, toggle, previous, skip, neighbour, onPlayFail, onChange }) {
   const assistant = document.getElementById("assistant");
   const ask = document.getElementById("scene-ask");
   const yes = ask.querySelector(".scene-yes");
@@ -122,7 +176,10 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
   let shownTrack = null;
   let phrases = [];
   let telling = null;
-  let shownPhrase = null;
+  let shown = []; // the phrase, or the sung line and the next
+  let singer = null; // the track that `lines` are for
+  let lines = null;
+  let fetching = false; // its lyrics are on their way
   let cuts = [0];
   let cut = -1;
   let opening = 0;
@@ -304,9 +361,9 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
     scene.hidden = false;
     scene.style.transform = "";
     telling = null;
-    shownPhrase = null;
+    shown = [];
     words.replaceChildren();
-    scene.classList.remove("tells", "controls");
+    scene.classList.remove("tells", "sings", "controls");
     cut = -1;
     shots.replaceChildren();
     keepAwake();
@@ -411,8 +468,23 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
       telling = null;
       cut = -1;
     }
+    if (at !== "corner") takeLyrics(track);
     takeEnergy();
     move();
+  }
+
+  function takeLyrics(track) {
+    if (singer === track) return;
+    singer = track;
+    lines = null;
+    fetching = Boolean(track.lyricTimes);
+    if (!fetching) return;
+    getLyrics(track).then((text) => {
+      if (singer !== track) return;
+      fetching = false;
+      lines = sungLines(text, track.lyricTimes);
+      move();
+    });
   }
 
   function takeEnergy() {
@@ -495,18 +567,75 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
     const loud = energy?.length && length && !audio.paused ? energy[Math.min(energy.length - 1, Math.floor(time / length * energy.length))] / 255 : 0;
     glow += (loud - glow) * 0.12;
     dim.style.opacity = (0.26 * (1 - glow)).toFixed(3);
-    telling = nextTelling(telling, time, phrases);
-    const phrase = phraseAt(telling, time, phrases);
+    const sung = lines && sungAt(lines, time, length || Infinity);
+    const free = sung ? sung.free : fetching ? 0 : Infinity;
+    telling = nextTelling(telling, time, phrases, free);
+    if (sung?.lines.length) {
+      lay("sings");
+      sing(sung.lines, sung.now);
+      return;
+    }
     // Between two phrases the picture keeps its place, and so it does from one
-    // track's story to the next; when the story is told it takes the whole
-    // screen.
-    if (telling || !phrases.length) scene.classList.toggle("tells", Boolean(telling) && telling.index < phrases.length);
-    if (phrase === shownPhrase) return;
-    shownPhrase = phrase;
+    // track to the next and in a short wait for the lyrics. Otherwise it takes
+    // the whole screen when nothing is told or sung.
+    if (telling && telling.from !== null && telling.index < phrases.length) lay("tells");
+    else if ((telling || !phrases.length) && free >= SUNG_GAP) lay("");
+    tell(phraseAt(telling, time, phrases));
+  }
+
+  // Story and lyrics lean opposite ways, and the picture's edge with them.
+  function lay(way) {
+    scene.classList.toggle("tells", way === "tells");
+    scene.classList.toggle("sings", way === "sings");
+  }
+
+  function tell(phrase) {
+    if (shown.length === (phrase ? 1 : 0) && shown[0] === (phrase || undefined)) return;
+    shown = phrase ? [phrase] : [];
     const line = document.createElement("p");
     line.textContent = phrase || "";
     line.classList.toggle("long", (phrase?.length || 0) > 75);
     words.replaceChildren(...(phrase ? [line] : []));
+  }
+
+  // The line being sung, with the next one dim below it. Just before the next
+  // one begins both scroll up, and when it begins it only lights up.
+  function sing(wanted, now) {
+    if (wanted.length !== shown.length || wanted.some((entry, k) => entry !== shown[k])) scroll(wanted);
+    wanted.forEach((entry, k) => words.children[k].classList.toggle("now", entry === now));
+  }
+
+  function scroll(wanted) {
+    const before = new Map(shown.map((entry, k) => [entry, words.children[k]]));
+    const tops = new Map([...before].map(([entry, node]) => [entry, node.offsetTop]));
+    const stays = wanted.find((entry) => before.has(entry));
+    const nodes = wanted.map((entry) => {
+      if (before.has(entry)) return before.get(entry);
+      const node = document.createElement("p");
+      node.textContent = entry.text;
+      node.className = entry.text.length > 44 ? "sung long" : "sung";
+      return node;
+    });
+    shown = wanted;
+    const left = [...before].filter(([entry]) => !wanted.includes(entry));
+    for (const [, node] of left) node.remove();
+    // A line that stays is left where it is, or it would fade in again.
+    nodes.forEach((node, k) => { if (words.children[k] !== node) words.insertBefore(node, words.children[k] || null); });
+    if (motion.matches || !stays) {
+      for (const node of [...words.children].slice(nodes.length)) node.remove();
+      return;
+    }
+    const by = tops.get(stays) - before.get(stays).offsetTop;
+    const move = { duration: 650, easing: "cubic-bezier(.4,0,.2,1)" };
+    for (const node of nodes) node.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], move);
+    // The line before goes on up and fades. It is still being sung.
+    for (const [entry, node] of left) {
+      const opacity = node.classList.contains("now") ? 1 : 0.45;
+      node.classList.add("gone");
+      node.style.top = `${tops.get(entry) - by}px`;
+      words.append(node);
+      node.animate([{ translate: `0 ${by}px`, opacity }, { translate: "0 0", opacity: 0 }], move).onfinish = () => node.remove();
+    }
   }
 
   function rest() {

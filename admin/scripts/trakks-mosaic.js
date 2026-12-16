@@ -1539,6 +1539,7 @@ function boot() {
   scene = startScene({
     audio, say, icons: { play: PLAY_ICON, pause: PAUSE_ICON },
     getTrack: () => current, getEnergy: () => energy, getCover: smallCover,
+    getLyrics: (track) => loadLyrics(track.lyrics),
     toggle: () => current && toggle(current), previous, skip: step, neighbour, onPlayFail: syncState,
     onChange: () => { tuck(); showProgress(); }
   });

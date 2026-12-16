@@ -41,16 +41,22 @@
     .scene-shot i { position: absolute; inset: 0; background-size: cover; background-position: var(--x) var(--y); transform-origin: var(--x) var(--y); animation: scene-drift 22s linear both; }
     /* The picture's slanted edge follows the lean of the story. */
     .tells .scene-shot { --to: polygon(0 0, 100% 0, 100% 66%, 0 54%); }
-    .tells .scene-shot i { inset: 0 0 34%; }
+    :is(.tells, .sings) .scene-shot i { inset: 0 0 34%; }
+    /* The lyrics lean the other way. */
+    .sings .scene-shot { --to: polygon(0 0, 100% 0, 100% 54%, 0 66%); }
     @keyframes scene-cut { from { clip-path: var(--from); } }
     @keyframes scene-drift { from { transform: scale(var(--s)); } to { transform: scale(calc(var(--s) + .22)) translate(var(--dx), -1.5%); } }
     /* The picture brightens a little with the music. */
     .scene-dim { position: absolute; inset: 0; background: #000; opacity: .2; pointer-events: none; }
     .scene-shade { position: absolute; inset: 0; background: linear-gradient(transparent 34%, color-mix(in srgb, var(--cover-color) 45%, rgb(0 0 0 / 78%)) 66%, rgb(0 0 0 / 86%)); opacity: .4; transition: opacity .8s; pointer-events: none; }
-    .tells .scene-shade { opacity: 1; }
+    :is(.tells, .sings) .scene-shade { opacity: 1; }
     .scene-text { position: absolute; left: 22px; right: 22px; top: 52%; bottom: calc(56px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; justify-content: center; transform: rotate(3.4deg); transform-origin: 0 50%; transition: opacity .3s; }
     .scene-text p { margin: 0; font-size: clamp(25px, 6.8vw, 40px); font-weight: 650; line-height: 1.2; letter-spacing: -.015em; text-wrap: balance; overflow-wrap: break-word; animation: scene-calm 1.6s ease-out; }
     .scene-text p.long { font-size: clamp(21px, 5.6vw, 32px); }
+    .sings .scene-text { top: 68%; justify-content: flex-start; gap: 12px; transform: rotate(-3.4deg); transform-origin: 0 0; }
+    .scene-text .sung { opacity: .45; transition: opacity .35s; animation-duration: .65s; }
+    .scene-text .now { opacity: 1; }
+    .scene-text .gone { position: absolute; left: 0; right: 0; opacity: 0; animation: none; }
     @keyframes scene-calm { from { opacity: 0; transform: translateY(8px); } }
     .scene-top { position: absolute; z-index: 1; inset: 0 0 auto; padding: calc(env(safe-area-inset-top) + 10px) 84px 30px max(20px, env(safe-area-inset-left)); background: linear-gradient(rgb(0 0 0 / 65%), transparent); }
     .scene-top b, .scene-top span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -76,13 +82,15 @@
     @media (min-width: 860px), (max-height: 520px) {
       .scene-shot { --from: polygon(100% 0, 100% 0, 100% 100%, 100% 100%); }
       .tells .scene-shot { --to: polygon(40% 0, 100% 0, 100% 100%, 52% 100%); }
-      .tells .scene-shot i { inset: 0 0 0 40%; }
-      .tells .scene-shade { background: linear-gradient(90deg, color-mix(in srgb, var(--cover-color) 45%, rgb(0 0 0 / 78%)), transparent 66%); }
+      .sings .scene-shot { --to: polygon(52% 0, 100% 0, 100% 100%, 40% 100%); }
+      :is(.tells, .sings) .scene-shot i { inset: 0 0 0 40%; }
+      :is(.tells, .sings) .scene-shade { background: linear-gradient(90deg, color-mix(in srgb, var(--cover-color) 45%, rgb(0 0 0 / 78%)), transparent 66%); }
       .scene-text { left: 5vw; right: 56vw; top: 14%; bottom: 18%; }
+      .sings .scene-text { top: 14%; justify-content: center; gap: 20px; transform-origin: 0 50%; }
       .scene-text p { font-size: clamp(28px, 4vw, 64px); }
       .scene-text p.long { font-size: clamp(24px, 3.1vw, 50px); }
     }
-    @media (max-height: 520px) { .scene-text { top: 18%; bottom: 32px; } .scene-text p, .scene-text p.long { font-size: 24px; } }
+    @media (max-height: 520px) { .scene-text, .sings .scene-text { top: 18%; bottom: 32px; } .scene-text p, .scene-text p.long { font-size: 24px; } }
     @media (prefers-reduced-motion: reduce) {
       .scene-shot, .scene-shot i, .scene-text p { animation: none; }
       .scene-shot i { transform: scale(var(--s)); }

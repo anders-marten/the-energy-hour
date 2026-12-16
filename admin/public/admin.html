@@ -2719,7 +2719,7 @@
         : times?.approved ? "När varje rad sjungs. Ändras texten behöver tiderna godkännas igen."
         : left ? `${left} av ${lines.length} rader saknar tid.`
         : lines.length ? "Lyssna igenom raderna och godkänn tiderna."
-        : "När varje rad sjungs. Visas inte för lyssnare än.";
+        : "När varje rad sjungs. Visas i låtens scen när tiderna är godkända.";
       const offset = $("#lt-offset");
       if (document.activeElement !== offset) offset.value = String(times?.videoOffset || "").replace(".", ",").replace("-", "−");
       offset.disabled = !lines.length;

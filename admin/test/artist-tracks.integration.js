@@ -325,6 +325,14 @@ test("database sign-in and workspace memberships scope the entire track workflow
       assert.deepEqual(await saved(), { ...times, videoOffset: 3.5 });
       await request("PATCH", path, { ...own, body: { lyricTimes: { ...times, videoOffset: 0 } } });
       assert.deepEqual(await saved(), times);
+      // Approved times are published with the track, but only for its audio.
+      const published = async () => (await playlist()).find(({ id }) => id === trackId).lyricTimes;
+      assert.equal(await published(), undefined, "made for another audio file");
+      await request("PATCH", path, { ...own, body: { lyricTimes: { ...times, audio: null } } });
+      assert.deepEqual(await published(), [1, 2.5]);
+      await request("PATCH", path, { ...own, body: { lyricTimes: { ...times, audio: null, approved: false } } });
+      assert.equal(await published(), undefined, "the approval was taken back");
+      await request("PATCH", path, { ...own, body: { lyricTimes: times } });
       // A blank line is no change to what is sung; another word is.
       await request("PATCH", path, { ...own, body: { lyrics: "Ett\nTvå" } });
       assert.equal((await saved()).approved, true);

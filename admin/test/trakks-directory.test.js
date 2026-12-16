@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isNew, weightedOrder, keepTogether, linkedGroups, pack, layout, unitsFor, MOSAIC, waveBars, controlsOnScreen } from "../../src/mosaic.js";
 import { formatTime, lockScreenControls, resumeStalled, shareMode } from "../scripts/trakks-mosaic.js";
-import { nextTelling, phraseAt, readingTime, sceneCuts, songColour, storyPhrases } from "../scripts/trakks-scene.js";
+import { nextTelling, phraseAt, readingTime, sceneCuts, songColour, storyPhrases, sungAt, sungLines } from "../scripts/trakks-scene.js";
+import { lyricLines } from "../public/lyric-times.js";
 import { normalizeTracks, renderDirectoryPage, fetchArtistTracks, DEFAULT_ACCENT } from "../scripts/trakks-directory-page.js";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
@@ -665,6 +666,56 @@ test("the story starts where the listener comes in, pauses between phrases and e
   assert.equal(phraseAt(telling, 90, phrases), null);
   assert.equal(nextTelling(telling, 120, phrases), telling, "told once");
   assert.equal(nextTelling(telling, 0.1, phrases), null, "and again when the song starts over");
+});
+
+test("the scene's lyrics are the sung lines, and only with a time for each", () => {
+  const lyrics = "[Verse 1]\r\n One \n\nTwo\n";
+  assert.deepEqual(sungLines(lyrics, [1, 2]), [{ text: "One", at: 1 }, { text: "Two", at: 2 }]);
+  assert.deepEqual(sungLines(lyrics, [1, 2]).map(({ text }) => text), lyricLines(lyrics), "the same lines as in the admin");
+  assert.equal(sungLines(lyrics, [1]), null, "the lyrics have changed since");
+  assert.equal(sungLines("", []), null);
+  assert.equal(sungLines(lyrics, undefined), null);
+});
+
+test("the scene shows the line being sung and the next, and makes room in the gaps", () => {
+  const lines = sungLines("One\nTwo\nThree", [20, 24, 50]);
+  const [one, two, three] = lines;
+  assert.deepEqual(sungAt(lines, 5), { lines: [], now: null, free: 13 }, "nobody sings yet");
+  assert.deepEqual(sungAt(lines, 18.5), { lines: [one, two], now: null, free: 0 }, "the first lines show before they begin");
+  assert.deepEqual(sungAt(lines, 20), { lines: [one, two], now: one, free: 0 });
+  assert.deepEqual(sungAt(lines, two.at - 0.5), { lines: [two], now: null, free: 0 }, "the next line scrolls up before it is sung");
+  assert.deepEqual(sungAt(lines, 25), { lines: [two], now: two, free: 0 });
+  assert.deepEqual(sungAt(lines, 31), { lines: [], now: null, free: 17 });
+  assert.deepEqual(sungAt(lines, 49), { lines: [three], now: null, free: 0 });
+  assert.deepEqual(sungAt(lines, 60, 90), { lines: [], now: null, free: 30 }, "to the end of the song");
+  assert.deepEqual(sungAt(lines, 60, 58), { lines: [three], now: three, free: 0 });
+  const quick = sungLines("a\nb\nc", [0, 1, 2]);
+  assert.equal(sungAt(quick, 0.5).now, quick[0], "a short line has most of its time");
+  assert.deepEqual(sungAt(quick, 0.7), { lines: quick.slice(1), now: null, free: 0 });
+});
+
+test("the story waits for a gap in the lyrics that is long enough", () => {
+  const phrases = storyPhrases("One two three. Four.");
+  const first = readingTime(phrases[0]);
+  let telling = nextTelling(null, 30, phrases, 0);
+  assert.deepEqual(telling, { index: 0, from: null });
+  assert.equal(phraseAt(telling, 30, phrases), null);
+  assert.equal(nextTelling(telling, 31, phrases, first - 0.1), telling, "too short");
+  telling = nextTelling(telling, 40, phrases, first + 1);
+  assert.equal(phraseAt(telling, 40, phrases), "One two three.");
+  telling = nextTelling(telling, 40 + first + 0.7, phrases, 0.3);
+  assert.deepEqual(telling, { index: 1, from: null }, "the next phrase waits for the next gap");
+  telling = nextTelling(telling, 80, phrases, 20);
+  assert.equal(phraseAt(telling, 80, phrases), "Four.");
+  assert.deepEqual(nextTelling(telling, 80.2, phrases, 0), { index: 1, from: null }, "a seek into a verse");
+});
+
+test("only well-formed times of the lyrics reach the page", () => {
+  const entry = (more) => ({ id: "1", title: "T", cover: `${MEDIA}/t.jpg`, audio: `${MEDIA}/t.m4a`, lyrics: `${MEDIA}/lyrics/t.txt`, ...more });
+  const read = (more) => normalizeTracks([entry(more)], { slug: "a", name: "A", href: "/a/" }, MEDIA)[0].lyricTimes;
+  assert.deepEqual(read({ lyricTimes: [0, 1.5] }), [0, 1.5]);
+  for (const lyricTimes of [undefined, [], [2, 1], [1, "2"], [null], "1"]) assert.equal(read({ lyricTimes }), undefined);
+  assert.equal(read({ lyricTimes: [1], lyrics: "" }), undefined);
 });
 
 test("the scene changes picture where the music lifts", () => {

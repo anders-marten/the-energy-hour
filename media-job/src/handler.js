@@ -15,7 +15,7 @@ import { validatePlaylistEntry } from "./playlist-validation.js";
 
 const BATCH_SIZE = Number(process.env.MEDIA_JOB_BATCH_SIZE || 5);
 const MEDIA_PUBLIC_BASE = process.env.MEDIA_JOB_PUBLIC_BASE_URL || "https://media.trakks.org";
-const { LEGACY_ARTIST, playlistKey, playlistLock, playlistMirrorKey, lyricsLocation, writePlaylist } = await import(
+const { LEGACY_ARTIST, playlistKey, playlistLock, playlistMirrorKey, lyricsLocation, publishedLyricTimes, writePlaylist } = await import(
   existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
 );
 
@@ -526,7 +526,7 @@ async function publishArtistTracks(pool, s3, targetBucket, candidates) {
     for (const row of rows) {
       try {
         const lyrics = lyricsLocation(row, byId.get(row.id)?.lyrics, MEDIA_PUBLIC_BASE);
-        const entry = buildPlaylistEntry(row, MEDIA_PUBLIC_BASE, lyrics.url);
+        const entry = buildPlaylistEntry(row, MEDIA_PUBLIC_BASE, lyrics.url, publishedLyricTimes(row));
         const validationErrors = validatePlaylistEntry(entry, MEDIA_PUBLIC_BASE);
         if (validationErrors.length) {
           // Per docs/TRACK_UPLOAD_PLAN.md: "Validering mot playlist.schema.json
