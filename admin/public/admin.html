@@ -303,19 +303,26 @@
     .lt-subtitles { margin-top: 6px; }
     .lt-download { display: flex; gap: 8px; margin-top: 4px; }
     .lt-download select { flex: 1; min-width: 0; margin: 0; }
-    .lt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .lt-head h3 { flex: 1 1 100%; margin: 0; font-size: 1.05rem; }
-    .lt-head .btn, .lt-player .btn { min-height: 44px; }
+    .lt-intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .lt-intro h3 { margin: 0; font-size: 1.05rem; }
+    /* The way back, the save state and the approval stay in sight above the
+       lines, in place of the page's own heads. */
+    body:has(#lyric-times:not([hidden])) :is(.topbar, .editor-head) { position: static; }
+    .lt-head { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; margin: 10px -18px 0; padding: 8px 18px; background: var(--surface); border-block: 1px solid var(--line-strong); }
+    .lt-head .save-state { flex: 1; min-width: 0; text-align: right; }
+    .lt-head .btn, .lt-intro .btn, .lt-player .btn { min-height: 44px; }
     .lt-lines { margin: 12px 0; padding: 0; list-style: none; }
-    .lt-lines button { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; min-height: 44px; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); text-align: left; }
-    /* Clear of the sticky heads and the player. */
-    .lt-lines li { scroll-margin: 160px 0 290px; }
+    .lt-lines button { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 10px; align-items: center; position: relative; width: 100%; min-height: 44px; padding: 8px 10px 8px 26px; border: 0; border-radius: 8px; background: none; color: var(--text); text-align: left; }
+    /* Clear of the sticky head and the player. */
+    .lt-lines li { scroll-margin: 76px 0 240px; }
     .lt-lines button:hover { background: #1f1c24; }
     .lt-lines .is-playing button { background: #2b2430; }
     .lt-lines .is-playing .lt-text { font-weight: 600; }
-    .lt-lines button[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+    /* A red arrow at the chosen line, the one the buttons below work on. */
+    .lt-lines button[aria-current="true"]::before { content: ""; position: absolute; left: 4px; top: 50%; width: 14px; height: 18px; margin-top: -9px; background: #ff4b4b; clip-path: polygon(0 0, 100% 50%, 0 100%); }
     .lt-text { overflow-wrap: anywhere; }
     .lt-time { color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+    .lt-time.is-adjusted { color: var(--accent); font-weight: 600; }
     .lt-note { color: var(--wip); font-size: 0.82rem; white-space: nowrap; }
     .lt-note.is-wrong { color: var(--bad); }
     .lt-player { position: sticky; bottom: 0; z-index: 5; display: grid; gap: 8px; margin: 0 -18px -22px; padding: 10px 18px calc(12px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line-strong); border-radius: 0 0 14px 14px; }
@@ -323,11 +330,10 @@
     .lt-current { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 0.85rem; font-weight: 400; line-height: 1.3; }
     .lt-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
     .lt-row .btn { padding-inline: 6px; }
-    .lt-next { grid-auto-flow: row; grid-template-columns: 2fr 1fr; }
+    .lt-row svg { width: 22px; height: 22px; fill: currentColor; }
     @media (min-width: 700px) {
       .lt-player { grid-template-columns: 1fr 1fr; }
-      .lt-player [data-lt="set"] { grid-column: 1 / -1; }
-      .lt-lines li { scroll-margin-bottom: 190px; }
+      .lt-lines li { scroll-margin-bottom: 140px; }
     }
     .lt-seek { display: flex; align-items: center; gap: 12px; }
     .lt-seek input { flex: 1; min-width: 0; margin: 0; padding: 0; min-height: 28px; border: 0; background: none; accent-color: var(--accent); }
@@ -340,10 +346,7 @@
       .editor-row .cover, .back-label { display: none; }
       #back-to-library { padding-inline: 12px; }
       .editor-title span { flex-wrap: wrap; row-gap: 2px; }
-      .lt-player { margin-inline: -14px; padding-inline: 14px; }
-      /* While the times are corrected the lines need the room. */
-      body:has(#lyric-times:not([hidden])) :is(.topbar, .editor-head) { position: static; }
-      .lt-lines li { scroll-margin-top: 12px; }
+      .lt-head, .lt-player { margin-inline: -14px; padding-inline: 14px; }
       #track-editor [role="tabpanel"], .start { padding-inline: 14px !important; }
     }
 
@@ -650,29 +653,33 @@
           </div>
           </div>
           <section id="lyric-times" aria-labelledby="lt-title" hidden>
-            <div class="lt-head">
-              <h3 id="lt-title">Rätta texttiderna <span class="save-state" id="lt-state" aria-live="polite"></span></h3>
-              <button id="lt-close" class="btn" type="button">← Sångtext</button>
+            <div class="lt-intro">
+              <h3 id="lt-title">Rätta texttiderna</h3>
               <button id="lt-file-button" class="btn" type="button">Läs in tider från fil…</button>
               <input id="lt-file" type="file" accept=".json,application/json" hidden>
+            </div>
+            <p class="hint">Välj en rad för att höra den, eller stega med pil upp och ner. Knapparna gäller raden med röd pil. Allt sparas direkt. Godkänn tiderna när du är klar.</p>
+            <div class="lt-head">
+              <button id="lt-close" class="btn" type="button">← Sångtext</button>
+              <span class="save-state" id="lt-state" aria-live="polite"></span>
               <button class="btn btn-primary" type="button" data-lt="approve">Godkänn tiderna</button>
             </div>
-            <p class="hint">Välj en rad för att höra den. Tryck på "Raden börjar nu" när den börjar sjungas, så väljs nästa rad. Piltangenterna vänster och höger hoppar 5 sekunder.</p>
             <p class="hint field-problem" data-lt="stale" hidden>Ljudfilen har bytts sedan tiderna gjordes. Lyssna igenom dem innan du godkänner dem.</p>
             <ol class="lt-lines" data-lt="lines"></ol>
             <div class="lt-player" role="group" aria-label="Spelare">
               <audio data-lt="audio" preload="metadata"></audio>
-              <div class="lt-row lt-next"><button class="btn" type="button" data-lt="next"></button><button class="btn" type="button" data-lt="undo">Ångra</button></div>
               <div class="lt-row">
                 <button class="btn" type="button" data-lt="earlier" aria-label="Raden 0,1 sekunder tidigare">−0,1 s</button>
                 <button class="btn" type="button" data-lt="later" aria-label="Raden 0,1 sekunder senare">+0,1 s</button>
-                <button class="btn" type="button" data-lt="ok">Stämmer</button>
+                <button class="btn" type="button" data-lt="undo">Ångra</button>
               </div>
               <button class="btn btn-primary" type="button" data-lt="set"><span>Raden börjar nu</span><span class="lt-current" data-lt="current"></span></button>
               <div class="lt-row">
+                <button class="btn" type="button" data-lt="previous" aria-label="Föregående rad"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="2.5" height="14" rx="1"/><path d="M19 5.8v12.4a1 1 0 0 1-1.5.86L9 13.86a1 1 0 0 1 0-1.72l8.5-5.2A1 1 0 0 1 19 5.8z"/></svg></button>
                 <button class="btn" type="button" data-lt="back" aria-label="Backa 5 sekunder">« 5 s</button>
-                <button class="btn" type="button" data-lt="play">Spela</button>
+                <button class="btn" type="button" data-lt="play" aria-label="Spela"></button>
                 <button class="btn" type="button" data-lt="forward" aria-label="Hoppa framåt 5 sekunder">5 s »</button>
+                <button class="btn" type="button" data-lt="next" aria-label="Nästa rad"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16.5" y="5" width="2.5" height="14" rx="1"/><path d="M5 5.8v12.4a1 1 0 0 0 1.5.86L15 13.86a1 1 0 0 0 0-1.72l-8.5-5.2A1 1 0 0 0 5 5.8z"/></svg></button>
               </div>
               <div class="lt-seek"><input type="range" data-lt="seek" min="0" max="0" step="0.1" value="0" aria-label="Plats i låten"><span data-lt="now"></span></div>
             </div>
@@ -2701,7 +2708,7 @@
     function renderLyricTimesStatus() {
       const times = currentTrack.lyric_times;
       const lines = times?.lines ?? [];
-      const left = lines.filter(({ at, unsure }) => at === null || unsure).length;
+      const left = lines.filter(({ at }) => at === null).length;
       const badge = $("#lt-badge");
       badge.className = `badge ${times?.approved ? "ok" : lines.length ? "wip" : "draft"}`;
       badge.textContent = times?.approved ? "Godkända" : lines.length ? "Inte godkända" : "Saknas";
@@ -2710,7 +2717,8 @@
       $("#lt-hint").textContent = !hasPublicAudio(currentTrack) ? "Tiderna kan rättas när låten är publicerad."
         : !ready ? "Lägg till sångtexten först."
         : times?.approved ? "När varje rad sjungs. Ändras texten behöver tiderna godkännas igen."
-        : left ? `${left} av ${lines.length} rader är inte kontrollerade.`
+        : left ? `${left} av ${lines.length} rader saknar tid.`
+        : lines.length ? "Lyssna igenom raderna och godkänn tiderna."
         : "När varje rad sjungs. Visas inte för lyssnare än.";
       const offset = $("#lt-offset");
       if (document.activeElement !== offset) offset.value = String(times?.videoOffset || "").replace(".", ",").replace("-", "−");
@@ -2792,7 +2800,7 @@
       $("#lyric-times").hidden = false;
       lyricTimes.open(currentTrack, lyricsInput.value);
       $("#lt-close").focus({ preventScroll: true });
-      window.scrollTo(0, 0);
+      $("#lyric-times").scrollIntoView({ block: "start" });
     }
 
     function closeLyricTimes() {

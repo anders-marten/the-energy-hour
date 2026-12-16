@@ -2,15 +2,15 @@
 // server, and the view in the admin's Lyrics tab where they are corrected
 // by ear. The times are kept as {audio, approved, lines: [{text, at,
 // unsure}]}: `at` is in seconds, or null for a line without a time;
-// `unsure` marks a time nobody has checked; `audio` is the key of the file
-// the times were made for. `videoOffset`, left out when it is 0, is how many
+// `unsure` marks a time nobody has checked; `adjusted`, left out when it is
+// not so, one that was set by hand; `audio` is the key of the file the times
+// were made for. `videoOffset`, left out when it is 0, is how many
 // seconds into the song's video the song begins.
 
 export const MAX_LINES = 500;
 const MAX_SECONDS = 6 * 3600;
 export const STEP_SECONDS = 5;
 const NUDGE_SECONDS = 0.1;
-const LEAD_SECONDS = 2;
 const MAX_OFFSET_SECONDS = 3600;
 // How long a subtitle stays when the next line is far off.
 const SUBTITLE_SECONDS = 7;
@@ -22,6 +22,7 @@ export function lyricLines(lyrics) {
 }
 
 const round = (seconds) => Math.round(seconds * 100) / 100;
+const adjustedMark = (line) => (line.adjusted === true ? { adjusted: true } : {});
 const sameText = (text) => text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 // Gives the lyrics' lines the times of an earlier version: a line that is
@@ -46,13 +47,13 @@ export function mergeTimes(lyrics, earlier = []) {
     if (i - gapI !== j - gapJ) return;
     for (let k = 0; k < i - gapI; k++) {
       const { at } = earlier[gapJ + k];
-      merged[gapI + k] = { text: lines[gapI + k], at, unsure: at !== null };
+      merged[gapI + k] = { text: lines[gapI + k], at, unsure: at !== null, ...adjustedMark(earlier[gapJ + k]) };
     }
   };
   while (i < a.length && j < b.length) {
     if (a[i] === b[j]) {
       reworded();
-      merged[i] = { text: lines[i], at: earlier[j].at, unsure: earlier[j].unsure === true };
+      merged[i] = { text: lines[i], at: earlier[j].at, unsure: earlier[j].unsure === true, ...adjustedMark(earlier[j]) };
       i++; j++;
       gapI = i; gapJ = j;
     } else if (common[i + 1][j] >= common[i][j + 1]) i++;
@@ -97,7 +98,7 @@ export function validateLyricTimes(input) {
     if (typeof line?.text !== "string" || !line.text.trim() || line.text.length > 1000) fail();
     const at = line.at ?? null;
     if (at !== null && !(typeof at === "number" && at >= 0 && at <= MAX_SECONDS)) fail();
-    return { text: line.text.normalize("NFC").trim(), at: at === null ? null : round(at), unsure: at !== null && line.unsure === true };
+    return { text: line.text.normalize("NFC").trim(), at: at === null ? null : round(at), unsure: at !== null && line.unsure === true, ...(at !== null && adjustedMark(line)) };
   });
   const audio = input.audio ?? null;
   if (audio !== null && (typeof audio !== "string" || audio.length > 500)) fail();
@@ -152,6 +153,10 @@ export function clock(seconds) {
   return `${Math.floor(tenths / 600)}:${String(Math.floor((tenths % 600) / 10)).padStart(2, "0")},${tenths % 10}`;
 }
 
+const icon = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+const PLAY_ICON = icon("M7 4.8v14.4a1 1 0 0 0 1.5.86l12-7.2a1 1 0 0 0 0-1.72l-12-7.2A1 1 0 0 0 7 4.8z");
+const PAUSE_ICON = icon("M7 4h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm7 0h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z");
+
 // The view. `root` holds the elements, found by data-lt; `save(trackId,
 // times)` stores the times and throws when that fails; `onState` shows the
 // save state.
@@ -163,19 +168,14 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
   let track = null;
   let times = null;
   let selected = 0;
-  let heard = false; // whether the selected line has been listened to
   let playing = -1;
   let history = [];
+  let problem = false; // whether the state says why approval failed
   let frame = 0;
   let unsaved = null;
   let running = null;
 
   const line = () => times.lines[selected];
-  // The lines that stand in the way of approval, or that nobody has checked.
-  const unchecked = () => {
-    const wrong = new Set(outOfOrder(times.lines));
-    return times.lines.flatMap(({ at, unsure }, index) => (at === null || unsure || wrong.has(index) ? [index] : []));
-  };
 
   // Saves right away, one request at a time; what changes meanwhile goes
   // in the next. Resolves to whether everything is saved. What failed is
@@ -221,22 +221,26 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
     });
   }
 
-  function select(index, { listen = false, focus = false } = {}) {
+  // Chooses a line and plays it from its time. The list stands still under
+  // a click, so the next line is easy to hit.
+  function select(index, { clicked = false } = {}) {
+    const focus = clicked || list.contains(document.activeElement);
+    if (problem) onState("");
+    problem = false;
     selected = Math.max(0, Math.min(times.lines.length - 1, index));
-    heard = listen;
     render();
     const row = list.children[selected];
-    row?.scrollIntoView({ block: "center", behavior: "auto" });
+    row?.scrollIntoView({ block: clicked ? "nearest" : "center", behavior: "auto" });
     if (focus) row?.querySelector("button").focus({ preventScroll: true });
-    if (!listen) return;
     // A line without a time is listened for from the last known one.
-    const known = line().at ?? times.lines.slice(0, selected).findLast(({ at }) => at !== null)?.at ?? 0;
-    play(known - LEAD_SECONDS);
+    play(line().at ?? times.lines.slice(0, selected).findLast(({ at }) => at !== null)?.at ?? 0);
   }
 
   function setTime(at, { next = false } = {}) {
     remember();
+    const before = line().at;
     Object.assign(line(), { at: round(Math.max(0, at)), unsure: false });
+    if (line().at !== before) line().adjusted = true;
     if (next && selected < times.lines.length - 1) selected += 1;
     changed();
     list.children[selected]?.scrollIntoView({ block: "nearest" });
@@ -247,18 +251,19 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
     tick();
   }
 
-  function rowFor({ text, at, unsure }, index, wrong) {
+  function rowFor({ text, at, unsure, adjusted }, index, wrong) {
     const li = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
     const time = document.createElement("span");
-    time.className = "lt-time";
+    time.className = `lt-time${adjusted ? " is-adjusted" : ""}`;
+    if (adjusted) time.title = "Justerad";
     time.textContent = at === null ? "–" : clock(at);
     const words = document.createElement("span");
     words.className = "lt-text";
     words.textContent = text;
     button.append(time, words);
-    const note = at === null ? "saknar tid" : wrong ? "fel ordning" : unsure ? "kontrollera" : "";
+    const note = at === null ? "saknar tid" : wrong ? "fel ordning" : unsure ? "osäker" : "";
     if (note) {
       const mark = document.createElement("span");
       mark.className = `lt-note${wrong ? " is-wrong" : ""}`;
@@ -266,7 +271,7 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
       button.append(mark);
     }
     button.setAttribute("aria-current", String(index === selected));
-    button.addEventListener("click", () => select(index, { listen: true, focus: true }));
+    button.addEventListener("click", () => select(index, { clicked: true }));
     li.append(button);
     li.classList.toggle("is-playing", index === playing);
     return li;
@@ -277,17 +282,13 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
     const wrong = new Set(outOfOrder(times.lines));
     list.replaceChildren(...times.lines.map((entry, index) => rowFor(entry, index, wrong.has(index))));
     if (focused >= 0) list.children[focused]?.querySelector("button").focus({ preventScroll: true });
-    const toCheck = unchecked();
     const stale = Boolean(times.audio && times.audio !== track.audio_object_key);
     $("stale").hidden = !stale;
-    $("next").textContent = toCheck.length ? `${toCheck.length} att kontrollera ›` : "Alla är kontrollerade";
-    $("next").disabled = !toCheck.length;
     $("undo").disabled = !history.length;
-    $("approve").disabled = times.approved || !canApprove(times.lines);
+    $("approve").disabled = times.approved;
     $("approve").textContent = times.approved ? "✓ Godkända" : "Godkänn tiderna";
     const current = line();
     $("current").textContent = current.text;
-    $("ok").disabled = current.at === null || !current.unsure;
     $("earlier").disabled = $("later").disabled = current.at === null;
   }
 
@@ -311,7 +312,8 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
 
   function showPlaying() {
     if (!times) return;
-    $("play").textContent = audio.paused ? "Spela" : "Pausa";
+    $("play").innerHTML = audio.paused ? PLAY_ICON : PAUSE_ICON;
+    $("play").setAttribute("aria-label", audio.paused ? "Spela" : "Pausa");
     tick();
   }
 
@@ -326,16 +328,12 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
   // A nudged line is played again, to hear whether it fits now.
   const nudge = (by) => {
     setTime(line().at + by);
-    play(line().at - LEAD_SECONDS);
+    play(line().at);
   };
   $("earlier").addEventListener("click", () => nudge(-NUDGE_SECONDS));
   $("later").addEventListener("click", () => nudge(NUDGE_SECONDS));
-  $("ok").addEventListener("click", () => { setTime(line().at); });
-  $("next").addEventListener("click", () => {
-    const left = unchecked();
-    const index = left.find((entry) => (heard ? entry > selected : entry >= selected)) ?? left[0];
-    if (index !== undefined) select(index, { listen: true });
-  });
+  $("previous").addEventListener("click", () => select(selected - 1));
+  $("next").addEventListener("click", () => select(selected + 1));
   $("undo").addEventListener("click", () => {
     const last = history.pop();
     if (!last) return;
@@ -344,18 +342,27 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
     changed();
   });
   $("approve").addEventListener("click", () => {
-    const left = unchecked().length;
-    if (left && !confirm(`${left} ${left === 1 ? "rad är inte kontrollerad" : "rader är inte kontrollerade"}. Godkänna tiderna ändå?`)) return;
+    if (!canApprove(times.lines)) {
+      const missing = times.lines.findIndex(({ at }) => at === null);
+      select(missing >= 0 ? missing : outOfOrder(times.lines)[0]);
+      onState(missing >= 0 ? "Saknar tid" : "Fel ordning", "error");
+      problem = true;
+      return;
+    }
+    // To approve is to have listened through the song.
+    for (const entry of times.lines) entry.unsure = false;
     times.audio = track.audio_object_key;
     changed({ approved: true });
   });
-  // The arrows step through the song while the view is open: on the whole
-  // page, as Safari does not focus a button that is clicked. The seek bar
-  // and the tabs have their own.
+  // The arrows step through the song and its lines while the view is open:
+  // on the whole page, as Safari does not focus a button that is clicked.
+  // The seek bar and the tabs have their own.
   document.addEventListener("keydown", (event) => {
     if (!times || event.target.closest?.("input, textarea, select, dialog, [role=tablist], [role=menu]") || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key === "ArrowLeft") skip(-STEP_SECONDS);
     else if (event.key === "ArrowRight") skip(STEP_SECONDS);
+    else if (event.key === "ArrowUp") select(selected - 1);
+    else if (event.key === "ArrowDown") select(selected + 1);
     else return;
     event.preventDefault();
   });
@@ -369,8 +376,7 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
       times.approved = earlier?.approved === true && timesMatchLyrics(earlier, lyrics);
       history = [];
       playing = -1;
-      selected = unchecked()[0] ?? 0;
-      heard = false;
+      selected = 0;
       audio.src = mediaUrl(track.audio_object_key);
       render();
       showPlaying();
@@ -386,8 +392,7 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
       remember();
       times.lines = merged;
       times.audio = track.audio_object_key;
-      selected = unchecked()[0] ?? 0;
-      heard = false;
+      selected = 0;
       changed();
       return { count, total: merged.length };
     },
