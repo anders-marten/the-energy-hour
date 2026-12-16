@@ -38,7 +38,13 @@ A tap lays the shards as a ring in the middle of the page with "Följ med in" in
 
 The scene shows the cover in motion over the whole screen, cut where the energy curve lifts. The story is told a sentence at a time from where the listener comes in, over a slanted half; after it, or without a story, the picture fills the screen. The controls fade after a few seconds and a tap brings them back. The cross, a pull down, Escape and the browser's back button close the scene, and the music goes on. The next track takes over the scene when one ends. The screen is kept lit where the browser allows it.
 
-The code is `admin/scripts/trakks-scene.js` and `admin/scripts/trakks-scene.css`, inlined into the page like the mosaic. Lyrics are not shown in the scene yet: they have no timings.
+The code is `admin/scripts/trakks-scene.js` and `admin/scripts/trakks-scene.css`, inlined into the page like the mosaic. Lyrics are not shown in the scene yet.
+
+## The lyrics' times
+
+The Lyrics tab in the admin has a view, "Rätta tiderna", that says when each line is sung. It plays the published audio, so it opens once a track is published. Choosing a line plays it from two seconds before; "Raden börjar nu" gives it the time of that moment and goes on to the next line. Lines can be moved a tenth of a second at a time, and the player steps five seconds back and forward. "Läs in tider från fil…" reads draft times made on a computer: a JSON list of `{text, from, sure}`, where lines with `sure: false` are marked to be checked.
+
+The times are in `track.lyric_times` as `{audio, approved, lines: [{text, at, unsure}]}`, and every change is saved at once. A change takes back the approval, and so does editing the lyrics: lines that are still there keep their times, a reworded line keeps its time but is marked, and a new one has none. Only approved times may be shown to listeners, and nothing publishes them yet. The rules are in `admin/public/lyric-times.js`, which the server and the page share.
 
 ## Files at the root
 

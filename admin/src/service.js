@@ -1,6 +1,7 @@
 import { createHash, randomInt, timingSafeEqual, createHmac } from "node:crypto";
 import { parseBuffer } from "music-metadata";
 import { imageSize } from "image-size";
+import { validateLyricTimes } from "../public/lyric-times.js";
 
 export const MAX_BODY_BYTES = 64 * 1024;
 
@@ -211,6 +212,7 @@ export function validateTrackUpdate(input) {
   if (input?.teaser !== undefined) result.teaser = String(input.teaser || "").normalize("NFC").trim();
   if (input?.story !== undefined) result.story = String(input.story || "").normalize("NFC").trim();
   if (input?.lyrics !== undefined) result.lyrics = String(input.lyrics || "").normalize("NFC").trim();
+  if (input?.lyricTimes !== undefined) result.lyricTimes = validateLyricTimes(input.lyricTimes);
   if (input?.credits !== undefined) result.credits = String(input.credits || "").normalize("NFC").trim();
   if (input?.featured !== undefined) result.featured = input.featured === true;
   if (input?.release !== undefined) {

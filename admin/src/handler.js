@@ -18,6 +18,7 @@ import {
   validateInvite, validateSignup, effectiveRole, artistSlotsLeft, inviteResendWait, normalizeEmail, INVITE_RESEND_SECONDS,
   validEmail, validateNewPassphrase, RESET_LINK_MINUTES, RESET_REQUEST_SECONDS, RESET_REQUESTS_PER_HOUR, RESET_TOKEN_PATTERN
 } from "./workspace.js";
+import { timesMatchLyrics } from "../public/lyric-times.js";
 
 const { LEGACY_ARTIST, playlistKey, playlistLock, lyricsLocation, writePlaylist } = await import(
   existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
@@ -30,6 +31,8 @@ const adminHtml = readFileSync(new URL("../public/admin.html", import.meta.url),
 // icon addresses answer with the new images, for apps installed before the
 // change. Public like admin.html itself, and read once like it.
 const STATIC_FILES = new Map([
+  // Fetched anew with every admin.html, which it has to match.
+  ["/lyric-times.js", { type: "text/javascript; charset=utf-8", file: "lyric-times.js", cache: "no-cache" }],
   ["/manifest.webmanifest", { type: "application/manifest+json", file: "manifest.webmanifest" }],
   ...[32, 180, 192, 512].flatMap((size) => [`/icons/trakks-shards-${size}.png`, `/icons/trakks-${size}.png`, `/icons/icon-${size}.png`]
     .map((path) => [path, { type: "image/png", file: `icons/trakks-shards-${size}.png` }]))
@@ -939,6 +942,29 @@ async function updateTrack(event, trackId, user) {
           const assignments = sets.map((column, index) => `${column}=$${index + 2}`).join(",");
           await client.query(`UPDATE energy_hour.track SET ${assignments}, updated_at=now() WHERE id=$1`, [trackId, ...sets.map((column) => patch[column])]);
         }
+        if (patch.lyricTimes !== undefined) {
+          if (patch.lyricTimes?.approved) {
+            const { rows: [{ lyrics }] } = await client.query("SELECT lyrics FROM energy_hour.track WHERE id=$1", [trackId]);
+            if (!timesMatchLyrics(patch.lyricTimes, lyrics)) {
+              await client.query("ROLLBACK");
+              return json(409, { error: "Sångtexten har ändrats. Öppna texttiderna igen innan du godkänner dem." });
+            }
+          }
+          await client.query(
+            "UPDATE energy_hour.track SET lyric_times=$2::jsonb, updated_at=now() WHERE id=$1",
+            [trackId, patch.lyricTimes && JSON.stringify(patch.lyricTimes)]
+          );
+        } else if (patch.lyrics !== undefined) {
+          // Approved times were approved for the lyrics as they were.
+          const { rows: [{ lyric_times: times }] } = await client.query(
+            "SELECT lyric_times FROM energy_hour.track WHERE id=$1", [trackId]
+          );
+          if (times?.approved && !timesMatchLyrics(times, patch.lyrics)) {
+            await client.query(
+              "UPDATE energy_hour.track SET lyric_times=jsonb_set(lyric_times,'{approved}','false') WHERE id=$1", [trackId]
+            );
+          }
+        }
         const releaseType = async () => (await client.query(
           "SELECT release_type FROM energy_hour.track_release WHERE track_id=$1", [trackId]
         )).rows[0]?.release_type || "";
@@ -1001,11 +1027,13 @@ async function updateTrack(event, trackId, user) {
   // shows up immediately instead of waiting for media-job's next pass
   // (which only ever looks at tracks it hasn't published yet - see
   // publishReadyTracks in media-job/src/handler.js).
-  if (submittedAt) await publishTrackEntry(trackId);
+  // The lyrics' times are not part of the published entry.
+  const published = Object.keys(patch).some((key) => key !== "lyricTimes");
+  if (submittedAt && published) await publishTrackEntry(trackId);
   for (const id of unfeaturedPublished) await publishTrackEntry(id);
 
   const { rows } = await getPool().query(
-    "SELECT id,title,slug,teaser,story,lyrics,credits,featured,status,submitted_at FROM energy_hour.track WHERE id=$1",
+    "SELECT id,title,slug,teaser,story,lyrics,lyric_times,credits,featured,status,submitted_at FROM energy_hour.track WHERE id=$1",
     [trackId]
   );
   return json(200, { track: rows[0] });
@@ -1562,10 +1590,10 @@ async function route(event) {
     return { statusCode: 200, headers: { ...baseHeaders(), "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }, body: adminHtml };
   }
   if (method === "GET" && STATIC_FILES.has(path)) {
-    const { type, bytes } = STATIC_FILES.get(path);
+    const { type, bytes, cache = "public, max-age=86400" } = STATIC_FILES.get(path);
     return {
       statusCode: 200,
-      headers: { ...baseHeaders(), "Content-Type": type, "Cache-Control": "public, max-age=86400" },
+      headers: { ...baseHeaders(), "Content-Type": type, "Cache-Control": cache },
       body: bytes.toString("base64"),
       isBase64Encoded: true
     };

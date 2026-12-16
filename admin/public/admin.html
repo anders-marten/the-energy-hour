@@ -296,6 +296,40 @@
       .ws-option { min-height: 60px; }
     }
 
+    /* Texttider: each line with its time, and the player at the bottom of
+       the screen, where a thumb reaches it. */
+    .lt-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+    .lt-status .hint { flex: 1 1 100%; margin: 0; }
+    .lt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .lt-head h3 { flex: 1 1 100%; margin: 0; font-size: 1.05rem; }
+    .lt-head .btn, .lt-player .btn { min-height: 44px; }
+    .lt-lines { margin: 12px 0; padding: 0; list-style: none; }
+    .lt-lines button { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; min-height: 44px; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); text-align: left; }
+    /* Clear of the sticky heads and the player. */
+    .lt-lines li { scroll-margin: 160px 0 290px; }
+    .lt-lines button:hover { background: #1f1c24; }
+    .lt-lines .is-playing button { background: #2b2430; }
+    .lt-lines .is-playing .lt-text { font-weight: 600; }
+    .lt-lines button[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+    .lt-text { overflow-wrap: anywhere; }
+    .lt-time { color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+    .lt-note { color: var(--wip); font-size: 0.82rem; white-space: nowrap; }
+    .lt-note.is-wrong { color: var(--bad); }
+    .lt-player { position: sticky; bottom: 0; z-index: 5; display: grid; gap: 8px; margin: 0 -18px -22px; padding: 10px 18px calc(12px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line-strong); border-radius: 0 0 14px 14px; }
+    .lt-player [data-lt="set"] { flex-direction: column; gap: 0; min-width: 0; }
+    .lt-current { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 0.85rem; font-weight: 400; line-height: 1.3; }
+    .lt-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+    .lt-row .btn { padding-inline: 6px; }
+    .lt-next { grid-auto-flow: row; grid-template-columns: 2fr 1fr; }
+    @media (min-width: 700px) {
+      .lt-player { grid-template-columns: 1fr 1fr; }
+      .lt-player [data-lt="set"] { grid-column: 1 / -1; }
+      .lt-lines li { scroll-margin-bottom: 190px; }
+    }
+    .lt-seek { display: flex; align-items: center; gap: 12px; }
+    .lt-seek input { flex: 1; min-width: 0; margin: 0; padding: 0; min-height: 28px; border: 0; background: none; accent-color: var(--accent); }
+    .lt-seek span { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+
     /* Narrow screens: room for the title and the save state. */
     @media (max-width: 480px) {
       body { padding-inline: 8px; }
@@ -303,6 +337,10 @@
       .editor-row .cover, .back-label { display: none; }
       #back-to-library { padding-inline: 12px; }
       .editor-title span { flex-wrap: wrap; row-gap: 2px; }
+      .lt-player { margin-inline: -14px; padding-inline: 14px; }
+      /* While the times are corrected the lines need the room. */
+      body:has(#lyric-times:not([hidden])) :is(.topbar, .editor-head) { position: static; }
+      .lt-lines li { scroll-margin-top: 12px; }
       #track-editor [role="tabpanel"], .start { padding-inline: 14px !important; }
     }
 
@@ -592,10 +630,46 @@
         </div>
 
         <div role="tabpanel" id="panel-lyrics" aria-labelledby="tab-lyrics" hidden>
+          <div id="lyrics-fields">
           <label for="lyrics"><span>Sångtext</span><span class="save-state" data-state-for="lyrics"></span></label>
           <textarea id="lyrics"></textarea>
           <div class="label-row"><button id="lyrics-file-button" class="btn" type="button">Läs in från TXT-fil…</button><span>Visas i Discover och på låtsidan; ofta det folk söker på.</span></div>
           <input id="lyrics-file" type="file" accept=".txt,text/plain" hidden>
+          <div class="section-title">Texttider</div>
+          <div class="lt-status">
+            <span class="badge draft" id="lt-badge"></span>
+            <button id="lt-open" class="btn" type="button">Rätta tiderna</button>
+            <p class="hint" id="lt-hint"></p>
+          </div>
+          </div>
+          <section id="lyric-times" aria-labelledby="lt-title" hidden>
+            <div class="lt-head">
+              <h3 id="lt-title">Rätta texttiderna <span class="save-state" id="lt-state" aria-live="polite"></span></h3>
+              <button id="lt-close" class="btn" type="button">← Sångtext</button>
+              <button id="lt-file-button" class="btn" type="button">Läs in tider från fil…</button>
+              <input id="lt-file" type="file" accept=".json,application/json" hidden>
+              <button class="btn btn-primary" type="button" data-lt="approve">Godkänn tiderna</button>
+            </div>
+            <p class="hint">Välj en rad för att höra den. Tryck på "Raden börjar nu" när den börjar sjungas, så väljs nästa rad. Piltangenterna vänster och höger hoppar 5 sekunder.</p>
+            <p class="hint field-problem" data-lt="stale" hidden>Ljudfilen har bytts sedan tiderna gjordes. Lyssna igenom dem innan du godkänner dem.</p>
+            <ol class="lt-lines" data-lt="lines"></ol>
+            <div class="lt-player" role="group" aria-label="Spelare">
+              <audio data-lt="audio" preload="metadata"></audio>
+              <div class="lt-row lt-next"><button class="btn" type="button" data-lt="next"></button><button class="btn" type="button" data-lt="undo">Ångra</button></div>
+              <div class="lt-row">
+                <button class="btn" type="button" data-lt="earlier" aria-label="Raden 0,1 sekunder tidigare">−0,1 s</button>
+                <button class="btn" type="button" data-lt="later" aria-label="Raden 0,1 sekunder senare">+0,1 s</button>
+                <button class="btn" type="button" data-lt="ok">Stämmer</button>
+              </div>
+              <button class="btn btn-primary" type="button" data-lt="set"><span>Raden börjar nu</span><span class="lt-current" data-lt="current"></span></button>
+              <div class="lt-row">
+                <button class="btn" type="button" data-lt="back" aria-label="Backa 5 sekunder">« 5 s</button>
+                <button class="btn" type="button" data-lt="play">Spela</button>
+                <button class="btn" type="button" data-lt="forward" aria-label="Hoppa framåt 5 sekunder">5 s »</button>
+              </div>
+              <div class="lt-seek"><input type="range" data-lt="seek" min="0" max="0" step="0.1" value="0" aria-label="Plats i låten"><span data-lt="now"></span></div>
+            </div>
+          </section>
         </div>
 
         <div role="tabpanel" id="panel-links" aria-labelledby="tab-links" hidden>
@@ -2004,6 +2078,7 @@
         $(`#${tab.getAttribute("aria-controls")}`).hidden = !selected;
       }
       if (name === "lyrics") fitLyrics();
+      else closeLyricTimes();
       backToOverviewButton.hidden = name === "overview" || tabsEl.hidden;
       if (focusField) {
         let field = $(`#${focusField}`);
@@ -2091,6 +2166,7 @@
       headStatus.textContent = status.label;
       showImage(headCover, coverUrl(currentTrack) || (currentTrack.thumbnail_object_key ? mediaUrl(currentTrack.thumbnail_object_key) : ""));
       renderCoverPending();
+      renderLyricTimesStatus();
       headArtist.textContent = selectedArtist.name;
       const siteUrl = selectedArtist.site_url;
       seeLinks.hidden = !currentTrack.submitted_at || !siteUrl;
@@ -2161,6 +2237,7 @@
     }
 
     async function openTrack(track) {
+      closeLyricTimes();
       currentTrackId = track.id;
       currentTrack = { ...track };
       selectedTrackPublished = Boolean(track.submitted_at);
@@ -2210,6 +2287,7 @@
     }
 
     function resetForm() {
+      closeLyricTimes();
       currentTrackId = null;
       currentTrack = null;
       audioValidated = false;
@@ -2482,13 +2560,17 @@
       setSaveState(state, "Sparar…");
       setGlobalState("Sparar…");
       try {
-        await api(`/api/tracks/${encodeURIComponent(currentTrackId)}`, {
+        const { track } = await api(`/api/tracks/${encodeURIComponent(currentTrackId)}`, {
           method: "PATCH", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ [key]: value })
         });
         setSaveState(state, savedText(), "is-saved");
         setGlobalState(`✓ ${savedText()}`, "is-saved");
-        if (currentTrack) currentTrack[key] = value;
+        if (currentTrack) {
+          currentTrack[key] = value;
+          // New lyrics can take back the approval of their times.
+          if (key === "lyrics") currentTrack.lyric_times = track?.lyric_times;
+        }
         refreshEditor();
         return true;
       } catch (error) {
@@ -2596,6 +2678,92 @@
       lyricsInput.value = await file.text();
       fitLyrics();
       await autosaveField("lyrics", lyricsInput.value);
+    });
+
+    // ---- Editor: the lyrics' times ----
+
+    // Declared with var and function: resetForm and selectTab can run
+    // before this part of the script has.
+    var lyricTimes;
+    var lyricTimesModule;
+    // The published audio; before that the file is not on the media CDN.
+    function hasPublicAudio(track) {
+      return Boolean(track?.audio_object_key) && !track.audio_object_key.startsWith("uploads/");
+    }
+
+    function renderLyricTimesStatus() {
+      const times = currentTrack.lyric_times;
+      const lines = times?.lines ?? [];
+      const left = lines.filter(({ at, unsure }) => at === null || unsure).length;
+      const badge = $("#lt-badge");
+      badge.className = `badge ${times?.approved ? "ok" : lines.length ? "wip" : "draft"}`;
+      badge.textContent = times?.approved ? "Godkända" : lines.length ? "Inte godkända" : "Saknas";
+      const ready = hasPublicAudio(currentTrack) && Boolean((currentTrack.lyrics || "").trim());
+      $("#lt-open").disabled = !ready;
+      $("#lt-hint").textContent = !hasPublicAudio(currentTrack) ? "Tiderna kan rättas när låten är publicerad."
+        : !ready ? "Lägg till sångtexten först."
+        : times?.approved ? "När varje rad sjungs. Ändras texten behöver tiderna godkännas igen."
+        : left ? `${left} av ${lines.length} rader är inte kontrollerade.`
+        : "När varje rad sjungs. Visas inte för lyssnare än.";
+    }
+
+    function setLyricTimesState(text, kind) {
+      setSaveState($("#lt-state"), text, kind);
+      setGlobalState(text, kind);
+    }
+
+    async function saveLyricTimes(trackId, times) {
+      await api(`/api/tracks/${encodeURIComponent(trackId)}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lyricTimes: times })
+      });
+      if (currentTrack?.id !== trackId) return;
+      currentTrack.lyric_times = times;
+      renderLyricTimesStatus();
+    }
+
+    async function openLyricTimes() {
+      const trackId = currentTrackId;
+      lyricTimesModule ??= await import("/lyric-times.js");
+      lyricTimes ??= lyricTimesModule.createLyricTimesEditor({
+        root: $("#lyric-times"), save: saveLyricTimes, onState: setLyricTimesState, mediaUrl
+      });
+      await lyricTimes.save();
+      if (currentTrackId !== trackId || $("#panel-lyrics").hidden) return;
+      if (!lyricTimesModule.lyricLines(lyricsInput.value).length) return setMessage("Sångtexten har inga rader att tidsätta.", true);
+      setMessage("");
+      $("#lyrics-fields").hidden = true;
+      $("#lyric-times").hidden = false;
+      lyricTimes.open(currentTrack, lyricsInput.value);
+      $("#lt-close").focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+
+    function closeLyricTimes() {
+      if ($("#lyric-times").hidden) return;
+      lyricTimes.close();
+      $("#lyric-times").hidden = true;
+      $("#lyrics-fields").hidden = false;
+      fitLyrics();
+    }
+
+    $("#lt-open").addEventListener("click", () => openLyricTimes().catch((error) => setMessage(error.message, true)));
+    $("#lt-close").addEventListener("click", async () => {
+      // Stays open when the save fails, so nothing is lost.
+      if (!await lyricTimes.save()) return;
+      closeLyricTimes();
+      $("#lt-open").focus();
+    });
+    $("#lt-file-button").addEventListener("click", () => $("#lt-file").click());
+    $("#lt-file").addEventListener("change", async () => {
+      const file = $("#lt-file").files[0];
+      $("#lt-file").value = "";
+      if (!file) return;
+      try {
+        const result = lyricTimes.importDraft(await file.text());
+        if (result) setMessage(`${result.count} av ${result.total} rader fick en tid.`);
+      } catch (error) {
+        setMessage(error.message, true);
+      }
     });
 
     // Links, release and featured: each group is saved as a whole (the
@@ -2828,7 +2996,9 @@
       window.scrollTo(0, 0);
     });
 
-    backToLibraryButton.addEventListener("click", () => {
+    backToLibraryButton.addEventListener("click", async () => {
+      // The list is fetched anew, so the times have to be stored first.
+      if (!$("#lyric-times").hidden && !await lyricTimes.save()) return;
       setMessage("");
       if (!jobsView.hidden && useArtistList) showArtistLibrary();
       else if (trackEditor.hidden && useArtistList) showArtistLibrary();
@@ -3446,6 +3616,7 @@
 
     function showJobs() {
       if (pendingTrackWork) return;
+      closeLyricTimes();
       setMessage("");
       artistLibrary.hidden = true;
       trackLibrary.hidden = true;

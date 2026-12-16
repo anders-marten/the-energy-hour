@@ -1,0 +1,378 @@
+// The times of the lyrics' lines (AND-174): the rules, shared with the
+// server, and the view in the admin's Lyrics tab where they are corrected
+// by ear. The times are kept as {audio, approved, lines: [{text, at,
+// unsure}]}: `at` is in seconds, or null for a line without a time;
+// `unsure` marks a time nobody has checked; `audio` is the key of the file
+// the times were made for.
+
+export const MAX_LINES = 500;
+const MAX_SECONDS = 6 * 3600;
+export const STEP_SECONDS = 5;
+const NUDGE_SECONDS = 0.1;
+const LEAD_SECONDS = 2;
+
+// The lines that are sung: no blank lines and no "[Verse 1]" headings.
+export function lyricLines(lyrics) {
+  return String(lyrics || "").normalize("NFC").split(/\r?\n/).map((line) => line.trim())
+    .filter((line) => line && !/^\[.*\]$/.test(line));
+}
+
+const round = (seconds) => Math.round(seconds * 100) / 100;
+const sameText = (text) => text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+// Gives the lyrics' lines the times of an earlier version: a line that is
+// still there keeps its time. Where as many lines were replaced as taken
+// away they were reworded, and keep the time but have to be checked again.
+export function mergeTimes(lyrics, earlier = []) {
+  const lines = lyricLines(lyrics);
+  const a = lines.map(sameText);
+  const b = earlier.map((line) => sameText(line.text));
+  const common = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      common[i][j] = a[i] === b[j] ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
+    }
+  }
+  const merged = lines.map((text) => ({ text, at: null, unsure: false }));
+  let i = 0;
+  let j = 0;
+  let gapI = 0;
+  let gapJ = 0;
+  const reworded = () => {
+    if (i - gapI !== j - gapJ) return;
+    for (let k = 0; k < i - gapI; k++) {
+      const { at } = earlier[gapJ + k];
+      merged[gapI + k] = { text: lines[gapI + k], at, unsure: at !== null };
+    }
+  };
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      reworded();
+      merged[i] = { text: lines[i], at: earlier[j].at, unsure: earlier[j].unsure === true };
+      i++; j++;
+      gapI = i; gapJ = j;
+    } else if (common[i + 1][j] >= common[i][j + 1]) i++;
+    else j++;
+  }
+  i = a.length;
+  j = b.length;
+  reworded();
+  return merged;
+}
+
+// The indexes of the lines whose time is not after the line before.
+export function outOfOrder(lines) {
+  const wrong = [];
+  let last = -1;
+  lines.forEach(({ at }, index) => {
+    if (at === null) return;
+    if (at <= last) wrong.push(index);
+    last = at;
+  });
+  return wrong;
+}
+
+// The line being sung at `seconds`: the last one that has begun, or -1.
+export function lineAt(lines, seconds) {
+  let found = -1;
+  lines.forEach(({ at }, index) => {
+    if (at !== null && at <= seconds && (found < 0 || at >= lines[found].at)) found = index;
+  });
+  return found;
+}
+
+export const canApprove = (lines) =>
+  lines.length > 0 && lines.every(({ at }) => at !== null) && !outOfOrder(lines).length;
+
+// Throws on anything but well-formed times; null removes them.
+export function validateLyricTimes(input) {
+  if (input === null) return null;
+  const fail = () => { throw new Error("Ogiltiga texttider."); };
+  if (typeof input !== "object" || !Array.isArray(input.lines) || input.lines.length > MAX_LINES) fail();
+  const lines = input.lines.map((line) => {
+    if (typeof line?.text !== "string" || !line.text.trim() || line.text.length > 1000) fail();
+    const at = line.at ?? null;
+    if (at !== null && !(typeof at === "number" && at >= 0 && at <= MAX_SECONDS)) fail();
+    return { text: line.text.normalize("NFC").trim(), at: at === null ? null : round(at), unsure: at !== null && line.unsure === true };
+  });
+  const audio = input.audio ?? null;
+  if (audio !== null && (typeof audio !== "string" || audio.length > 500)) fail();
+  const approved = input.approved === true;
+  if (approved && !canApprove(lines)) throw new Error("Alla rader behöver en tid, i rätt ordning, innan tiderna kan godkännas.");
+  return { audio, approved, lines };
+}
+
+// Whether the times are for these lyrics, line by line.
+export function timesMatchLyrics(times, lyrics) {
+  const lines = lyricLines(lyrics);
+  return times.lines.length === lines.length && times.lines.every(({ text }, index) => text === lines[index]);
+}
+
+// A file with draft times: a list of lines, or {lines}. The draft's own
+// names are `from` and `sure`.
+export function readTimesFile(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error("Filen går inte att läsa som texttider."); }
+  const raw = Array.isArray(data) ? data : data?.lines;
+  if (!Array.isArray(raw) || !raw.length) throw new Error("Filen innehåller inga texttider.");
+  return validateLyricTimes({
+    lines: raw.map((line) => ({
+      text: line?.text, at: line?.at ?? line?.from ?? null, unsure: line?.unsure === true || line?.sure === false
+    }))
+  }).lines;
+}
+
+export function clock(seconds) {
+  const tenths = Math.round(seconds * 10);
+  return `${Math.floor(tenths / 600)}:${String(Math.floor((tenths % 600) / 10)).padStart(2, "0")},${tenths % 10}`;
+}
+
+// The view. `root` holds the elements, found by data-lt; `save(trackId,
+// times)` stores the times and throws when that fails; `onState` shows the
+// save state.
+export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm = window.confirm }) {
+  const $ = (name) => root.querySelector(`[data-lt="${name}"]`);
+  const audio = $("audio");
+  const list = $("lines");
+  const seek = $("seek");
+  let track = null;
+  let times = null;
+  let selected = 0;
+  let heard = false; // whether the selected line has been listened to
+  let playing = -1;
+  let history = [];
+  let frame = 0;
+  let unsaved = null;
+  let running = null;
+
+  const line = () => times.lines[selected];
+  // The lines that stand in the way of approval, or that nobody has checked.
+  const unchecked = () => {
+    const wrong = new Set(outOfOrder(times.lines));
+    return times.lines.flatMap(({ at, unsure }, index) => (at === null || unsure || wrong.has(index) ? [index] : []));
+  };
+
+  // Saves right away, one request at a time; what changes meanwhile goes
+  // in the next. Resolves to whether everything is saved. What failed is
+  // kept, and sent with the next change or call.
+  function flush() {
+    if (!unsaved && !running) return Promise.resolve(true);
+    running ??= (async () => {
+      onState("Sparar…");
+      while (unsaved) {
+        const next = unsaved;
+        unsaved = null;
+        try {
+          await save(next.id, next.times);
+        } catch (error) {
+          unsaved ??= next;
+          onState(error.message, "error");
+          return false;
+        }
+      }
+      onState("Sparat", "is-saved");
+      return true;
+    })().finally(() => { running = null; });
+    return running;
+  }
+
+  function changed({ approved = false } = {}) {
+    times.approved = approved;
+    unsaved = { id: track.id, times: structuredClone(times) };
+    flush();
+    render();
+  }
+
+  function remember() {
+    history.push({ lines: structuredClone(times.lines), selected });
+    if (history.length > 100) history.shift();
+  }
+
+  function play(from) {
+    if (from !== undefined) audio.currentTime = Math.max(0, from);
+    audio.play().catch((error) => {
+      // A pause or a new line right after is no failure.
+      if (error.name !== "AbortError") onState("Ljudet kunde inte spelas", "error");
+    });
+  }
+
+  function select(index, { listen = false, focus = false } = {}) {
+    selected = Math.max(0, Math.min(times.lines.length - 1, index));
+    heard = listen;
+    render();
+    const row = list.children[selected];
+    row?.scrollIntoView({ block: "center", behavior: "auto" });
+    if (focus) row?.querySelector("button").focus({ preventScroll: true });
+    if (!listen) return;
+    // A line without a time is listened for from the last known one.
+    const known = line().at ?? times.lines.slice(0, selected).findLast(({ at }) => at !== null)?.at ?? 0;
+    play(known - LEAD_SECONDS);
+  }
+
+  function setTime(at, { next = false } = {}) {
+    remember();
+    Object.assign(line(), { at: round(Math.max(0, at)), unsure: false });
+    if (next && selected < times.lines.length - 1) selected += 1;
+    changed();
+    list.children[selected]?.scrollIntoView({ block: "nearest" });
+  }
+
+  function skip(seconds) {
+    audio.currentTime = Math.max(0, Math.min(audio.duration || Infinity, audio.currentTime + seconds));
+    tick();
+  }
+
+  function rowFor({ text, at, unsure }, index, wrong) {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    const time = document.createElement("span");
+    time.className = "lt-time";
+    time.textContent = at === null ? "–" : clock(at);
+    const words = document.createElement("span");
+    words.className = "lt-text";
+    words.textContent = text;
+    button.append(time, words);
+    const note = at === null ? "saknar tid" : wrong ? "fel ordning" : unsure ? "kontrollera" : "";
+    if (note) {
+      const mark = document.createElement("span");
+      mark.className = `lt-note${wrong ? " is-wrong" : ""}`;
+      mark.textContent = note;
+      button.append(mark);
+    }
+    button.setAttribute("aria-current", String(index === selected));
+    button.addEventListener("click", () => select(index, { listen: true, focus: true }));
+    li.append(button);
+    li.classList.toggle("is-playing", index === playing);
+    return li;
+  }
+
+  function render() {
+    const focused = [...list.children].findIndex((row) => row.contains(document.activeElement));
+    const wrong = new Set(outOfOrder(times.lines));
+    list.replaceChildren(...times.lines.map((entry, index) => rowFor(entry, index, wrong.has(index))));
+    if (focused >= 0) list.children[focused]?.querySelector("button").focus({ preventScroll: true });
+    const toCheck = unchecked();
+    const stale = Boolean(times.audio && times.audio !== track.audio_object_key);
+    $("stale").hidden = !stale;
+    $("next").textContent = toCheck.length ? `${toCheck.length} att kontrollera ›` : "Alla är kontrollerade";
+    $("next").disabled = !toCheck.length;
+    $("undo").disabled = !history.length;
+    $("approve").disabled = times.approved || !canApprove(times.lines);
+    $("approve").textContent = times.approved ? "✓ Godkända" : "Godkänn tiderna";
+    const current = line();
+    $("current").textContent = current.text;
+    $("ok").disabled = current.at === null || !current.unsure;
+    $("earlier").disabled = $("later").disabled = current.at === null;
+  }
+
+  function tick() {
+    cancelAnimationFrame(frame);
+    if (!times) return;
+    const now = audio.currentTime;
+    const length = audio.duration || Number(track.duration_seconds) || 0;
+    seek.max = length;
+    seek.value = now;
+    seek.setAttribute("aria-valuetext", `${clock(now)} av ${clock(length)}`);
+    $("now").textContent = `${clock(now)} / ${clock(length)}`;
+    const index = lineAt(times.lines, now);
+    if (index !== playing) {
+      list.children[playing]?.classList.remove("is-playing");
+      playing = index;
+      list.children[playing]?.classList.add("is-playing");
+    }
+    if (!audio.paused) frame = requestAnimationFrame(tick);
+  }
+
+  function showPlaying() {
+    if (!times) return;
+    $("play").textContent = audio.paused ? "Spela" : "Pausa";
+    tick();
+  }
+
+  for (const event of ["play", "pause", "ended"]) audio.addEventListener(event, showPlaying);
+  for (const event of ["loadedmetadata", "seeked"]) audio.addEventListener(event, tick);
+  audio.addEventListener("error", () => { if (times) onState("Ljudet kunde inte laddas", "error"); });
+  seek.addEventListener("input", () => { audio.currentTime = Number(seek.value); tick(); });
+  $("play").addEventListener("click", () => (audio.paused ? play() : audio.pause()));
+  $("back").addEventListener("click", () => skip(-STEP_SECONDS));
+  $("forward").addEventListener("click", () => skip(STEP_SECONDS));
+  $("set").addEventListener("click", () => setTime(audio.currentTime, { next: true }));
+  // A nudged line is played again, to hear whether it fits now.
+  const nudge = (by) => {
+    setTime(line().at + by);
+    play(line().at - LEAD_SECONDS);
+  };
+  $("earlier").addEventListener("click", () => nudge(-NUDGE_SECONDS));
+  $("later").addEventListener("click", () => nudge(NUDGE_SECONDS));
+  $("ok").addEventListener("click", () => { setTime(line().at); });
+  $("next").addEventListener("click", () => {
+    const left = unchecked();
+    const index = left.find((entry) => (heard ? entry > selected : entry >= selected)) ?? left[0];
+    if (index !== undefined) select(index, { listen: true });
+  });
+  $("undo").addEventListener("click", () => {
+    const last = history.pop();
+    if (!last) return;
+    times.lines = last.lines;
+    selected = last.selected;
+    changed();
+  });
+  $("approve").addEventListener("click", () => {
+    const left = unchecked().length;
+    if (left && !confirm(`${left} ${left === 1 ? "rad är inte kontrollerad" : "rader är inte kontrollerade"}. Godkänna tiderna ändå?`)) return;
+    times.audio = track.audio_object_key;
+    changed({ approved: true });
+  });
+  // The arrows step through the song while the view is open: on the whole
+  // page, as Safari does not focus a button that is clicked. The seek bar
+  // and the tabs have their own.
+  document.addEventListener("keydown", (event) => {
+    if (!times || event.target.closest?.("input, textarea, select, dialog, [role=tablist], [role=menu]") || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === "ArrowLeft") skip(-STEP_SECONDS);
+    else if (event.key === "ArrowRight") skip(STEP_SECONDS);
+    else return;
+    event.preventDefault();
+  });
+
+  return {
+    open(nextTrack, lyrics) {
+      track = nextTrack;
+      const earlier = track.lyric_times;
+      times = { audio: earlier?.audio ?? track.audio_object_key, approved: false, lines: mergeTimes(lyrics, earlier?.lines) };
+      times.approved = earlier?.approved === true && timesMatchLyrics(earlier, lyrics);
+      history = [];
+      playing = -1;
+      selected = unchecked()[0] ?? 0;
+      heard = false;
+      audio.src = mediaUrl(track.audio_object_key);
+      render();
+      showPlaying();
+    },
+    // Draft times from a file replace the ones there are; returns how many
+    // lines got one.
+    importDraft(text) {
+      const draft = readTimesFile(text);
+      const merged = mergeTimes(times.lines.map((entry) => entry.text).join("\n"), draft);
+      const count = merged.filter(({ at }) => at !== null).length;
+      if (!count) throw new Error("Ingen rad i filen stämmer med låtens sångtext.");
+      if (times.lines.some(({ at }) => at !== null) && !confirm("Ersätta tiderna som finns med dem i filen?")) return null;
+      remember();
+      times.lines = merged;
+      times.audio = track.audio_object_key;
+      selected = unchecked()[0] ?? 0;
+      heard = false;
+      changed();
+      return { count, total: merged.length };
+    },
+    save: flush,
+    close() {
+      if (!times) return;
+      audio.pause();
+      cancelAnimationFrame(frame);
+      times = null;
+      audio.removeAttribute("src");
+      audio.load();
+    }
+  };
+}
