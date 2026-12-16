@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
-  lyricLines, mergeTimes, outOfOrder, lineAt, canApprove, validateLyricTimes, timesMatchLyrics, readTimesFile, subtitles, clock
+  lyricLines, editLyrics, mergeTimes, outOfOrder, lineAt, canApprove, validateLyricTimes, timesMatchLyrics, readTimesFile, subtitles, clock
 } from "../public/lyric-times.js";
 import { validateTrackUpdate } from "../src/service.js";
 import { handle } from "../src/handler.js";
@@ -12,6 +12,18 @@ const at = (...times) => times.map((time, index) => ({ text: `Rad ${index + 1}`,
 test("only sung lines count: no blank lines or headings", () => {
   assert.deepEqual(lyricLines("[Verse 1, male vocals]\nHej\r\n\n  (Tokyo) \n"), ["Hej", "(Tokyo)"]);
   assert.deepEqual(lyricLines(null), []);
+});
+
+test("a sung line is changed, added or taken out, and the rest of the lyrics stays", () => {
+  const lyrics = "[Verse 1]\r\nEtt\nTvå\n\n[Verse 2]\nTre\n\nFyra";
+  assert.equal(editLyrics(lyrics, 1, " Två! "), "[Verse 1]\nEtt\nTvå!\n\n[Verse 2]\nTre\n\nFyra");
+  assert.equal(editLyrics(lyrics, 2, "Ny", "before"), "[Verse 1]\nEtt\nTvå\n\n[Verse 2]\nNy\nTre\n\nFyra");
+  assert.equal(editLyrics(lyrics, 1, "Ny", "after"), "[Verse 1]\nEtt\nTvå\nNy\n\n[Verse 2]\nTre\n\nFyra");
+  assert.equal(editLyrics(lyrics, 0, "Ett\nett till"), "[Verse 1]\nEtt\nett till\nTvå\n\n[Verse 2]\nTre\n\nFyra", "a line can be split");
+  assert.equal(editLyrics(lyrics, 0, null), "[Verse 1]\nTvå\n\n[Verse 2]\nTre\n\nFyra");
+  assert.equal(editLyrics("A\n\nB\n\nC", 1, null), "A\n\nC", "one blank line between the verses");
+  assert.equal(editLyrics("A\n\nB", 0, null), "B");
+  assert.equal(editLyrics("A\n\nB", 1, null), "A");
 });
 
 test("edited lyrics keep the times of the lines that are left", () => {

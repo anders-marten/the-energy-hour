@@ -8,6 +8,7 @@
 // seconds into the song's video the song begins.
 
 export const MAX_LINES = 500;
+const MAX_LINE_LENGTH = 1000;
 const MAX_SECONDS = 6 * 3600;
 export const STEP_SECONDS = 5;
 const NUDGE_SECONDS = 0.1;
@@ -16,9 +17,22 @@ const MAX_OFFSET_SECONDS = 3600;
 const SUBTITLE_SECONDS = 7;
 
 // The lines that are sung: no blank lines and no "[Verse 1]" headings.
+const isSung = (line) => Boolean(line) && !/^\[.*\]$/.test(line);
 export function lyricLines(lyrics) {
-  return String(lyrics || "").normalize("NFC").split(/\r?\n/).map((line) => line.trim())
-    .filter((line) => line && !/^\[.*\]$/.test(line));
+  return String(lyrics || "").normalize("NFC").split(/\r?\n/).map((line) => line.trim()).filter(isSung);
+}
+
+// The lyrics with the sung line `index` replaced by `text`, taken out when
+// that is null, or with `text` put right "before" or "after" it. Everything
+// else stays, also the blank lines and headings the times leave out.
+export function editLyrics(lyrics, index, text, place = "edit") {
+  const rows = String(lyrics || "").split(/\r?\n/);
+  const row = rows.flatMap((line, at) => (isSung(line.trim()) ? [at] : []))[index];
+  const added = text === null ? [] : text.trim().split(/\r?\n/).map((line) => line.trim());
+  rows.splice(place === "after" ? row + 1 : row, place === "edit" ? 1 : 0, ...added);
+  // A verse that is gone leaves one blank line behind, not two.
+  if (!added.length && !rows[row - 1]?.trim() && !rows[row]?.trim()) rows.splice(row, 1);
+  return rows.join("\n").trim();
 }
 
 const round = (seconds) => Math.round(seconds * 100) / 100;
@@ -95,7 +109,7 @@ export function validateLyricTimes(input) {
   const fail = () => { throw new Error("Ogiltiga texttider."); };
   if (typeof input !== "object" || !Array.isArray(input.lines) || input.lines.length > MAX_LINES) fail();
   const lines = input.lines.map((line) => {
-    if (typeof line?.text !== "string" || !line.text.trim() || line.text.length > 1000) fail();
+    if (typeof line?.text !== "string" || !line.text.trim() || line.text.length > MAX_LINE_LENGTH) fail();
     const at = line.at ?? null;
     if (at !== null && !(typeof at === "number" && at >= 0 && at <= MAX_SECONDS)) fail();
     return { text: line.text.normalize("NFC").trim(), at: at === null ? null : round(at), unsure: at !== null && line.unsure === true, ...(at !== null && adjustedMark(line)) };
@@ -158,8 +172,9 @@ const PLAY_ICON = icon("M7 4.8v14.4a1 1 0 0 0 1.5.86l12-7.2a1 1 0 0 0 0-1.72l-12
 const PAUSE_ICON = icon("M7 4h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm7 0h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z");
 
 // The view. `root` holds the elements, found by data-lt; `save(trackId,
-// times)` stores the times and throws when that fails; `onState` shows the
-// save state.
+// times, lyrics)` stores the times, and in the same request the lyrics when
+// their lines were edited (undefined otherwise), and throws when that fails;
+// `onState` shows the save state.
 export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm = window.confirm }) {
   const $ = (name) => root.querySelector(`[data-lt="${name}"]`);
   const audio = $("audio");
@@ -167,6 +182,9 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
   const seek = $("seek");
   let track = null;
   let times = null;
+  let lyrics = ""; // as a whole, with blank lines and headings
+  let stored = null; // {lyrics}: what the server has, null when not known
+  let editing = null; // the open text field: {place, at, form, field, problem}
   let selected = 0;
   let playing = -1;
   let history = [];
@@ -188,8 +206,10 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
         const next = unsaved;
         unsaved = null;
         try {
-          await save(next.id, next.times);
+          await save(next.id, next.times, next.lyrics === next.stored.lyrics ? undefined : next.lyrics);
+          next.stored.lyrics = next.lyrics;
         } catch (error) {
+          next.stored.lyrics = null;
           unsaved ??= next;
           onState(error.message, "error");
           return false;
@@ -203,13 +223,13 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
 
   function changed({ approved = false } = {}) {
     times.approved = approved;
-    unsaved = { id: track.id, times: structuredClone(times) };
+    unsaved = { id: track.id, times: structuredClone(times), lyrics, stored };
     flush();
     render();
   }
 
   function remember() {
-    history.push({ lines: structuredClone(times.lines), selected });
+    history.push({ lines: structuredClone(times.lines), lyrics, selected });
     if (history.length > 100) history.shift();
   }
 
@@ -219,6 +239,145 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
       // A pause or a new line right after is no failure.
       if (error.name !== "AbortError") onState("Ljudet kunde inte spelas", "error");
     });
+  }
+
+  // Opens a text field for the chosen line ("edit"), or for a new one
+  // "before" or "after" it. A new line gets the time of this moment when
+  // that is between its neighbours, to be checked, and else none.
+  function edit(place) {
+    const index = selected + (place === "after" ? 1 : 0);
+    const now = round(audio.currentTime);
+    const before = times.lines.slice(0, index).findLast(({ at }) => at !== null)?.at ?? 0;
+    const after = times.lines.slice(index).find(({ at }) => at !== null)?.at ?? Infinity;
+    editing = { place, at: now > before && now < after ? now : null, ...editForm(place) };
+    render();
+    editing.field.focus({ preventScroll: true });
+    fitField();
+    // The row, as its scroll margins keep it clear of the bars.
+    list.children[selected].scrollIntoView({ block: "nearest" });
+  }
+
+  function fitField() {
+    const { field } = editing;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight + 2}px`;
+  }
+
+  // Closes the text field and goes back to the line.
+  function closeEdit() {
+    editing = null;
+    render();
+    list.children[selected]?.querySelector(".lt-line").focus({ preventScroll: true });
+  }
+
+  // Takes in what the text field holds; false when it cannot be used. An
+  // empty field is an error only when the reader asks to save it.
+  function finishEdit({ asked = false } = {}) {
+    if (!editing) return true;
+    const { place, at, field, problem: note } = editing;
+    const text = field.value.trim();
+    if (place === "edit" ? text === line().text || (!text && !asked) : !text) {
+      closeEdit();
+      return true;
+    }
+    const texts = lyricLines(text);
+    const error = !text ? "Skriv en text, eller radera raden."
+      : !texts.length ? "Text inom [ ] är en rubrik och får ingen tid."
+      : texts.some(({ length }) => length > MAX_LINE_LENGTH) ? "Raden är för lång."
+      : times.lines.length + texts.length > MAX_LINES ? "Sångtexten har för många rader." : "";
+    if (error) {
+      note.textContent = error;
+      field.setAttribute("aria-invalid", "true");
+      field.focus();
+      return false;
+    }
+    remember();
+    lyrics = editLyrics(lyrics, selected, text, place);
+    // Several lines in the field become lines of their own, the first with
+    // the time.
+    const more = texts.slice(1).map((words) => ({ text: words, at: null, unsure: false }));
+    if (place === "edit") {
+      line().text = texts[0];
+      times.lines.splice(selected + 1, 0, ...more);
+    } else {
+      if (place === "after") selected += 1;
+      times.lines.splice(selected, 0, { text: texts[0], at, unsure: at !== null }, ...more);
+    }
+    editing = null;
+    changed();
+    closeEdit();
+    return true;
+  }
+
+  function removeLine() {
+    remember();
+    lyrics = editLyrics(lyrics, selected, null);
+    times.lines.splice(selected, 1);
+    selected = Math.min(selected, times.lines.length - 1);
+    editing = null;
+    changed();
+    closeEdit();
+  }
+
+  function editForm(place) {
+    const form = document.createElement("form");
+    form.className = "lt-edit";
+    const label = document.createElement("label");
+    label.htmlFor = "lt-edit-text";
+    label.textContent = place === "edit" ? "Ändra raden" : place === "before" ? "Ny rad före" : "Ny rad efter";
+    const field = document.createElement("textarea");
+    field.id = "lt-edit-text";
+    field.rows = 1;
+    field.value = place === "edit" ? line().text : "";
+    const problem = document.createElement("p");
+    problem.className = "hint field-problem";
+    problem.id = "lt-edit-problem";
+    problem.setAttribute("role", "alert");
+    field.setAttribute("aria-describedby", problem.id);
+    const button = (text, kind, action) => {
+      const item = document.createElement("button");
+      item.type = action ? "button" : "submit";
+      item.className = `btn ${kind}`;
+      item.textContent = text;
+      if (action) item.addEventListener("click", action);
+      return item;
+    };
+    const row = (...buttons) => {
+      const group = document.createElement("div");
+      group.className = "lt-row";
+      group.append(...buttons);
+      return group;
+    };
+    form.append(label, field, problem);
+    if (times.approved) {
+      const hint = document.createElement("p");
+      hint.className = "hint";
+      hint.textContent = "Sångtexten försvinner ur låtens scen tills du godkänner tiderna igen.";
+      form.append(hint);
+    }
+    form.append(row(button("Avbryt", "", closeEdit), button("Spara raden", "btn-primary")));
+    if (place === "edit") {
+      const remove = button("Radera", "btn-danger", removeLine);
+      remove.disabled = times.lines.length < 2;
+      // What was typed is kept when a new line is asked for.
+      const insert = (where) => () => { if (finishEdit()) edit(where); };
+      form.append(row(button("+ Rad före", "", insert("before")), button("+ Rad efter", "", insert("after")), remove));
+    }
+    form.addEventListener("submit", (event) => { event.preventDefault(); finishEdit({ asked: true }); });
+    field.addEventListener("input", () => {
+      problem.textContent = "";
+      field.removeAttribute("aria-invalid");
+      fitField();
+    });
+    form.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape") closeEdit();
+      else if (event.key === "Enter" && event.target === field && !event.shiftKey) finishEdit({ asked: true });
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    return { form, field, problem };
   }
 
   // Chooses a line and plays it from its time. The list stands still under
@@ -231,7 +390,7 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
     render();
     const row = list.children[selected];
     row?.scrollIntoView({ block: clicked ? "nearest" : "center", behavior: "auto" });
-    if (focus) row?.querySelector("button").focus({ preventScroll: true });
+    if (focus) row?.querySelector(".lt-line").focus({ preventScroll: true });
     // A line without a time is listened for from the last known one.
     play(line().at ?? times.lines.slice(0, selected).findLast(({ at }) => at !== null)?.at ?? 0);
   }
@@ -251,10 +410,12 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
     tick();
   }
 
-  function rowFor({ text, at, unsure, adjusted }, index, wrong) {
+  function rowFor(entry, index, wrong) {
+    const { text, at, unsure, adjusted } = entry;
     const li = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
+    button.className = "lt-line";
     const time = document.createElement("span");
     time.className = `lt-time${adjusted ? " is-adjusted" : ""}`;
     if (adjusted) time.title = "Justerad";
@@ -271,8 +432,16 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
       button.append(mark);
     }
     button.setAttribute("aria-current", String(index === selected));
-    button.addEventListener("click", () => select(index, { clicked: true }));
+    button.addEventListener("click", () => {
+      // The open text field is taken in first, which can move the lines.
+      if (finishEdit()) select(times.lines.indexOf(entry), { clicked: true });
+    });
     li.append(button);
+    if (editing && index === selected) {
+      button.hidden = editing.place === "edit";
+      if (editing.place === "after") li.append(editing.form);
+      else li.prepend(editing.form);
+    }
     li.classList.toggle("is-playing", index === playing);
     return li;
   }
@@ -281,15 +450,18 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
     const focused = [...list.children].findIndex((row) => row.contains(document.activeElement));
     const wrong = new Set(outOfOrder(times.lines));
     list.replaceChildren(...times.lines.map((entry, index) => rowFor(entry, index, wrong.has(index))));
-    if (focused >= 0) list.children[focused]?.querySelector("button").focus({ preventScroll: true });
+    if (focused >= 0 && !editing) list.children[focused]?.querySelector(".lt-line").focus({ preventScroll: true });
     const stale = Boolean(times.audio && times.audio !== track.audio_object_key);
     $("stale").hidden = !stale;
-    $("undo").disabled = !history.length;
-    $("approve").disabled = times.approved;
+    // With the text field open only the player's own buttons work.
+    const busy = Boolean(editing);
+    for (const name of ["edit", "set", "previous", "next"]) $(name).disabled = busy;
+    $("undo").disabled = busy || !history.length;
+    $("approve").disabled = busy || times.approved;
     $("approve").textContent = times.approved ? "✓ Godkända" : "Godkänn tiderna";
     const current = line();
     $("current").textContent = current.text;
-    $("earlier").disabled = $("later").disabled = current.at === null;
+    $("earlier").disabled = $("later").disabled = busy || current.at === null;
   }
 
   function tick() {
@@ -334,10 +506,12 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
   $("later").addEventListener("click", () => nudge(NUDGE_SECONDS));
   $("previous").addEventListener("click", () => select(selected - 1));
   $("next").addEventListener("click", () => select(selected + 1));
+  $("edit").addEventListener("click", () => edit("edit"));
   $("undo").addEventListener("click", () => {
     const last = history.pop();
     if (!last) return;
     times.lines = last.lines;
+    lyrics = last.lyrics;
     selected = last.selected;
     changed();
   });
@@ -358,7 +532,7 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
   // on the whole page, as Safari does not focus a button that is clicked.
   // The seek bar and the tabs have their own.
   document.addEventListener("keydown", (event) => {
-    if (!times || event.target.closest?.("input, textarea, select, dialog, [role=tablist], [role=menu]") || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!times || editing || event.target.closest?.("input, textarea, select, dialog, [role=tablist], [role=menu]") || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key === "ArrowLeft") skip(-STEP_SECONDS);
     else if (event.key === "ArrowRight") skip(STEP_SECONDS);
     else if (event.key === "ArrowUp") select(selected - 1);
@@ -368,8 +542,12 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
   });
 
   return {
-    open(nextTrack, lyrics) {
+    // `nextLyrics` are the track's, as they are saved.
+    open(nextTrack, nextLyrics) {
       track = nextTrack;
+      lyrics = nextLyrics;
+      stored = { lyrics };
+      editing = null;
       const earlier = track.lyric_times;
       times = { audio: earlier?.audio ?? track.audio_object_key, approved: false, lines: mergeTimes(lyrics, earlier?.lines) };
       if (earlier?.videoOffset) times.videoOffset = earlier.videoOffset;
@@ -384,6 +562,7 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
     // Draft times from a file replace the ones there are; returns how many
     // lines got one.
     importDraft(text) {
+      if (!finishEdit()) return null;
       const draft = readTimesFile(text);
       const merged = mergeTimes(times.lines.map((entry) => entry.text).join("\n"), draft);
       const count = merged.filter(({ at }) => at !== null).length;
@@ -396,14 +575,19 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
       changed();
       return { count, total: merged.length };
     },
-    save: flush,
+    // An open text field is taken in first; false when it cannot be.
+    save: async () => finishEdit() && flush(),
+    // Returns the lyrics as they are now, saved or on their way.
     close() {
-      if (!times) return;
+      if (!times) return lyrics;
+      finishEdit();
       audio.pause();
       cancelAnimationFrame(frame);
       times = null;
+      editing = null;
       audio.removeAttribute("src");
       audio.load();
+      return lyrics;
     }
   };
 }
