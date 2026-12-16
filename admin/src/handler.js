@@ -20,7 +20,7 @@ import {
 } from "./workspace.js";
 import { timesMatchLyrics } from "../public/lyric-times.js";
 
-const { LEGACY_ARTIST, playlistKey, playlistLock, lyricsLocation, writePlaylist } = await import(
+const { LEGACY_ARTIST, playlistKey, playlistLock, lyricsLocation, publishedLyricTimes, writePlaylist } = await import(
   existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
 );
 
@@ -892,6 +892,7 @@ async function updateTrack(event, trackId, user) {
   const originalArtistIds = patch.remixOf ? (await accessibleArtists(user)).map(({ id }) => id) : [];
   const client = await getPool().connect();
   let submittedAt;
+  let timesWereApproved = false;
   let unfeaturedPublished = [];
   // A derived slug (the admin UI never sends an explicit one - see
   // validateTrackUpdate) can collide with another track that happens to
@@ -910,9 +911,10 @@ async function updateTrack(event, trackId, user) {
     for (let attempt = 1; attempt <= maxSlugAttempts; attempt++) {
       try {
         await client.query("BEGIN");
-        const { rows } = await client.query("SELECT submitted_at, artist_id FROM energy_hour.track WHERE id=$1 FOR UPDATE", [trackId]);
+        const { rows } = await client.query("SELECT submitted_at, artist_id, lyric_times FROM energy_hour.track WHERE id=$1 FOR UPDATE", [trackId]);
         if (!rows.length) { await client.query("ROLLBACK"); return json(404, { error: "Track not found." }); }
         submittedAt = rows[0].submitted_at;
+        timesWereApproved = rows[0].lyric_times?.approved === true;
         // The slug is part of the track's public URL and the lyrics file's key
         // (lyrics/<slug>.txt), so once the track is live a new title keeps
         // the slug it was published with: a bookmarked or shared link still
@@ -1027,8 +1029,10 @@ async function updateTrack(event, trackId, user) {
   // shows up immediately instead of waiting for media-job's next pass
   // (which only ever looks at tracks it hasn't published yet - see
   // publishReadyTracks in media-job/src/handler.js).
-  // The lyrics' times are not part of the published entry.
-  const published = Object.keys(patch).some((key) => key !== "lyricTimes");
+  // Of the lyrics' times only approved ones are in the published entry, so
+  // each change while they are being corrected does not publish the track.
+  const published = timesWereApproved || patch.lyricTimes?.approved ||
+    Object.keys(patch).some((key) => key !== "lyricTimes");
   if (submittedAt && published) await publishTrackEntry(trackId);
   for (const id of unfeaturedPublished) await publishTrackEntry(id);
 
@@ -1224,6 +1228,7 @@ async function publishTrackEntry(trackId) {
       // Undefined drops an earlier link from the entry.
       remixOf: row.remix_of_id || undefined,
       lyrics: lyrics.url,
+      lyricTimes: publishedLyricTimes(row),
       release: {
         type: row.release_type || undefined,
         date: row.release_date || undefined,

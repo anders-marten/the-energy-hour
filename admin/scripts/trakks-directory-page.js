@@ -64,6 +64,8 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       return null;
     }
   };
+  const lyricTimes = ({ lyrics, lyricTimes: times }) => onMedia(lyrics) && Array.isArray(times) && times.length > 0 && times.length <= 500 &&
+    times.every((at, index) => Number.isFinite(at) && at >= 0 && (!index || at > times[index - 1]));
   const tracks = [];
   playlist.forEach((item, index) => {
     const id = typeof item?.id === "string" && /^[A-Za-z0-9-]{1,80}$/.test(item.id) ? item.id : null;
@@ -95,6 +97,8 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       // credits, release facts and listening links.
       story: typeof item.story === "string" ? item.story.trim().slice(0, 6000) : "",
       lyrics: onMedia(item.lyrics),
+      // When each of its lines is sung, for the song's scene.
+      ...(lyricTimes(item) ? { lyricTimes: item.lyricTimes } : {}),
       credits: typeof item.credits === "string" ? item.credits.trim().slice(0, 300) : "",
       release: releaseFacts(item.release),
       // The original of a remix, or another version of the same song, shown on

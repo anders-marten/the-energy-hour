@@ -71,3 +71,14 @@ export function lyricsLocation(track, existingUrl, mediaBase) {
   if (key && !validKey(key)) throw new Error(`Invalid lyrics key for track ${track.id}`);
   return { key, url: key ? `${mediaBase.replace(/\/$/, "")}/${key}` : "" };
 }
+
+// When each line of the lyrics is sung, in seconds, for the playlist: one
+// time per sung line of the lyrics file (no blank lines or [headings]). Only
+// approved times, and only for the audio they were made for; otherwise
+// undefined, which leaves them out of the entry.
+export function publishedLyricTimes(row) {
+  const times = row.lyric_times;
+  if (!row.lyrics || times?.approved !== true || !times.lines?.length) return undefined;
+  if (times.audio && times.audio !== row.audio_object_key) return undefined;
+  return times.lines.map(({ at }) => at);
+}
