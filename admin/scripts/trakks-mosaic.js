@@ -75,6 +75,27 @@ export function lockScreenControls(mediaSession, audio, { previous, next }) {
   audio.addEventListener("playing", register);
 }
 
+/**
+ * Gets the sound going again when the page comes back into view. Play pressed
+ * on an iPhone's lock screen a while after a pause starts the audio element
+ * but gives no sound: it says it is playing while its time stands still, until
+ * it is paused and played again. Audio that is really paused is left alone.
+ */
+export function resumeStalled(audio, page, { wait = 1000, onFail = () => {} } = {}) {
+  const meantToPlay = () => !page.hidden && !audio.paused && !audio.ended;
+  let timer = 0;
+  page.addEventListener("visibilitychange", () => {
+    clearTimeout(timer);
+    if (!meantToPlay()) return;
+    const from = audio.currentTime;
+    timer = setTimeout(() => {
+      if (!meantToPlay() || audio.currentTime !== from) return;
+      audio.pause();
+      audio.play().catch(onFail);
+    }, wait);
+  });
+}
+
 // An old ?track=<id> link to a track that now belongs to another artist
 // (scripts/moved-tracks.js) goes on to that artist's page.
 function movedLocation() {
@@ -111,6 +132,9 @@ function boot() {
   const audio = new Audio();
   audio.preload = "none";
   trackListening(audio);
+  // Tells iOS that this is a music player, in case that helps it keep the
+  // audio through pauses and phone calls. Other browsers lack the setting.
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}
 
   const player = document.getElementById("player");
   const $ = (selector) => player.querySelector(selector);
@@ -1487,6 +1511,7 @@ function boot() {
     if (!step(1)) syncState();
   });
   if ("mediaSession" in navigator) lockScreenControls(navigator.mediaSession, audio, { previous, next: () => step(1) });
+  resumeStalled(audio, document, { onFail: syncState });
 
   let frame = 0;
   new ResizeObserver(() => {

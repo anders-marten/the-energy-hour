@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isNew, weightedOrder, keepTogether, linkedGroups, pack, layout, unitsFor, MOSAIC, waveBars, controlsOnScreen } from "../../src/mosaic.js";
-import { formatTime, lockScreenControls, shareMode } from "../scripts/trakks-mosaic.js";
+import { formatTime, lockScreenControls, resumeStalled, shareMode } from "../scripts/trakks-mosaic.js";
 import { normalizeTracks, renderDirectoryPage, fetchArtistTracks, DEFAULT_ACCENT } from "../scripts/trakks-directory-page.js";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
@@ -613,4 +613,26 @@ test("the lock screen gets track buttons instead of ten-second skips, again each
   handlers.seekto({});
   assert.equal(audio.currentTime, 42, "no time, no seek");
   assert.equal("play" in handlers || "pause" in handlers, false, "play and pause are the browser's own");
+});
+
+test("coming back to the page restarts audio that stands still, and only that", async () => {
+  const visit = async ({ paused = false, ended = false, hidden = false, moves = false }) => {
+    const calls = [];
+    const audio = {
+      paused, ended, currentTime: 12,
+      pause() { calls.push("pause"); this.paused = true; },
+      play() { calls.push("play"); this.paused = false; return Promise.resolve(); }
+    };
+    const page = Object.assign(new EventTarget(), { hidden });
+    resumeStalled(audio, page, { wait: 5 });
+    page.dispatchEvent(new Event("visibilitychange"));
+    if (moves) audio.currentTime = 12.4;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    return calls;
+  };
+  assert.deepEqual(await visit({}), ["pause", "play"], "says it plays but stands still");
+  assert.deepEqual(await visit({ moves: true }), [], "really playing");
+  assert.deepEqual(await visit({ paused: true }), [], "paused by the listener");
+  assert.deepEqual(await visit({ ended: true }), [], "played to the end");
+  assert.deepEqual(await visit({ hidden: true }), [], "still out of view");
 });
