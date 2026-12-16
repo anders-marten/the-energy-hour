@@ -318,20 +318,22 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, t
     history.pushState({ ...history.state, scene: true }, "");
     if (motion.matches) return;
     scene.animate([{ clipPath: sliver(x, y, 60, 96) }, { clipPath: whole() }], { duration: 620, easing: "cubic-bezier(.6,0,.15,1)" });
-    boxes.forEach((box, k) => {
-      const shard = document.createElement("div");
-      shard.className = "scene-burst";
+    const burst = document.createElement("div");
+    burst.className = "scene-burst";
+    document.body.append(burst);
+    const flights = boxes.map((box, k) => {
+      const shard = document.createElement("i");
       const [left, top] = center(box);
       shard.style.cssText = `left:${left - 10}px;top:${top - 16}px;--c:${SHARD_COLOURS[k]}`;
-      document.body.append(shard);
+      burst.append(shard);
       const way = Math.atan2(top - y, left - x);
       const size = box.width / 30;
       const turned = pieces[k].r;
-      const gone = () => shard.remove();
-      shard.animate([{ transform: `rotate(${turned}deg) scale(${size})`, opacity: 1 },
+      return shard.animate([{ transform: `rotate(${turned}deg) scale(${size})`, opacity: 1 },
         { transform: `translate(${Math.cos(way) * innerWidth * 0.5}px,${Math.sin(way) * innerHeight * 0.45}px) rotate(${turned + 30}deg) scale(${size * 5})`, opacity: 0 }],
-      { duration: 640, easing: "cubic-bezier(.5,0,.3,1)" }).finished.then(gone, gone);
+      { duration: 640, easing: "cubic-bezier(.5,0,.3,1)" }).finished;
     });
+    Promise.allSettled(flights).then(() => burst.remove());
   }
 
   function leave(fromHistory = false) {
