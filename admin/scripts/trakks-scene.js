@@ -5,7 +5,7 @@
 // the middle of the page, with a way in and a way out, and after two seconds
 // the scene opens: the cover in motion over the whole screen, with the lyrics
 // line by line as they are sung, and the song's story told a phrase at a time
-// where nobody sings. The music goes on when the scene closes.
+// where nobody sings. Closing the scene pauses the music.
 //
 // Inlined into the page together with trakks-mosaic.js, which starts it (see
 // trakks-directory-page.js), so the top-level names here must not collide
@@ -399,6 +399,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
     if (at !== "scene" || leaving) return;
     leaving = true;
     at = "corner";
+    audio.pause();
     clearTimeout(idleTimer);
     scene.classList.remove("idle", "controls");
     assistant.classList.remove("quiet");
