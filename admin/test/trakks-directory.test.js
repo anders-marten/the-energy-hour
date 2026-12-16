@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isNew, weightedOrder, pack, layout, unitsFor, MOSAIC, waveBars, controlsOnScreen } from "../../src/mosaic.js";
+import { isNew, weightedOrder, keepTogether, linkedGroups, pack, layout, unitsFor, MOSAIC, waveBars, controlsOnScreen } from "../../src/mosaic.js";
 import { formatTime, shareMode } from "../scripts/trakks-mosaic.js";
 import { normalizeTracks, renderDirectoryPage, fetchArtistTracks, DEFAULT_ACCENT } from "../scripts/trakks-directory-page.js";
 
@@ -98,6 +98,65 @@ test("an open track unfolds in place and is the only big tile", () => {
   }
   // An unknown open id packs as if nothing were open.
   assert.deepEqual(pack(tracks, 6, NOW, "missing"), pack(tracks, 6, NOW));
+});
+
+test("linked tracks follow the first of them in the order", () => {
+  const tracks = makeTracks(8, 0);
+  tracks[1].remixOf = "t6";
+  tracks[4].remixOf = "t1";
+  tracks[3].remixOf = "elsewhere";
+  assert.deepEqual(keepTogether(tracks).map(({ id }) => id), ["t0", "t1", "t4", "t6", "t2", "t3", "t5", "t7"]);
+  // Two tracks linked to one that is not here belong together; a single one
+  // is in no group, and tracks may point at each other.
+  tracks[7].remixOf = "elsewhere";
+  tracks[6].remixOf = "t1";
+  const groups = linkedGroups(tracks);
+  assert.equal(groups.get("t3"), groups.get("t7"));
+  assert.equal(groups.has("t0"), false);
+  assert.equal(new Set(["t1", "t4", "t6"].map((id) => groups.get(id))).size, 1);
+});
+
+test("a group of linked tracks stays in one band, or around the open cover on a phone", () => {
+  const tracks = makeTracks(30, 0);
+  for (const [from, to] of [[3, 20], [8, 9], [21, 9], [14, 28]]) tracks[from].remixOf = `t${to}`;
+  const order = keepTogether(tracks);
+  const groups = linkedGroups(order);
+  for (const units of [2, 4, 6, 8]) {
+    for (const openId of order.map(({ id }) => id)) {
+      const bands = pack(order, units, NOW, openId);
+      const where = `units ${units}, open ${openId}`;
+      assert.equal(new Set(bands.flatMap((band) => band.cols.flatMap((col) => col.tiles.map(({ track }) => track.id)))).size, 30, where);
+      const bandOf = (id) => bands.findIndex((band) => band.cols.some((col) => col.tiles.some(({ track }) => track.id === id)));
+      for (const key of new Set(groups.values())) {
+        const ids = order.map(({ id }) => id).filter((id) => groups.get(id) === key);
+        if (units === 2 && ids.includes(openId)) {
+          // The open cover fills the width; the others are right below it.
+          for (const id of ids) assert.equal(bandOf(id), bandOf(openId) + (id === openId ? 0 : 1), where);
+        } else assert.equal(new Set(ids.map(bandOf)).size, 1, `${where}: ${ids}`);
+      }
+      // No empty place above the open cover.
+      for (const band of bands.slice(0, bandOf(openId))) {
+        assert.equal(band.used, units, where);
+        assert.ok(band.cols.every((col) => col.tiles.length === 2 || col.tiles[0].span === "full"), where);
+      }
+    }
+  }
+});
+
+test("the last covers lie side by side and the mosaic ends under them", () => {
+  const spans = (count, units, openId) => pack(makeTracks(count, 0), units, NOW, openId).at(-1).cols.map((col) => col.tiles.map((tile) => tile.span));
+  // Seven tracks on a phone: the open one, four, and two in the last row.
+  assert.deepEqual(spans(7, 2, "t0"), [["top"], ["top"]]);
+  assert.deepEqual(spans(4, 6), [["top"], ["top"], ["top"], ["top"]]);
+  assert.deepEqual(spans(5, 4), [["top", "bottom"], ["top"], ["top"], ["top"]]);
+  // Next to the open cover they fill its height.
+  assert.deepEqual(spans(3, 6, "t0"), [["full"], ["top", "bottom"]]);
+
+  const { height, tiles } = layout(pack(makeTracks(7, 0), 2, NOW, "t0"), 375, 2, { openHeight: 0.75 });
+  const [left, right] = tiles.slice(-2).map(({ box }) => box);
+  assert.ok(right.x > left.x + left.w * 0.8);
+  // Both end on the same straight line, the mosaic's lower edge.
+  for (const box of [left, right]) assert.ok(Math.abs(box.y + box.h - height) < 1);
 });
 
 test("a cover without a partner keeps its size, and the last track unfolds at full size", () => {

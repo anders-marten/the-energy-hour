@@ -40,6 +40,37 @@ export function weightedOrder(tracks, now, random = Math.random) {
     .map((entry) => entry.track);
 }
 
+/** The tracks that belong together: a song with its remixes and other versions
+ *  (remixOf, see the playlist schema), directly or through one another.
+ *  Returns track id -> group key, for groups of at least two of `tracks`. */
+export function linkedGroups(tracks) {
+  const parent = new Map();
+  const root = (id) => {
+    while (parent.has(id)) id = parent.get(id);
+    return id;
+  };
+  for (const { id, remixOf } of tracks) {
+    if (remixOf && root(id) !== root(remixOf)) parent.set(root(id), root(remixOf));
+  }
+  const size = new Map();
+  for (const { id } of tracks) size.set(root(id), (size.get(root(id)) || 0) + 1);
+  return new Map(tracks.filter(({ id }) => size.get(root(id)) > 1).map(({ id }) => [id, root(id)]));
+}
+
+/** The same order with linked tracks next to each other, where the first of
+ *  them was: a new remix brings its original along. */
+export function keepTogether(order) {
+  const groups = linkedGroups(order);
+  const taken = new Set();
+  return order.flatMap((track) => {
+    const key = groups.get(track.id);
+    if (key === undefined) return [track];
+    if (taken.has(key)) return [];
+    taken.add(key);
+    return order.filter(({ id }) => groups.get(id) === key);
+  });
+}
+
 export function unitsFor(width) {
   if (width < 600) return 2;
   if (width < 1000) return 4;
@@ -58,9 +89,44 @@ function bigCap(units, bandIndex) {
  * it keeps its place in the order: when its band has a single unit left, that
  * column is filled with the following tracks first. Without it, new tracks
  * get the big tiles.
+ *
+ * Linked tracks (see keepTogether) share a column, or columns next to each
+ * other in one band: covers that belong to no group fill the places where a
+ * group would be split, as long as there are any left.
  */
 export function pack(order, units, now, openId = null) {
   const list = order.slice();
+  const groups = linkedGroups(order);
+  const loose = (track) => !groups.has(track.id);
+  const related = (a, b) => !loose(a) && groups.get(a.id) === groups.get(b.id);
+  const begun = new Set();
+  // On a phone the open cover is scrolled to the top of the screen, so the
+  // rest of its group comes after it, right below.
+  const openTrack = list.find((track) => track.id === openId);
+  if (openTrack && units === 2 && !loose(openTrack)) {
+    list.splice(list.indexOf(openTrack), 1);
+    list.splice(list.findIndex((track) => related(track, openTrack)), 0, openTrack);
+  }
+  // When the group that is next in turn needs more columns than the band has
+  // left, two loose covers go first. With too few of those left, the group
+  // starts the band instead and the covers already in it come after.
+  const spareGroup = (columnsLeft, cols) => {
+    const next = list[0];
+    if (loose(next) || begun.has(groups.get(next.id))) return;
+    const members = list.filter((track) => related(track, next));
+    const holdsOpen = members.some((track) => track.id === openId);
+    const columns = holdsOpen ? 2 + Math.ceil((members.length - 1) / 2) : Math.ceil(members.length / 2);
+    if (columns <= columnsLeft || columns > units) return;
+    const fill = list.filter((track) => loose(track) && track.id !== openId).slice(0, 2);
+    if (fill.length === 2) {
+      list.unshift(...fill.map((track) => list.splice(list.indexOf(track), 1)[0]));
+      return;
+    }
+    const placed = cols.flatMap((col) => col.tiles.map(({ track }) => track));
+    if (!placed.every((track) => loose(track) && track.id !== openId)) return;
+    list.splice(members.length, 0, ...placed);
+    cols.length = 0;
+  };
   const opened = openId !== null && list.some((track) => track.id === openId);
   const wantsBig = (track) => opened ? track.id === openId : isNew(track, now);
   const bands = [];
@@ -78,6 +144,11 @@ export function pack(order, units, now, openId = null) {
     let used = 0;
     let bigs = 0;
     while (used < units && list.length) {
+      if (used > 0) {
+        spareGroup(units - used, cols);
+        if (!cols.length) used = bigs = 0;
+      }
+      begun.add(groups.get(list[0].id));
       if (wantsBig(list[0]) && units - used >= 2 && bigs < cap) {
         cols.push({ w: 2, tiles: [{ track: list.shift(), span: "full", big: true, open: opened }] });
         used += 2;
@@ -86,7 +157,8 @@ export function pack(order, units, now, openId = null) {
       }
       // An open track that does not fit here waits for the next band.
       const takeSmall = () => {
-        const index = list.findIndex((track) => !(opened && track.id === openId));
+        let index = list.findIndex((track) => track.id !== openId && loose(track));
+        if (index < 0) index = list.findIndex((track) => track.id !== openId);
         return index >= 0 ? list.splice(index, 1)[0] : null;
       };
       const track = opened && list[0].id === openId ? takeSmall() : list.shift();
@@ -111,8 +183,11 @@ export function pack(order, units, now, openId = null) {
         used += 1;
         continue;
       }
-      // Pair with the next track that would not get a big tile of its own.
-      let partnerIndex = list.findIndex((other) => !wantsBig(other));
+      // Pair with a linked track, else with the next one that is in no group,
+      // and that would not get a big tile of its own.
+      let partnerIndex = list.findIndex((other) => related(other, track) && !wantsBig(other));
+      if (partnerIndex < 0) partnerIndex = list.findIndex((other) => loose(other) && !wantsBig(other));
+      if (partnerIndex < 0) partnerIndex = list.findIndex((other) => !wantsBig(other));
       if (partnerIndex < 0) partnerIndex = opened ? -1 : (list.length ? 0 : -1);
       const partner = partnerIndex >= 0 ? list.splice(partnerIndex, 1)[0] : null;
       if (!partner && opened && list.length === 1 && list[0].id === openId) {
@@ -138,6 +213,20 @@ export function pack(order, units, now, openId = null) {
     last.used += col.w;
   }
   if (rest.length) bands.push({ cols: rest, used: rest.reduce((sum, col) => sum + col.w, 0) });
+  // The last covers lie side by side: only as many columns as it takes get a
+  // second cover, instead of the first ones filling up and the rest of the
+  // width staying empty. Next to a big tile they keep filling its height.
+  const end = bands.at(-1);
+  const ending = end ? end.cols.flatMap((col) => col.tiles) : [];
+  if (ending.length && !ending.some((tile) => tile.big || tile.open)) {
+    const doubles = Math.max(0, ending.length - units);
+    end.cols = [];
+    while (ending.length) {
+      const pair = ending.splice(0, end.cols.length < doubles ? 2 : 1);
+      end.cols.push({ w: 1, tiles: pair.map(({ track }, index) => ({ track, span: index ? "bottom" : "top" })) });
+    }
+    end.used = end.cols.length;
+  }
   return bands;
 }
 
@@ -153,7 +242,9 @@ export function layout(bands, width, units, { openHeight = 1 } = {}) {
   const H = 2 * h;
   const lean = Math.tan(rad(MOSAIC.verticalDegrees));
   const amp = Math.tan(rad(MOSAIC.horizontalDegrees)) * unit / 2;
-  const lastSeam = bands.length * 2;
+  // A last band with only its upper row ends there.
+  const halfBand = Boolean(bands.length) && bands.at(-1).cols.every((col) => col.tiles.every((tile) => tile.span === "top"));
+  const lastSeam = bands.length * 2 - (halfBand ? 1 : 0);
   // Where each row seam lies: bands are 2h tall, except a lone open tile's.
   const rows = [0];
   for (const band of bands) {
