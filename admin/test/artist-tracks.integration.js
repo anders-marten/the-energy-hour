@@ -341,6 +341,10 @@ test("database sign-in and workspace memberships scope the entire track workflow
       assert.equal((await saved()).approved, true);
       await request("PATCH", path, { ...own, body: { lyrics: "Ett\nTre" } });
       assert.deepEqual(await saved(), { ...times, approved: false });
+      // A line edited among the times: both are saved at once.
+      const edited = { ...times, approved: false, lines: [line("Ett", 1), line("Ny", null), line("Tre", 2)] };
+      const both = await request("PATCH", path, { ...own, body: { lyrics: "Ett\nNy\nTre", lyricTimes: edited } });
+      assert.deepEqual([both.track.lyrics, both.track.lyric_times], ["Ett\nNy\nTre", edited]);
       await request("PATCH", path, { ...own, body: { lyrics: "", lyricTimes: null } });
       assert.equal(await saved(), null);
     });

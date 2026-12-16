@@ -316,14 +316,20 @@
     .lt-head .save-state { flex: 1; min-width: 0; text-align: right; }
     .lt-head .btn, .lt-intro .btn, .lt-player .btn { min-height: 44px; }
     .lt-lines { margin: 12px 0; padding: 0; list-style: none; }
-    .lt-lines button { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 10px; align-items: center; position: relative; width: 100%; min-height: 44px; padding: 8px 10px 8px 26px; border: 0; border-radius: 8px; background: none; color: var(--text); text-align: left; }
+    .lt-line { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 10px; align-items: center; position: relative; width: 100%; min-height: 44px; padding: 8px 10px 8px 26px; border: 0; border-radius: 8px; background: none; color: var(--text); text-align: left; }
     /* Clear of the sticky head and the player. */
     .lt-lines li { scroll-margin: 76px 0 240px; }
-    .lt-lines button:hover { background: #1f1c24; }
-    .lt-lines .is-playing button { background: #2b2430; }
+    .lt-line:hover { background: #1f1c24; }
+    .lt-lines .is-playing .lt-line { background: #2b2430; }
     .lt-lines .is-playing .lt-text { font-weight: 600; }
     /* A red arrow at the chosen line, the one the buttons below work on. */
-    .lt-lines button[aria-current="true"]::before { content: ""; position: absolute; left: 4px; top: 50%; width: 14px; height: 18px; margin-top: -9px; background: #ff4b4b; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+    .lt-line[aria-current="true"]::before { content: ""; position: absolute; left: 4px; top: 50%; width: 14px; height: 18px; margin-top: -9px; background: #ff4b4b; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+    .lt-line[hidden] { display: none; }
+    .lt-edit { display: grid; gap: 8px; margin: 6px 0; padding: 12px; border: 1px solid var(--line-strong); border-radius: 8px; }
+    .lt-edit label, .lt-edit textarea, .lt-edit .hint { margin: 0; }
+    .lt-edit textarea { min-height: 44px; overflow: hidden; resize: none; }
+    .lt-edit .field-problem:empty { display: none; }
+    .lt-edit .btn { min-height: 44px; }
     .lt-text { overflow-wrap: anywhere; }
     .lt-time { color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
     .lt-time.is-adjusted { color: var(--accent); font-weight: 600; }
@@ -662,7 +668,7 @@
               <button id="lt-file-button" class="btn" type="button">Läs in tider från fil…</button>
               <input id="lt-file" type="file" accept=".json,application/json" hidden>
             </div>
-            <p class="hint">Välj en rad för att höra den, eller stega med pil upp och ner. Knapparna gäller raden med röd pil. Allt sparas direkt. Godkänn tiderna när du är klar.</p>
+            <p class="hint">Välj en rad för att höra den, eller stega med pil upp och ner. Knapparna gäller raden med röd pil. Med Ändra skriver du om raden, lägger till en ny eller raderar den. Allt sparas direkt. Godkänn tiderna när du är klar.</p>
             <div class="lt-head">
               <button id="lt-close" class="btn" type="button">← Sångtext</button>
               <span class="save-state" id="lt-state" aria-live="polite"></span>
@@ -675,6 +681,7 @@
               <div class="lt-row">
                 <button class="btn" type="button" data-lt="earlier" aria-label="Raden 0,1 sekunder tidigare">−0,1 s</button>
                 <button class="btn" type="button" data-lt="later" aria-label="Raden 0,1 sekunder senare">+0,1 s</button>
+                <button class="btn" type="button" data-lt="edit" aria-label="Ändra raden, lägg till en rad eller radera">Ändra</button>
                 <button class="btn" type="button" data-lt="undo">Ångra</button>
               </div>
               <button class="btn btn-primary" type="button" data-lt="set"><span>Raden börjar nu</span><span class="lt-current" data-lt="current"></span></button>
@@ -2801,12 +2808,14 @@
       setGlobalState(text, kind);
     }
 
-    async function saveLyricTimes(trackId, times) {
+    // `lyrics` only when their lines were edited among the times.
+    async function saveLyricTimes(trackId, times, lyrics) {
       await api(`/api/tracks/${encodeURIComponent(trackId)}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lyricTimes: times })
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lyrics, lyricTimes: times })
       });
       if (currentTrack?.id !== trackId) return;
       currentTrack.lyric_times = times;
+      if (lyrics !== undefined) currentTrack.lyrics = lyrics;
       renderLyricTimesStatus();
     }
 
@@ -2817,6 +2826,9 @@
         root: $("#lyric-times"), save: saveLyricTimes, onState: setLyricTimesState, mediaUrl
       });
       await lyricTimes.save();
+      // The lines are edited from here on, so the text has to be saved.
+      const sameLyrics = (currentTrack.lyrics || "").replace(/\r\n?/g, "\n") === lyricsInput.value;
+      if (!sameLyrics && !await autosaveField("lyrics", lyricsInput.value)) return;
       if (currentTrackId !== trackId || $("#panel-lyrics").hidden) return;
       if (!lyricTimesModule.lyricLines(lyricsInput.value).length) return setMessage("Sångtexten har inga rader att tidsätta.", true);
       setMessage("");
@@ -2829,7 +2841,7 @@
 
     function closeLyricTimes() {
       if ($("#lyric-times").hidden) return;
-      lyricTimes.close();
+      lyricsInput.value = lyricTimes.close();
       $("#lyric-times").hidden = true;
       $("#lyrics-fields").hidden = false;
       fitLyrics();
