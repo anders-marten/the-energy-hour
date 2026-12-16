@@ -26,15 +26,13 @@ const { LEGACY_ARTIST, playlistKey, playlistLock, lyricsLocation, writePlaylist 
 const adminHtml = readFileSync(new URL("../public/admin.html", import.meta.url), "utf8");
 
 // What makes the admin installable as a web app (iPhone home screen,
-// Chrome's "Install"): the manifest and the admin's own icons (the app's
-// heart with the colours swapped). Public like admin.html itself, and
-// read once like it.
+// Chrome's "Install"): the manifest and the Trakks icons. The old
+// icon addresses answer with the new images, for apps installed before the
+// change. Public like admin.html itself, and read once like it.
 const STATIC_FILES = new Map([
   ["/manifest.webmanifest", { type: "application/manifest+json", file: "manifest.webmanifest" }],
-  ["/icons/icon-32.png", { type: "image/png", file: "icons/icon-32.png" }],
-  ["/icons/icon-180.png", { type: "image/png", file: "icons/icon-180.png" }],
-  ["/icons/icon-192.png", { type: "image/png", file: "icons/icon-192.png" }],
-  ["/icons/icon-512.png", { type: "image/png", file: "icons/icon-512.png" }]
+  ...[32, 180, 192, 512].flatMap((size) => [`/icons/trakks-${size}.png`, `/icons/icon-${size}.png`]
+    .map((path) => [path, { type: "image/png", file: `icons/trakks-${size}.png` }]))
 ].map(([path, entry]) => [path, { ...entry, bytes: readFileSync(new URL(`../public/${entry.file}`, import.meta.url)) }]));
 
 function required(name) {

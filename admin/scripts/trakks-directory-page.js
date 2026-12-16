@@ -181,9 +181,9 @@ export function renderSiteFiles(artists, today = new Date().toISOString().slice(
     id: "/", start_url: "/", scope: "/", display: "standalone",
     background_color: "#000000", theme_color: "#000000",
     icons: [
-      { src: "/icon-snitt-t-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-      { src: "/icon-snitt-t-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-      { src: "/icon-snitt-t-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }
+      { src: "/trakks-icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/trakks-icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/trakks-icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }
     ]
   };
   const robots = ["User-agent: *", "Allow: /", "", `Sitemap: ${SITE}sitemap.xml`,
@@ -221,10 +221,12 @@ ${urls.map((url) => `  <url><loc>${escape(url)}</loc><lastmod>${today}</lastmod>
 
 /** Static files copied next to the homepage (see admin/trakks-home). */
 // The icons have names of their own: phones keep a home screen icon by its
-// address, so a new icon needs a new one. The old names are still published
-// with the new image for devices that ask for /apple-touch-icon.png directly.
-export const HOME_ICONS = ["favicon-snitt-t-32.png", "apple-touch-icon-snitt-t.png", "icon-snitt-t-192.png", "icon-snitt-t-512.png",
-  "icon-snitt-t-maskable-512.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
+// address, so a new icon needs a new one. The generic names carry the same
+// image for devices that ask for /apple-touch-icon.png directly, and the
+// snitt-t names stay for apps installed with the previous icon.
+export const HOME_ICONS = ["trakks-favicon-32.png", "trakks-apple-touch-icon.png", "trakks-icon-192.png", "trakks-icon-512.png",
+  "trakks-icon-maskable-512.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png",
+  "favicon-snitt-t-32.png", "apple-touch-icon-snitt-t.png", "icon-snitt-t-192.png", "icon-snitt-t-512.png", "icon-snitt-t-maskable-512.png"];
 export const HOME_ASSETS = [...HOME_ICONS, "og-image.jpg"];
 
 /** Self-hosted fonts (src/fonts), copied next to the homepage. */
@@ -363,10 +365,11 @@ export function artistSchema(artist) {
 const HOME_TITLE = "Trakks – upptäck artisterna och spela deras musik";
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const latestDate = (artist) => (artist.tracks || []).reduce((latest, track) => (track.date || "") > latest ? track.date : latest, "");
-const WORDMARK = '<span>Trakks</span><span aria-hidden="true">Trakks</span>';
+// The same drawing as in index.html.
+const WORDMARK = '<svg role="img" aria-label="Trakks" viewBox="0 0 598 190"><g transform="translate(-90 -98)"><path fill="#080808" d="M93 273L110 161Q112 144 129 143L670 101Q687 100 684 117L666 234Q664 248 650 249L106 284Q91 285 93 273Z"/><g fill="#FF9D16" fill-rule="evenodd"><path d="M126 211L135 181L161 179L173 155Q174 153 177 153L206 151L198 176L232 174L223 204L189 207L184 225Q180 241 216 225L210 251C170 275 137 261 149 224L154 209Z"/><path d="M218 255L245 174L275 172L270 188Q285 168 305 169L292 201Q262 199 255 231L248 253Z"/><path d="M307 177C353 156 402 159 388 201L373 246L342 248L345 239C319 263 273 252 288 221Q296 199 358 195Q363 176 299 202ZM352 210Q314 210 318 225Q334 235 352 210Z"/><path d="M376 246L411 139Q412 136 415 136L444 134L425 192L459 159L494 157L451 201L469 241L435 243L416 211L406 244Z"/><path d="M472 240L507 133Q508 130 511 130L540 128L521 186L555 153L590 151L547 195L565 235L531 237L512 205L502 238Z"/><path d="M565 226L582 206Q596 218 616 213Q625 207 603 203C546 191 607 128 656 157L639 177Q625 169 612 173Q604 179 628 183C682 197 615 257 565 226Z"/></g></g></svg>';
 
 /** Trakks' own icons; an artist's domain passes its own (see scripts/generate-site-files.js). */
-export const TRAKKS_ICONS = { icon32: "/favicon-snitt-t-32.png", icon192: "/icon-snitt-t-192.png", apple: "/apple-touch-icon-snitt-t.png" };
+export const TRAKKS_ICONS = { icon32: "/trakks-favicon-32.png", icon192: "/trakks-icon-192.png", apple: "/trakks-apple-touch-icon.png" };
 
 // The words the page itself writes: Swedish on trakks.org, English on an
 // artist's own domain. (The script's texts, such as the story sheet, stay
@@ -528,12 +531,9 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
       --display: "Bricolage Grotesque", "Inter", system-ui, sans-serif;
       font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; background: #000; color: var(--ink); }
     ${fontFaces}
-    /* The wordmark: "Trakks" cut along a slanted line, like the covers in the
-       mosaic, with the lower half shifted and in amber. The second copy is
-       hidden from screen readers. */
-    .wordmark { position: relative; display: inline-block; margin: 0; font: 800 1.75rem/1 var(--display); font-variation-settings: "opsz" 96; letter-spacing: -.05em; color: var(--ink); }
-    .wordmark > span { display: block; clip-path: polygon(-5% -20%, 105% -20%, 105% 44%, -5% 56%); }
-    .wordmark > span + span { position: absolute; inset: 0; clip-path: polygon(-5% 60%, 105% 48%, 105% 120%, -5% 120%); transform: translate(.04em, .03em); color: #ffa733; }
+    /* The wordmark: "trakks" in amber on a slanted black plate. */
+    .wordmark { display: block; margin: 0; line-height: 0; }
+    .wordmark svg { display: block; width: auto; height: 40px; }
     /* No scroll anchoring: when a tile unfolds the others move, and the
        browser would otherwise shift the page to follow one of them. */
     html { overflow-anchor: none; }
@@ -548,7 +548,6 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
       min-height: 54px; padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left));
       border-bottom: 1px solid rgb(255 255 255 / 14%); border-radius: var(--bar-radius); cursor: pointer; touch-action: none; user-select: none;
       background: var(--bar-bg); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-    .bar .wordmark, .drawer-foot .wordmark { font-size: 1.85rem; }
     /* The wordmark leads home, as logos do: the homepage goes back to its
        start, an artist's page to all artists. A pull from it still opens
        the drawer. */

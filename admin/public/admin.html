@@ -11,8 +11,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Trakks Admin">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <link rel="icon" href="/icons/icon-32.png" sizes="32x32" type="image/png">
-  <link rel="apple-touch-icon" href="/icons/icon-180.png" sizes="180x180">
+  <link rel="icon" href="/icons/trakks-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/trakks-180.png" sizes="180x180">
   <link rel="manifest" href="/manifest.webmanifest">
   <style>
     :root {
@@ -37,7 +37,8 @@
        the library and editor heads stick right under it. */
     :root { --topbar-h: 52px; }
     .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; height: var(--topbar-h); margin: -16px -16px 10px; padding: 0 16px; background: rgb(17 16 20 / 55%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-    .topbar h1 { flex: none; white-space: nowrap; }
+    .topbar h1 { flex: none; line-height: 0; }
+    .topbar h1 svg { display: block; }
     /* Workspace, then artist: the header's two levels, left to right. */
     .crumbs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
     .crumbs::before { content: ""; flex: none; width: 1px; height: 24px; background: var(--line-strong); }
@@ -273,13 +274,13 @@
       .job-row .row-actions { justify-content: flex-start; }
       .job-events li { grid-template-columns: minmax(0, 1fr); gap: 0; }
     }
-    /* A phone: the wordmark, Jobb and Logga ut on the first row; the
+    /* A phone: the Trakks symbol, Jobb and Logga ut on the first row; the
        workspace and the artist on a row of their own below. The menu of
        workspaces opens as a sheet from the bottom. */
     @media (max-width: 480px) {
       :root { --topbar-h: 112px; }
       .topbar { flex-wrap: wrap; gap: 4px 6px; height: auto; min-height: var(--topbar-h); padding-block: 4px 8px; }
-      .topbar h1 { flex: 1; }
+      #jobs-button { margin-left: auto; }
       .crumbs { order: 10; flex: 1 0 100%; gap: 6px; }
       .crumbs::before { display: none; }
       /* Each takes the room its name needs; long names shrink with an ellipsis. */
@@ -370,8 +371,8 @@
 </head>
 <body>
   <div class="topbar">
+    <h1><svg role="img" aria-label="Trakks" width="36" height="36" viewBox="0 0 138 138"><path fill="#FF9D16" d="M0 16L124 0L138 120L15 136Z"/><path fill="#080808" transform="translate(-110 -144)" d="M126 211L135 181L161 179L173 155Q174 153 177 153L206 151L198 176L232 174L223 204L189 207L184 225Q180 241 216 225L210 251C170 275 137 261 149 224L154 209Z"/></svg></h1>
     <button id="back-to-library" class="btn" type="button" hidden>← Låtar</button>
-    <h1>Trakks</h1>
     <div class="crumbs" id="crumbs" hidden>
       <div class="ws" id="workspace-switcher">
         <button id="workspace-button" class="ws-button" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="workspace-menu" hidden>

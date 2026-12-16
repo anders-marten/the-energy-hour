@@ -1,4 +1,4 @@
-/* Trakks type: Bricolage Grotesque for the wordmark and headings, Inter for
+/* Trakks type: Bricolage Grotesque for headings, Inter for
    text, both self-hosted (see src/fonts/README.md). */
 @font-face { font-family:"Bricolage Grotesque"; font-style:normal; font-weight:600 800; font-display:swap; src:url("./fonts/bricolage-grotesque-latin.woff2") format("woff2"); unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family:"Bricolage Grotesque"; font-style:normal; font-weight:600 800; font-display:swap; src:url("./fonts/bricolage-grotesque-latin-ext.woff2") format("woff2"); unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
@@ -393,13 +393,11 @@ body { min-height: 100vh; min-height: 100dvh; -webkit-text-size-adjust:100%; }
    The rows stay in the HTML for search engines. */
 #teh-design.has-mosaic { background:#000; overflow-anchor:none; }
 #teh-design.has-mosaic:has(#teh-tracks) > header { position:sticky; top:0; z-index:20; display:flex; min-height:54px; padding:env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); border:0; background:rgb(0 0 0 / 72%); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); }
-#teh-design .trakks-crumbs { display:flex; align-items:baseline; gap:8px; min-width:0; }
+#teh-design .trakks-crumbs { display:flex; align-items:center; gap:8px; min-width:0; }
 #teh-design .trakks-home { text-decoration:none; }
-/* The wordmark: "Trakks" cut along a slanted line like the mosaic's covers,
-   the lower half shifted and in amber (the copy is hidden from screen readers). */
-#teh-design .wordmark { position:relative; display:inline-block; font:800 29px/1 var(--display); font-variation-settings:"opsz" 96; letter-spacing:-.05em; color:#f8f5ef; }
-#teh-design .wordmark > span { display:block; clip-path:polygon(-5% -20%, 105% -20%, 105% 44%, -5% 56%); }
-#teh-design .wordmark > span + span { position:absolute; inset:0; clip-path:polygon(-5% 60%, 105% 48%, 105% 120%, -5% 120%); transform:translate(.04em, .03em); color:#ffa733; }
+/* The wordmark: "trakks" in amber on a slanted black plate. */
+#teh-design .wordmark { display:block; flex:0 0 auto; line-height:0; }
+#teh-design .wordmark svg { display:block; width:auto; height:40px; }
 #teh-design .trakks-artist { overflow:hidden; color:#bdb6c4; font-size:13px; white-space:nowrap; text-overflow:ellipsis; }
 #teh-design .trakks-artist:not(:empty)::before { content:"/ "; }
 #teh-design .trakks-all { flex:0 0 auto; color:#bdb6c4; font-size:13px; text-decoration:none; }

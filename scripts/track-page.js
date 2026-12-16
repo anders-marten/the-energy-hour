@@ -16,6 +16,11 @@ const {
   isoDuration
 } = require("./site-content");
 
+// An artist's own domain has its own icon; pages on trakks.org use Trakks'.
+const FAVICON = SITE_BASE_PATH === "/"
+  ? '<link rel="icon" href="/images/favicon.ico" sizes="any">'
+  : '<link rel="icon" href="/trakks-favicon-32.png" sizes="32x32" type="image/png">';
+
 // The artist's accent colour, validated so it is safe inside CSS and JS.
 const hexColour = (value, fallback) => (/^#[0-9a-f]{6}$/i.test(value || "") ? value : fallback);
 const ACCENT = hexColour(ARTIST.accentColor, "#f8f5ef");
@@ -386,7 +391,7 @@ trackListening(document.querySelector(".player audio"));
   <title>${t}</title>
   <meta name="description" content="${d}">
   <link rel="canonical" href="${url}">
-  ${alternates ? `${alternates}\n  ` : ""}  <link rel="icon" href="${SITE_BASE_PATH}images/favicon.ico" sizes="any">
+  ${alternates ? `${alternates}\n  ` : ""}  ${FAVICON}
   <meta property="og:site_name" content="${escapeHtml(ARTIST_NAME)}">
   <meta property="og:type" content="music.song">
   <meta property="og:title" content="${t}">
