@@ -310,6 +310,26 @@ test("database sign-in and workspace memberships scope the entire track workflow
     await request("PATCH", path, { ...own, body: { title: "Annat", slug: "annat-" + artistId }, status: 409 });
     await request("PATCH", path, { ...own, body: { title: slug } });
 
+    await t.test("the lyrics' times are saved with the track, and approved for its lyrics only", async () => {
+      const line = (text, at) => ({ text, at, unsure: false });
+      const saved = async () => (await request("GET", "/api/tracks", own)).tracks.find(({ id }) => id === trackId).lyric_times;
+      await request("PATCH", path, { ...own, body: { lyrics: "Ett\n\nTvå" } });
+      const times = { audio: "a.m4a", approved: true, lines: [line("Ett", 1), line("Två", 2.5)] };
+      await request("PATCH", path, { ...own, body: { lyricTimes: { ...times, lines: [line("Ett", 1)] } }, status: 409 });
+      await request("PATCH", path, { ...own, body: { lyricTimes: { ...times, lines: [line("Ett", 3), line("Två", 2)] } }, status: 400 });
+      assert.equal(await saved(), null);
+      const { track } = await request("PATCH", path, { ...own, body: { lyricTimes: times } });
+      assert.deepEqual(track.lyric_times, times);
+      assert.deepEqual(await saved(), times);
+      // A blank line is no change to what is sung; another word is.
+      await request("PATCH", path, { ...own, body: { lyrics: "Ett\nTvå" } });
+      assert.equal((await saved()).approved, true);
+      await request("PATCH", path, { ...own, body: { lyrics: "Ett\nTre" } });
+      assert.deepEqual(await saved(), { ...times, approved: false });
+      await request("PATCH", path, { ...own, body: { lyrics: "", lyricTimes: null } });
+      assert.equal(await saved(), null);
+    });
+
     // A new audio file for a processed, published track keeps the live
     // audio until media-job has processed the new one: the track is only
     // queued again. A file that fails validation leaves the track as it is.
