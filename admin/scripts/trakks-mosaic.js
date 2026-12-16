@@ -47,6 +47,34 @@ export function formatTime(seconds) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
+/**
+ * The phone's lock screen and control centre: previous and next track, and
+ * dragging along the time line. iOS shows either the track buttons or its own
+ * ten-second skips in the same places, and showed the skips when the handlers
+ * were only set before anything had played. So they are set again every time
+ * the audio starts, with the skips turned off. Play and pause are left to the
+ * browser, which can run them even when the page is asleep.
+ */
+export function lockScreenControls(mediaSession, audio, { previous, next }) {
+  const handlers = {
+    seekbackward: null,
+    seekforward: null,
+    previoustrack: () => previous(),
+    nexttrack: () => next(),
+    seekto: ({ seekTime }) => {
+      if (Number.isFinite(seekTime)) audio.currentTime = seekTime;
+    }
+  };
+  const register = () => {
+    for (const [action, handler] of Object.entries(handlers)) {
+      // A browser throws on an action it does not know.
+      try { mediaSession.setActionHandler(action, handler); } catch {}
+    }
+  };
+  register();
+  audio.addEventListener("playing", register);
+}
+
 // An old ?track=<id> link to a track that now belongs to another artist
 // (scripts/moved-tracks.js) goes on to that artist's page.
 function movedLocation() {
@@ -1377,6 +1405,12 @@ function boot() {
     return Boolean(next);
   }
 
+  // Back to the start of the track, or to the one before if it has only just
+  // started.
+  function previous() {
+    if (audio.currentTime > 3 || !step(-1)) audio.currentTime = 0;
+  }
+
   // A first click on a cover plays it and unfolds it; a second click on the
   // unfolded cover turns it over to its story. While a story is showing, a
   // click on another cover plays that one and shows its story instead.
@@ -1407,9 +1441,7 @@ function boot() {
     start(track, true, true);
   });
   toggleButton.addEventListener("click", () => current && toggle(current));
-  $(".player-prev").addEventListener("click", () => {
-    if (audio.currentTime > 3 || !step(-1)) audio.currentTime = 0;
-  });
+  $(".player-prev").addEventListener("click", previous);
   $(".player-next").addEventListener("click", () => step(1));
   // Both seek bars (the panel's and the open tile's) share one handler.
   document.addEventListener("input", (event) => {
@@ -1454,10 +1486,7 @@ function boot() {
   audio.addEventListener("ended", () => {
     if (!step(1)) syncState();
   });
-  if ("mediaSession" in navigator) {
-    navigator.mediaSession.setActionHandler("previoustrack", () => step(-1));
-    navigator.mediaSession.setActionHandler("nexttrack", () => step(1));
-  }
+  if ("mediaSession" in navigator) lockScreenControls(navigator.mediaSession, audio, { previous, next: () => step(1) });
 
   let frame = 0;
   new ResizeObserver(() => {
