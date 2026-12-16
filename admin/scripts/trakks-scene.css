@@ -7,13 +7,11 @@
     #assistant[hidden] { display: none; }
     #assistant i { position: absolute; left: 50%; top: 50%; width: 100px; height: 160px; margin: -80px 0 0 -50px; background: var(--c, #ff9d16);
       clip-path: polygon(22% 8%, 100% 0, 78% 92%, 0 100%); will-change: transform; }
-    #assistant i::after, .scene-burst::after { content: ""; position: absolute; inset: 0; background: var(--cover) var(--px) var(--py) / 420%; opacity: var(--o, 0); transition: opacity .35s; }
     #assistant.mid { z-index: 12; pointer-events: none; }
-    #assistant.mid i { --o: 1; }
     #assistant.over { z-index: 12; }
     #assistant.quiet { opacity: .42; }
     html.drawer-open #assistant, html.story-page-open #assistant { opacity: 0; visibility: hidden; }
-    .scene-burst { position: fixed; z-index: 11; width: 20px; height: 32px; clip-path: polygon(22% 8%, 100% 0, 78% 92%, 0 100%); pointer-events: none; --o: 1; }
+    .scene-burst { position: fixed; z-index: 11; width: 20px; height: 32px; background: var(--c); clip-path: polygon(22% 8%, 100% 0, 78% 92%, 0 100%); pointer-events: none; }
     html.scene-open, html.scene-open body { overflow: hidden; }
     @media (min-width: 700px) {
       #assistant { width: 64px; height: 64px; top: 4px; right: calc(50% - 342px); }
@@ -45,35 +43,43 @@
     .scene-dim { position: absolute; inset: 0; background: #000; opacity: .2; pointer-events: none; }
     .scene-shade { position: absolute; inset: 0; background: linear-gradient(transparent 34%, color-mix(in srgb, var(--cover-color) 45%, rgb(0 0 0 / 78%)) 66%, rgb(0 0 0 / 86%)); opacity: .4; transition: opacity .8s; pointer-events: none; }
     .tells .scene-shade { opacity: 1; }
-    .scene-text { position: absolute; left: 22px; right: 22px; top: 52%; bottom: calc(104px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; justify-content: center; transform: rotate(3.4deg); transform-origin: 0 50%; }
-    .scene-text p { margin: 0; font: 700 clamp(26px, 7.2vw, 42px)/1.14 var(--display); letter-spacing: -.01em; text-wrap: balance; overflow-wrap: break-word; animation: scene-calm 1.6s ease-out; }
-    .scene-text p.long { font-size: clamp(22px, 5.9vw, 34px); }
+    .scene-text { position: absolute; left: 22px; right: 22px; top: 52%; bottom: calc(56px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; justify-content: center; transform: rotate(3.4deg); transform-origin: 0 50%; transition: opacity .3s; }
+    .scene-text p { margin: 0; font-size: clamp(25px, 6.8vw, 40px); font-weight: 650; line-height: 1.2; letter-spacing: -.015em; text-wrap: balance; overflow-wrap: break-word; animation: scene-calm 1.6s ease-out; }
+    .scene-text p.long { font-size: clamp(21px, 5.6vw, 32px); }
     @keyframes scene-calm { from { opacity: 0; transform: translateY(8px); } }
-    .scene-top { position: absolute; inset: 0 0 auto; padding: calc(env(safe-area-inset-top) + 10px) 84px 30px max(20px, env(safe-area-inset-left)); background: linear-gradient(rgb(0 0 0 / 65%), transparent); }
+    .scene-top { position: absolute; z-index: 1; inset: 0 0 auto; padding: calc(env(safe-area-inset-top) + 10px) 84px 30px max(20px, env(safe-area-inset-left)); background: linear-gradient(rgb(0 0 0 / 65%), transparent); }
     .scene-top b, .scene-top span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .scene-top b { font: 750 1.125rem/1.2 var(--display); }
     .scene-top span { color: #ddd7d0; font-size: .875rem; }
-    .scene-foot { position: absolute; inset: auto 0 0; display: flex; align-items: center; gap: 12px; max-width: 860px; margin: 0 auto; box-sizing: border-box;
-      padding: 0 max(16px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
-    .scene-foot .player-play { --accent: var(--ink); }
-    .scene-foot .player-play svg { fill: currentColor; }
-    .scene-foot .seek { height: 48px; }
-    .scene-foot .wave { inset: 6px 0; height: 36px; }
-    .scene-top, .scene-foot { transition: opacity .45s; }
+    /* The controls: play in the middle of the screen, a skip on each side and
+       the waveform a little below. The story steps aside for them. */
+    .scene-controls { position: absolute; inset: 0; background: rgb(0 0 0 / 42%); opacity: 0; pointer-events: none; }
+    .scene-buttons { position: absolute; inset: 50% 0 auto; margin-top: -40px; display: flex; align-items: center; justify-content: center; gap: 26px; }
+    .scene-buttons button { width: 60px; height: 60px; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+    .scene-prev, .scene-next { display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink); cursor: pointer; }
+    .scene-buttons svg { width: 34px; height: 34px; fill: currentColor; }
+    .scene-buttons .player-play { --accent: var(--ink); width: 80px; height: 80px; }
+    .scene-controls .seek-wrap { position: absolute; top: calc(50% + 66px); left: 50%; width: min(520px, 100% - 56px); transform: translateX(-50%); }
+    .scene-controls .seek { height: 48px; }
+    .scene-controls .wave { inset: 6px 0; height: 36px; }
+    .controls .scene-controls { opacity: 1; }
+    .controls .scene-controls :is(button, input) { pointer-events: auto; }
+    .controls .scene-text { opacity: 0; }
+    .scene-top, .scene-controls { transition: opacity .3s; }
     #scene.idle { cursor: none; }
-    .idle .scene-top, .idle .scene-foot { opacity: 0; pointer-events: none; }
+    .idle .scene-top { opacity: 0; pointer-events: none; }
     @media (min-width: 860px), (max-height: 520px) {
       .scene-shot { --from: polygon(100% 0, 100% 0, 100% 100%, 100% 100%); }
       .tells .scene-shot { --to: polygon(40% 0, 100% 0, 100% 100%, 52% 100%); }
       .tells .scene-shot i { inset: 0 0 0 40%; }
       .tells .scene-shade { background: linear-gradient(90deg, color-mix(in srgb, var(--cover-color) 45%, rgb(0 0 0 / 78%)), transparent 66%); }
-      .scene-text { left: 5vw; right: 52vw; top: 14%; bottom: 18%; }
+      .scene-text { left: 5vw; right: 56vw; top: 14%; bottom: 18%; }
       .scene-text p { font-size: clamp(28px, 4vw, 64px); }
       .scene-text p.long { font-size: clamp(24px, 3.1vw, 50px); }
     }
-    @media (max-height: 520px) { .scene-text { top: 18%; bottom: 84px; } .scene-text p, .scene-text p.long { font-size: 24px; } }
+    @media (max-height: 520px) { .scene-text { top: 18%; bottom: 32px; } .scene-text p, .scene-text p.long { font-size: 24px; } }
     @media (prefers-reduced-motion: reduce) {
       .scene-shot, .scene-shot i, .scene-text p { animation: none; }
       .scene-shot i { transform: scale(var(--s)); }
-      .scene-shot, .scene-shade, .scene-top, .scene-foot, #assistant, #scene-ask { transition: none; }
+      .scene-shot, .scene-shade, .scene-text, .scene-top, .scene-controls, #assistant, #scene-ask { transition: none; }
     }

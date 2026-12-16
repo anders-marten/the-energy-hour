@@ -132,6 +132,10 @@ const mosaicScript = async () => {
     .replace("import.meta.env.VITE_STATS_URL", "['https://trakks.org', 'https://the-energy-hour.com'].includes(location.origin) ? 'https://stats.the-energy-hour.com' : ''");
   return `${await read("../../src/mosaic.js")}\n${listening}\n${await read("./trakks-scene.js")}\n${await read("./trakks-mosaic.js")}`;
 };
+// The skip buttons, in the player panel and in the song's scene.
+const PREVIOUS_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="2.5" height="14" rx="1"/><path d="M19 5.8v12.4a1 1 0 0 1-1.5.86L9 13.86a1 1 0 0 1 0-1.72l8.5-5.2A1 1 0 0 1 19 5.8z"/></svg>`;
+const NEXT_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16.5" y="5" width="2.5" height="14" rx="1"/><path d="M5 5.8v12.4a1 1 0 0 0 1.5.86L15 13.86a1 1 0 0 0 0-1.72l-8.5-5.2A1 1 0 0 0 5 5.8z"/></svg>`;
+
 const sceneStyles = () => readFile(new URL("./trakks-scene.css", import.meta.url), "utf8");
 
 const absolute = (href) => new URL(href, SITE).href;
@@ -916,9 +920,9 @@ ${await sceneStyles()}  </style>
     <div class="player-progress"><span class="player-elapsed">0:00</span><span class="player-seek-wrap"><canvas class="player-wave" aria-hidden="true"></canvas><input class="player-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="${t.seek}" disabled></span><span class="player-length">0:00</span></div>
     <a class="player-now" href="/"><img alt=""><span class="player-title"></span><span class="player-artist"></span></a>
     <div class="player-controls" role="group" aria-label="${t.playback}">
-      <button class="player-skip player-prev" type="button" aria-label="${t.previous}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="2.5" height="14" rx="1"/><path d="M19 5.8v12.4a1 1 0 0 1-1.5.86L9 13.86a1 1 0 0 1 0-1.72l8.5-5.2A1 1 0 0 1 19 5.8z"/></svg></button>
+      <button class="player-skip player-prev" type="button" aria-label="${t.previous}">${PREVIOUS_ICON}</button>
       <button class="player-play" type="button" aria-label="${t.play}"></button>
-      <button class="player-skip player-next" type="button" aria-label="${t.next}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16.5" y="5" width="2.5" height="14" rx="1"/><path d="M5 5.8v12.4a1 1 0 0 0 1.5.86L15 13.86a1 1 0 0 0 0-1.72l-8.5-5.2A1 1 0 0 0 5 5.8z"/></svg></button>
+      <button class="player-skip player-next" type="button" aria-label="${t.next}">${NEXT_ICON}</button>
     </div>
   </footer>
   <button class="player-peek" type="button" aria-label="${t.discover}" tabindex="-1"></button>
@@ -926,7 +930,9 @@ ${await sceneStyles()}  </style>
     <div class="scene-blur"></div><div class="scene-shots"></div><div class="scene-dim"></div><div class="scene-shade"></div>
     <div class="scene-text"></div>
     <div class="scene-top"><b class="scene-title"></b><span class="scene-artist"></span></div>
-    <div class="scene-foot"><button class="player-play scene-play" type="button" aria-label="${t.play}"></button><span class="seek-wrap"><canvas class="wave" aria-hidden="true"></canvas><input class="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="${t.seek}" disabled></span></div>
+    <div class="scene-controls" role="group" aria-label="${t.playback}">
+      <div class="scene-buttons"><button class="scene-prev" type="button" aria-label="${t.previous}">${PREVIOUS_ICON}</button><button class="player-play scene-play" type="button" aria-label="${t.play}"></button><button class="scene-next" type="button" aria-label="${t.next}">${NEXT_ICON}</button></div>
+      <span class="seek-wrap"><canvas class="wave" aria-hidden="true"></canvas><input class="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="${t.seek}" disabled></span></div>
   </div>
   <div id="scene-ask" role="dialog" aria-modal="true" aria-label="${t.scene}" inert><button class="scene-yes" type="button">${t.stepInside}</button><button class="scene-no" type="button" aria-label="${t.cancel}"><i></i><i></i></button></div>
   <button id="assistant" type="button" hidden><i></i><i></i><i></i></button>
