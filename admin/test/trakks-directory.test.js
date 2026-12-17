@@ -745,6 +745,7 @@ test("every page carries the assistant and the scene in its own language", async
     assert.match(html, /<button id="assistant" type="button" hidden>/);
     assert.match(html, /<div id="scene" role="dialog"[^>]* hidden>/);
     assert.match(html, /#assistant \{ position: fixed/);
+    assert.match(html, /class="scene-top">.*<div class="scene-linked"><\/div><\/div>/, "room for the song's other versions under its name");
     assert.match(html, /function startScene\(/);
     const controls = html.slice(html.indexOf('class="scene-controls"'), html.indexOf('id="scene-ask"'));
     assert.match(controls, /scene-prev.*scene-play.*scene-next[\s\S]*class="seek"/, "skip, play and skip, then the waveform");

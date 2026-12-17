@@ -13,6 +13,10 @@
 
 const SHARD_COLOURS = ["#ff9d16", "#ffc061", "#c96a00"];
 const INVITE_MS = 2000;
+// How long the track's name stays before the scene is left to the picture.
+// With other versions to choose from it stays longer when the track is new.
+const REST_MS = 3400;
+const REST_LINKED_MS = 7000;
 // The pause between two phrases of the story, in seconds.
 const PHRASE_GAP = 0.6;
 const LONG_PHRASE = 100;
@@ -158,16 +162,17 @@ export function songColour(colour) {
  * progress display, the icons and the page's language. `previous` is the
  * player's button, which first goes back to the start of the track; `skip`
  * always changes track, and says whether there was one to change to;
- * `neighbour` is the track it would change to, if there is one.
+ * `neighbour` is the track it would change to, if there is one. `linkedTracks`
+ * gives the track's original, versions and remixes, and `choose` plays one.
  */
-export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, getLyrics, toggle, previous, skip, neighbour, onPlayFail, onChange }) {
+export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, getLyrics, toggle, previous, skip, neighbour, linkedTracks, choose, onPlayFail, onChange }) {
   const assistant = document.getElementById("assistant");
   const ask = document.getElementById("scene-ask");
   const yes = ask.querySelector(".scene-yes");
   const no = ask.querySelector(".scene-no");
   const scene = document.getElementById("scene");
   const part = (name) => scene.querySelector(`.scene-${name}`);
-  const [shots, dim, words, title, artist, play] = ["shots", "dim", "text", "title", "artist", "play"].map(part);
+  const [shots, dim, words, title, artist, linked, play] = ["shots", "dim", "text", "title", "artist", "linked", "play"].map(part);
   const behind = [...document.body.children].filter((node) => !["SCRIPT", "STYLE"].includes(node.tagName) && ![assistant, ask, scene].includes(node));
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   let at = "corner"; // the assistant: corner, mid (the invitation) or scene
@@ -184,6 +189,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
   let cut = -1;
   let opening = 0;
   let idleTimer = 0;
+  let fresh = true; // the track's name has not yet faded since it began
   let glow = 0;
   let slide = null; // the way to the next track: { way: 1 or -1, from: px }
   let peek = null; // the picture a swipe pulls in: { track, way, shot }
@@ -360,6 +366,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
     if (audio.paused) audio.play().catch(() => { onPlayFail(); sync(); });
     scene.hidden = false;
     scene.style.transform = "";
+    fresh = true;
     telling = null;
     shown = [];
     words.replaceChildren();
@@ -468,10 +475,39 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
       phrases = storyPhrases(track.story);
       telling = null;
       cut = -1;
+      fresh = true;
+      linked.replaceChildren(...linkedTracks(track).map((entry) => linkedButton(entry)));
     }
     if (at !== "corner") takeLyrics(track);
     takeEnergy();
     move();
+  }
+
+  // Another version of the song, or its remix or original. A tap plays it,
+  // and the scene goes on with it.
+  function linkedButton({ track, label }) {
+    const button = document.createElement("button");
+    const picture = document.createElement("img");
+    const text = document.createElement("span");
+    const [what, which] = [document.createElement("small"), document.createElement("b")];
+    button.type = "button";
+    button.setAttribute("aria-label", `${label}: ${say(`Spela ${track.title}`, `Play ${track.title}`)}`);
+    picture.src = getCover(track);
+    picture.alt = "";
+    picture.loading = "lazy";
+    what.textContent = label;
+    which.textContent = track.title;
+    text.append(what, which);
+    button.append(picture, text);
+    button.insertAdjacentHTML("beforeend", `<i aria-hidden="true">${icons.play}</i>`);
+    button.addEventListener("click", () => {
+      // The button goes with its track, so the focus moves on first.
+      assistant.focus({ preventScroll: true });
+      change(1, () => choose(track));
+      scene.classList.remove("controls");
+      wake();
+    });
+    return button;
   }
 
   function takeLyrics(track) {
@@ -641,6 +677,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
 
   function rest() {
     if (at !== "scene") return;
+    fresh = false;
     scene.classList.add("idle");
     scene.classList.remove("controls");
     assistant.classList.add("quiet");
@@ -649,13 +686,14 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
   }
 
   // The scene opens with only the track's name and the way out; the controls
-  // in the middle come with a tap, the mouse or a key, and when it is paused.
+  // in the middle come with a tap, the mouse or a key, and when it is paused,
+  // but not in the moment between one track and the next.
   function wake(controls = false) {
     clearTimeout(idleTimer);
     scene.classList.remove("idle");
-    if (at === "scene" && (controls || audio.paused)) scene.classList.add("controls");
+    if (at === "scene" && (controls || (audio.paused && !audio.ended))) scene.classList.add("controls");
     assistant.classList.remove("quiet");
-    if (at === "scene" && !audio.paused) idleTimer = setTimeout(rest, 3400);
+    if (at === "scene" && !audio.paused) idleTimer = setTimeout(rest, fresh && linked.childElementCount ? REST_LINKED_MS : REST_MS);
     name();
     move();
   }
@@ -676,6 +714,8 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
     sync();
   });
   audio.addEventListener("pause", sync);
+  // The mosaic has by now gone on to the next track, unless this was the last.
+  audio.addEventListener("ended", () => { if (audio.ended) wake(true); });
   audio.addEventListener("durationchange", takeEnergy);
   audio.addEventListener("seeked", move);
 
