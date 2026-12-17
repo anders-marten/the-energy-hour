@@ -3,7 +3,8 @@
 // Three slanted shards at the top right, the same as the app icon. They lie
 // still until something plays; then they turn. A tap lays them as a ring in
 // the middle of the page, with a way in and a way out, and after two seconds
-// the scene opens: the cover in motion over the whole screen, with the lyrics
+// the scene opens: the cover in motion over the whole screen, in turn with the
+// song's own pictures if it has any, with the lyrics
 // line by line as they are sung, and the song's story told a phrase at a time
 // where nobody sings. Closing the scene pauses the music.
 //
@@ -138,6 +139,34 @@ export function sceneCuts(duration, energy) {
     cuts.push(cut);
   }
   return cuts;
+}
+
+/**
+ * What the picture at cut `index` shows: the cover first, then the song's own
+ * pictures in order, and then the cover again. `image` is the number of the
+ * picture, or null for the cover, with where to look and how close. Every
+ * round looks a little differently, so that nothing is repeated exactly.
+ */
+export function sceneView(index, images = []) {
+  const turn = index % (images.length + 1);
+  const round = Math.floor(index / (images.length + 1));
+  if (!turn) {
+    const [x, y, zoom] = VIEWS[round % VIEWS.length];
+    return { image: null, x, y, zoom };
+  }
+  const { x, y } = images[turn - 1];
+  return { image: turn - 1, x, y, zoom: round % 2 ? 1.25 : 1 };
+}
+
+/**
+ * The size of a picture to fetch: the smallest that fills the screen
+ * (`width` x `height` CSS pixels) when it is cropped to it. A very sharp
+ * screen makes do with one and a half pixels a point, since the picture moves.
+ */
+export function pictureFor(set, width, height, ratio = 1, saveData = false) {
+  const need = Math.min(ratio, 1.5);
+  const fills = (entry) => entry.width >= width * need && entry.height >= height * need;
+  return (saveData ? set[0] : set.find(fills) || set.at(-1)).url;
 }
 
 /**
@@ -529,14 +558,32 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
     cuts = sceneCuts(audio.duration || track?.duration || 0, getEnergy());
   }
 
+  // The song's own pictures are fetched one ahead, and only while the scene is
+  // open. One that has not come in time, or is gone, gives way to the cover.
+  const pictures = new Map(); // address: whether it has come
+  const pictureOf = (track, image) => pictureFor(track.images[image].set, innerWidth, innerHeight, devicePixelRatio, navigator.connection?.saveData);
+  function fetchPicture(track, index) {
+    const { image } = sceneView(index, track.images);
+    if (image === null) return;
+    const url = pictureOf(track, image);
+    if (pictures.has(url)) return;
+    pictures.set(url, false);
+    const picture = new Image();
+    picture.src = url;
+    picture.decode().then(() => pictures.set(url, true), () => pictures.delete(url));
+  }
+
   function makeShot(track, index) {
-    const [x, y, s] = VIEWS[index % VIEWS.length];
+    let { image, x, y, zoom: s } = sceneView(index, track.images);
+    const own = image === null ? null : pictureOf(track, image);
+    if (own && !pictures.get(own)) [x, y, s] = VIEWS[index % VIEWS.length];
     const shot = document.createElement("div");
     const picture = document.createElement("i");
     shot.className = "scene-shot";
     // The small cover, which the page has already, shows until the large one
     // has come.
-    picture.style.backgroundImage = `url("${track.coverSet?.at(-1)?.url || track.cover}"), url("${getCover(track)}")`;
+    picture.style.backgroundImage = own && pictures.get(own) ? `url("${own}")`
+      : `url("${track.coverSet?.at(-1)?.url || track.cover}"), url("${getCover(track)}")`;
     for (const [key, value] of [["--x", `${x}%`], ["--y", `${y}%`], ["--s", s], ["--dx", index % 2 ? "-2%" : "2%"]]) picture.style.setProperty(key, value);
     shot.append(picture);
     return shot;
@@ -545,6 +592,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
   function showShot(index) {
     cut = index;
     const track = getTrack();
+    fetchPicture(track, index + 1);
     const pulled = !index && peek?.track === track ? peek.shot : null;
     const shot = pulled || makeShot(track, index);
     const before = [...shots.children].filter((node) => node !== shot && node !== peek?.shot);

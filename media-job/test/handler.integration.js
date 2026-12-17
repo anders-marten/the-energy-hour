@@ -275,3 +275,56 @@ test("run() swaps a published track's cover, then its audio, keeping what was no
     await owner.end();
   }
 });
+
+test("run() renders a published track's own pictures and publishes them, a broken one only failing itself", async () => {
+  const owner = new pg.Pool({ connectionString: OWNER_URL, ssl: false });
+  const s3 = s3Client();
+  await s3.send(new CreateBucketCommand({ Bucket: SOURCE_BUCKET })).catch(() => {});
+  await s3.send(new CreateBucketCommand({ Bucket: TARGET_BUCKET })).catch(() => {});
+  const id = randomUUID();
+  const draft = randomUUID();
+  const coverKey = `${id}-cover-bbbb2222.jpg`;
+  await owner.query(
+    `INSERT INTO energy_hour.track(id,title,slug,status,submitted_at,published_at,audio_object_key,cover_object_key,duration_seconds,
+       energy_object_key,cover_color,cover_variants)
+     VALUES($1,$2,$3,'published',now(),now(),$4,$5,1,$6,'#123456','[]')`,
+    [id, `Pictures ${id}`, `pictures-${id}`, `${id}-aaaa1111.m4a`, coverKey, `${id}-energy-cccc3333.json`]
+  );
+  await owner.query("INSERT INTO energy_hour.track(id,title,slug,status) VALUES($1,$2,$3,'draft')", [draft, `Draft ${draft}`, `draft-${draft}`]);
+  const addImage = async (track, position, body) => {
+    const imageId = randomUUID();
+    const key = `uploads/${track}/${imageId}.png`;
+    await s3.send(new PutObjectCommand({ Bucket: SOURCE_BUCKET, Key: key, Body: body, ContentType: "image/png" }));
+    await owner.query(
+      "INSERT INTO energy_hour.track_image(id,track_id,position,focus_x,upload_key,state) VALUES($1,$2,$3,$4,$5,'validated')",
+      [imageId, track, position, position * 10, key]
+    );
+    return imageId;
+  };
+  try {
+    setJobEnv();
+    process.env.TEH_PLAYLIST_MODE = "root";
+    const second = await addImage(id, 2, makePngBuffer(900, 600));
+    const first = await addImage(id, 1, makePngBuffer(1500, 1000));
+    const broken = await addImage(id, 3, Buffer.from("not a picture"));
+    const waiting = await addImage(draft, 1, makePngBuffer(900, 600));
+    const { run } = await import("../src/handler.js");
+    const states = async () => Object.fromEntries((await owner.query(
+      "SELECT id, state FROM energy_hour.track_image WHERE id=ANY($1)", [[first, second, broken, waiting]])).rows.map((row) => [row.id, row.state]));
+    for (let attempt = 0; attempt < 20 && (await states())[broken] === "validated"; attempt += 1) await run();
+    assert.deepEqual(await states(), { [first]: "ready", [second]: "ready", [broken]: "failed", [waiting]: "validated" });
+    const { rows: [track] } = await owner.query("SELECT status FROM energy_hour.track WHERE id=$1", [id]);
+    assert.equal(track.status, "published");
+
+    const playlist = JSON.parse(await (await s3.send(new GetObjectCommand({ Bucket: TARGET_BUCKET, Key: "playlist.json" }))).Body.transformToString());
+    const { images } = playlist.find((item) => item.id === id);
+    assert.deepEqual(images.map(({ x, set }) => [x, set.map(({ width, height }) => [width, height])]),
+      [[10, [[1280, 853], [1500, 1000]]], [20, [[900, 600]]]]);
+    const { pathname } = new URL(images[0].set[0].url);
+    const file = await s3.send(new GetObjectCommand({ Bucket: TARGET_BUCKET, Key: pathname.slice(1) }));
+    assert.equal(file.ContentType, "image/webp");
+  } finally {
+    await owner.query("DELETE FROM energy_hour.track WHERE id=ANY($1)", [[id, draft]]);
+    await owner.end();
+  }
+});

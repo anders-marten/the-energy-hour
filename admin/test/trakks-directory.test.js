@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isNew, weightedOrder, keepTogether, linkedGroups, pack, layout, unitsFor, MOSAIC, waveBars, controlsOnScreen } from "../../src/mosaic.js";
 import { formatTime, lockScreenControls, resumeStalled, shareMode } from "../scripts/trakks-mosaic.js";
-import { nextTelling, phraseAt, readingTime, sceneCuts, songColour, storyPhrases, sungAt, sungLines } from "../scripts/trakks-scene.js";
+import { nextTelling, phraseAt, pictureFor, readingTime, sceneCuts, sceneView, songColour, storyPhrases, sungAt, sungLines } from "../scripts/trakks-scene.js";
 import { lyricLines } from "../public/lyric-times.js";
 import { normalizeTracks, renderDirectoryPage, fetchArtistTracks, DEFAULT_ACCENT } from "../scripts/trakks-directory-page.js";
 
@@ -728,6 +728,39 @@ test("the scene changes picture where the music lifts", () => {
   assert.equal(cuts[1], 13.5);
   assert.equal(cuts[2], 24);
   assert.deepEqual(sceneCuts(0, null), [0]);
+});
+
+test("the scene shows the cover in turn with the song's own pictures", () => {
+  const cover = [0, 1, 2].map((index) => sceneView(index));
+  assert.deepEqual(cover.map(({ image }) => image), [null, null, null]);
+  assert.deepEqual(cover[0], { image: null, x: 50, y: 50, zoom: 1 }, "the whole cover first");
+  assert.notDeepEqual(cover[1], cover[2], "and then its parts, as without pictures");
+  const images = [{ x: 20, y: 30 }, { x: 70, y: 40 }];
+  const views = Array.from({ length: 6 }, (_, index) => sceneView(index, images));
+  assert.deepEqual(views.map(({ image }) => image), [null, 0, 1, null, 0, 1]);
+  assert.deepEqual(views[2], { image: 1, x: 70, y: 40, zoom: 1 });
+  assert.notEqual(views[1].zoom, views[4].zoom);
+});
+
+test("the scene fetches the smallest picture that fills the screen", () => {
+  const upright = [{ url: "s", width: 960, height: 1280 }, { url: "l", width: 1536, height: 2048 }];
+  const lying = [{ url: "s", width: 1280, height: 960 }, { url: "l", width: 2048, height: 1536 }];
+  assert.equal(pictureFor(upright, 390, 844, 3), "s");
+  assert.equal(pictureFor(lying, 390, 844, 3), "l", "cropped to a tall screen");
+  assert.equal(pictureFor(lying, 1440, 900, 2), "l");
+  assert.equal(pictureFor(lying, 1440, 900, 2, true), "s", "data saver");
+  assert.equal(pictureFor([upright[0]], 1440, 900, 2), "s", "the only one there is");
+});
+
+test("a track's own pictures reach the page, only from the media site and whole", () => {
+  const artist = { slug: "a", name: "A", href: "/a/" };
+  const track = (images) => normalizeTracks([{ id: "1", title: "T", cover: `${MEDIA}/t.jpg`, audio: `${MEDIA}/t.m4a`, images }], artist, MEDIA)[0];
+  const entry = (name, width = 1280) => ({ url: `${MEDIA}/${name}.webp`, width, height: 720 });
+  assert.deepEqual(track([{ x: 10, y: 20, set: [entry("l", 2048), entry("s")] }]).images, [{ x: 10, y: 20, set: [entry("s"), entry("l", 2048)] }]);
+  for (const bad of [undefined, "x", [], [null], [{ x: 10, y: 101, set: [entry("s")] }], [{ x: 1, y: 1, set: [{ ...entry("s"), url: "https://evil.example/s.webp" }] }]]) {
+    assert.equal("images" in track(bad), false);
+  }
+  assert.equal(track(Array.from({ length: 9 }, () => ({ x: 1, y: 1, set: [entry("s")] }))).images.length, 6);
 });
 
 test("the scene's waveform takes its colour from the cover", () => {

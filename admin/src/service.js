@@ -13,7 +13,8 @@ export const MAX_BODY_BYTES = 64 * 1024;
 // client-side) rather than uploaded through this endpoint.
 export const MAX_UPLOAD_BYTES = {
   audio: 200 * 1024 * 1024,
-  cover: 20 * 1024 * 1024
+  cover: 20 * 1024 * 1024,
+  image: 20 * 1024 * 1024
 };
 
 const MIN_AUDIO_DURATION_SECONDS = 1;
@@ -299,6 +300,34 @@ export function validateImageBuffer(buffer) {
     throw new ValidationError("Bilden är för liten eller saknar giltiga dimensioner.");
   }
   return { width: dimensions.width, height: dimensions.height };
+}
+
+// A picture for the song's scene fills the screen, so it needs some size.
+const MIN_SCENE_IMAGE_SIDE = 800;
+
+export function validateSceneImage(buffer) {
+  const { width, height } = validateImageBuffer(buffer);
+  if (Math.max(width, height) < MIN_SCENE_IMAGE_SIDE) {
+    throw new ValidationError(`Bilden är för liten för scenen. Den längsta sidan behöver vara minst ${MIN_SCENE_IMAGE_SIDE} pixlar.`);
+  }
+}
+
+/** The new order of a track's pictures: each of their ids once. */
+export function validateImageOrder(input, ids) {
+  const order = input?.order;
+  if (!Array.isArray(order) || order.length !== ids.length || new Set(order).size !== ids.length || !order.every((id) => ids.includes(id))) {
+    throw new ValidationError("Bilderna har ändrats. Ladda om sidan och försök igen.");
+  }
+  return order;
+}
+
+/** The part of a picture that a crop must keep, in whole percent. */
+export function validateImageFocus(input) {
+  const focus = [input?.x, input?.y];
+  if (!focus.every((value) => Number.isInteger(value) && value >= 0 && value <= 100)) {
+    throw new ValidationError("Ogiltig punkt i bilden.");
+  }
+  return focus;
 }
 
 export function assertValidUtf8Text(buffer) {
