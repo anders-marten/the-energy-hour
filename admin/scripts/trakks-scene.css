@@ -59,9 +59,23 @@
     .scene-text .gone { position: absolute; left: 0; right: 0; opacity: 0; animation: none; }
     @keyframes scene-calm { from { opacity: 0; transform: translateY(8px); } }
     .scene-top { position: absolute; z-index: 1; inset: 0 0 auto; padding: calc(env(safe-area-inset-top) + 10px) 84px 30px max(20px, env(safe-area-inset-left)); background: linear-gradient(rgb(0 0 0 / 65%), transparent); }
-    .scene-top b, .scene-top span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .scene-top b { font: 750 1.125rem/1.2 var(--display); }
-    .scene-top span { color: #ddd7d0; font-size: .875rem; }
+    .scene-title, .scene-artist { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .scene-title { font: 750 1.125rem/1.2 var(--display); }
+    .scene-artist { color: #ddd7d0; font-size: .875rem; }
+    /* The song's other versions, remixes and original, under its name. */
+    .scene-linked { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 12px; }
+    .scene-linked:empty { display: none; }
+    .scene-linked button { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-width: 0; max-width: min(300px, 100%); padding: 5px 10px 5px 5px; border: 0; border-radius: 10px;
+      background: rgb(0 0 0 / 55%); color: var(--ink); font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+    .scene-linked img { flex: none; width: 42px; height: 42px; object-fit: cover; clip-path: polygon(7% 0, 100% 0, 93% 100%, 0 100%); }
+    .scene-linked :is(span, b, small) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .scene-linked button > span { flex: 1; color: inherit; }
+    .scene-linked small { color: #ddd7d0; font-size: .75rem; }
+    .scene-linked b { font: 700 .9375rem/1.25 var(--display); }
+    .scene-linked i { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: #1b1110; }
+    .scene-linked svg { width: 13px; height: 13px; fill: currentColor; }
+    @media (hover: hover) { .scene-linked button:hover { background: rgb(0 0 0 / 75%); } }
+    @media (min-width: 860px), (max-height: 520px) { .scene-linked { flex-direction: row; } }
     /* The controls: play in the middle of the screen, a skip on each side and
        the waveform a little below. The story steps aside for them. */
     .scene-controls { position: absolute; inset: 0; background: rgb(0 0 0 / 42%); opacity: 0; pointer-events: none; }

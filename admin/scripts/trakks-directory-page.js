@@ -600,11 +600,12 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
     .drawer[hidden], .drawer-scrim[hidden] { display: none; }
     html.drawer-open .bar { visibility: hidden; }
     /* On a wide screen the bar is the folded drawer: a tab as wide as the
-       player panel, hanging from the top edge. */
+       player panel, hanging from the top edge over the covers, which start at
+       the top of the screen. */
     @media (min-width: 700px) {
       :root { --bar-bg: rgb(28 25 33 / 88%); --bar-radius: 0 0 24px 24px; }
       .bar, .drawer { max-width: 640px; margin: 0 auto; box-sizing: border-box; border: 1px solid rgb(255 255 255 / 12%); border-top: 0; }
-      .bar { box-shadow: 0 14px 32px -14px #000; }
+      .bar { position: fixed; left: 0; right: 0; box-shadow: 0 14px 32px -14px #000; }
     }
     .drawer-foot { flex: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 54px; user-select: none;
       padding: 0 max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left)); }
@@ -646,6 +647,8 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
     .artist-head::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
       background: radial-gradient(110% 120% at 12% 0%, var(--cover-color) 0%, transparent 72%); opacity: .9; }
     .artist-head[hidden] { display: none; }
+    /* The bar takes no room there, so the head's text keeps clear of it. */
+    @media (min-width: 700px) { .artist-head { margin-top: 0; padding-top: calc(78px + env(safe-area-inset-top)); } }
     .artist-eyebrow { margin: 0; color: #ffa733; font-size: .7rem; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; }
     .artist-name { margin: 0; font: 800 clamp(2.5rem, 8vw, 4.8rem)/.92 var(--display); letter-spacing: -.045em; overflow-wrap: anywhere; }
     .artist-about { margin: 4px 0 0; max-width: 60ch; color: #e4ddd6; line-height: 1.5; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
@@ -951,7 +954,7 @@ ${await sceneStyles()}  </style>
   <div id="scene" role="dialog" aria-label="${t.scene}" hidden>
     <div class="scene-blur"></div><div class="scene-shots"></div><div class="scene-dim"></div><div class="scene-shade"></div>
     <div class="scene-text"></div>
-    <div class="scene-top"><b class="scene-title"></b><span class="scene-artist"></span></div>
+    <div class="scene-top"><b class="scene-title"></b><span class="scene-artist"></span><div class="scene-linked"></div></div>
     <div class="scene-controls" role="group" aria-label="${t.playback}">
       <div class="scene-buttons"><button class="scene-prev" type="button" aria-label="${t.previous}">${PREVIOUS_ICON}</button><button class="player-play scene-play" type="button" aria-label="${t.play}"></button><button class="scene-next" type="button" aria-label="${t.next}">${NEXT_ICON}</button></div>
       <span class="seek-wrap"><canvas class="wave" aria-hidden="true"></canvas><input class="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="${t.seek}" disabled></span></div>

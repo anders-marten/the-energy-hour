@@ -333,6 +333,8 @@ function boot() {
       node.className = "tile" + (big ? " big" : "") + (open ? " open" : "");
       node.style.cssText = `${tileStyle(tile)};--accent:${track.accent}` + (track.color ? `;background-color:${track.color}` : "");
       node.querySelector(".meta").style.cssText = metaPadding(tile.insets, open);
+      const badge = node.querySelector(".new");
+      if (badge) badge.style.top = `${Math.max(tile.insets.badgeTop, underBar(tile.box))}px`;
       const image = node.querySelector(":scope > img");
       if (image.dataset.srcset) image.sizes = coverSize(tile);
     }
@@ -350,6 +352,13 @@ function boot() {
     syncState();
     showProgress();
     if (storyOpen) showStory();
+  }
+
+  // How far down a cover the Trakks bar reaches with the page at its top. On a
+  // wide screen the bar hangs over the middle of the first row.
+  function underBar({ x, y, w }) {
+    const { left, right, height } = bar.getBoundingClientRect();
+    return x < right && x + w > left ? height - root.offsetTop - y + 8 : 0;
   }
 
   function openTile() {
@@ -558,15 +567,17 @@ function boot() {
   // Whether a cover can be turned over: there is something to read or
   // another track to go on to.
   function hasBack(track) {
-    return Boolean(track.story || track.lyrics || linkedButtons(track).length);
+    return Boolean(track.story || track.lyrics || linkedTracks(track).length);
   }
 
-  function linkedButtons(track) {
+  // The track's original, other versions and remixes, each with what it is to
+  // the track. Shown on the back of the cover and in the song's scene.
+  function linkedTracks(track) {
     const original = originalOf(track);
     return [
-      ...(original ? [remixButton(track, original, say("Remix av", "Remix of"))] : []),
-      ...versionsOf(track).map((version) => remixButton(track, version, say("Finns också som", "Also as"))),
-      ...remixesOf(track).map((remix) => remixButton(track, remix, say("Finns också som remix", "Also as a remix")))
+      ...(original ? [{ track: original, label: say("Remix av", "Remix of") }] : []),
+      ...versionsOf(track).map((version) => ({ track: version, label: say("Finns också som", "Also as") })),
+      ...remixesOf(track).map((remix) => ({ track: remix, label: say("Finns också som remix", "Also as a remix") }))
     ];
   }
 
@@ -643,7 +654,7 @@ function boot() {
     scroller.append(head);
 
     if (track.teaser) scroller.append(text("p", "back-teaser", track.teaser));
-    scroller.append(...linkedButtons(track));
+    scroller.append(...linkedTracks(track).map((linked) => remixButton(track, linked.track, linked.label)));
 
     const story = section("story", say("Berättelse", "Story"));
     const storyText = document.createElement("div");
@@ -1552,7 +1563,7 @@ function boot() {
     audio, say, icons: { play: PLAY_ICON, pause: PAUSE_ICON },
     getTrack: () => current, getEnergy: () => energy, getCover: smallCover,
     getLyrics: (track) => loadLyrics(track.lyrics),
-    toggle: () => current && toggle(current), previous, skip: step, neighbour, onPlayFail: syncState,
+    toggle: () => current && toggle(current), previous, skip: step, neighbour, linkedTracks, choose: start, onPlayFail: syncState,
     onChange: () => { tuck(); showProgress(); }
   });
 }
