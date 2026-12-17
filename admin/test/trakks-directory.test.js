@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isNew, weightedOrder, keepTogether, linkedGroups, pack, layout, unitsFor, MOSAIC, waveBars, controlsOnScreen } from "../../src/mosaic.js";
 import { formatTime, lockScreenControls, resumeStalled, shareMode } from "../scripts/trakks-mosaic.js";
-import { nextTelling, phraseAt, pictureFor, readingTime, sceneCuts, sceneView, songColour, storyPhrases, sungAt, sungLines } from "../scripts/trakks-scene.js";
+import { nextTelling, phraseAt, pictureFor, readingTime, sceneCuts, sceneMoves, sceneView, songColour, storyPhrases, sungAt, sungLines } from "../scripts/trakks-scene.js";
 import { lyricLines } from "../public/lyric-times.js";
 import { normalizeTracks, renderDirectoryPage, fetchArtistTracks, DEFAULT_ACCENT } from "../scripts/trakks-directory-page.js";
 
@@ -733,13 +733,35 @@ test("the scene changes picture where the music lifts", () => {
 test("the scene shows the cover in turn with the song's own pictures", () => {
   const cover = [0, 1, 2].map((index) => sceneView(index));
   assert.deepEqual(cover.map(({ image }) => image), [null, null, null]);
-  assert.deepEqual(cover[0], { image: null, x: 50, y: 50, zoom: 1 }, "the whole cover first");
+  assert.deepEqual(cover[0], { image: null, x: 50, y: 50, zoom: 1, grow: 0.22 }, "the whole cover first");
   assert.notDeepEqual(cover[1], cover[2], "and then its parts, as without pictures");
   const images = [{ x: 20, y: 30 }, { x: 70, y: 40 }];
   const views = Array.from({ length: 6 }, (_, index) => sceneView(index, images));
   assert.deepEqual(views.map(({ image }) => image), [null, 0, 1, null, 0, 1]);
-  assert.deepEqual(views[2], { image: 1, x: 70, y: 40, zoom: 1 });
-  assert.notEqual(views[1].zoom, views[4].zoom);
+  assert.deepEqual(views[2], { image: 1, x: 70, y: 40, zoom: 1, grow: 0.4 });
+  assert.ok(views[4].zoom > views[1].zoom, "closer the next time");
+  const many = Array.from({ length: 4 }, () => ({ x: 50, y: 50 }));
+  assert.deepEqual(Array.from({ length: 12 }, (_, index) => sceneView(index, many).image),
+    [null, 0, 1, null, 2, 3, 0, null, 1, 2, null, 3], "the cover comes back now and then");
+  const coverViews = [0, 3, 7, 10].map((index) => sceneView(index, many).x);
+  assert.equal(new Set(coverViews).size, 4, "each time another part of it");
+});
+
+test("the scene changes picture in three ways, the same each time for a song", () => {
+  const duration = 240;
+  const energy = Uint8Array.from({ length: 2400 }, (_, i) => (i < 700 ? 40 : i < 1440 ? 160 : 210));
+  const cuts = sceneCuts(duration, energy);
+  const kinds = (images, seed) => sceneMoves(cuts, duration, energy, images, seed).map(({ kind }) => kind);
+  const own = kinds([{ x: 1, y: 1 }], "a");
+  assert.equal(own.length, cuts.length);
+  assert.deepEqual(own.slice(0, 3), ["sweep", "split", "sweep"]);
+  assert.equal(own.filter((kind) => kind === "shards").length, 2, "only where the music lifts");
+  assert.ok(own.every((kind, k) => kind === "sweep" || kind !== own[k - 1]));
+  assert.equal(kinds([], "a").includes("split"), false, "the cover is not shown beside itself");
+  const sides = (seed) => sceneMoves(cuts, duration, energy, [], seed).map(({ under }) => under);
+  assert.deepEqual(sides("a-song"), sides("a-song"));
+  assert.notDeepEqual(sides("a-song"), sides("another"));
+  assert.deepEqual(sceneMoves([0, 12], 30, null).map(({ kind }) => kind), ["sweep", "sweep"]);
 });
 
 test("the scene fetches the smallest picture that fills the screen", () => {

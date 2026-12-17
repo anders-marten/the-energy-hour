@@ -30,9 +30,15 @@ const SUNG_GAP = 3;
 // A line scrolls up, still dim, SUNG_ROLL seconds before it is sung, so that
 // it only has to light up then. Between quick lines it has less time.
 const SUNG_ROLL = 0.9;
+// How long two pictures are seen side by side, with the time to get there.
+const SPLIT_MS = 4600;
 // Where each cut looks in the cover: x %, y %, zoom. No per-cover data, so it
 // starts with the whole picture and then visits its parts.
 const VIEWS = [[50, 50, 1], [78, 80, 1.6], [16, 24, 1.6], [42, 34, 1.4], [76, 18, 1.6], [36, 88, 1.6], [96, 54, 1.5]];
+// How close a song's own picture is, and how much closer it comes, each time
+// it is shown: whole at first, closing in on what matters in it, then close
+// from the start.
+const CLOSER = [{ zoom: 1, grow: 0.4 }, { zoom: 1.6, grow: 0.3 }, { zoom: 1.25, grow: 0.45 }];
 
 /**
  * The story as phrases to show one at a time: its sentences, with a long one
@@ -143,19 +149,54 @@ export function sceneCuts(duration, energy) {
 
 /**
  * What the picture at cut `index` shows: the cover first, then the song's own
- * pictures in order, and then the cover again. `image` is the number of the
- * picture, or null for the cover, with where to look and how close. Every
- * round looks a little differently, so that nothing is repeated exactly.
+ * pictures in order, over and over. With three or more of them the cover comes
+ * back now and then, after two pictures and then after three, so that it is
+ * never long gone. `image` is the number of the picture, or null for the
+ * cover, with where to look and how close, and how much closer it comes while
+ * it shows (`grow`). Each time round it is seen a little differently.
  */
 export function sceneView(index, images = []) {
-  const turn = index % (images.length + 1);
-  const round = Math.floor(index / (images.length + 1));
-  if (!turn) {
-    const [x, y, zoom] = VIEWS[round % VIEWS.length];
-    return { image: null, x, y, zoom };
+  const [length, covers] = images.length < 3 ? [images.length + 1, [0]] : [7, [0, 3]];
+  const turn = index % length;
+  const shown = Math.floor(index / length) * covers.length + covers.filter((at) => at < turn).length; // covers so far
+  if (covers.includes(turn)) {
+    const [x, y, zoom] = VIEWS[shown % VIEWS.length];
+    return { image: null, x, y, zoom, grow: 0.22 };
   }
-  const { x, y } = images[turn - 1];
-  return { image: turn - 1, x, y, zoom: round % 2 ? 1.25 : 1 };
+  const image = (index - shown) % images.length;
+  const { x, y } = images[image];
+  return { image, x, y, ...CLOSER[Math.floor((index - shown) / images.length) % CLOSER.length] };
+}
+
+/**
+ * How the picture changes at each of the `cuts` (see sceneCuts): "sweep", one
+ * slanted sweep; "split", the new picture stops halfway and the two are seen
+ * side by side for a while; or "shards", three slanted strips, kept for the
+ * few places where the music lifts the most. `under` is the side it comes
+ * from. A song without pictures of its own is never split, since that would
+ * show the cover beside itself. `seed` is the track's id, so a song always
+ * looks the same.
+ */
+export function sceneMoves(cuts, duration, energy, images = [], seed = "") {
+  const rate = energy?.length && duration > 0 ? energy.length / duration : 0;
+  // How much louder the four seconds after a cut are than the four before.
+  const level = (from) => {
+    const part = [...energy.slice(Math.max(0, Math.round(from * rate)), Math.round((from + 4) * rate))];
+    return part.reduce((sum, value) => sum + value, 0) / (part.length || 1);
+  };
+  const lift = (index) => (rate ? level(cuts[index]) - level(cuts[index] - 4) : 0);
+  const shards = [];
+  for (const index of cuts.map((_, k) => k).slice(2).sort((a, b) => lift(b) - lift(a))) {
+    if (shards.length >= Math.min(3, Math.ceil(cuts.length / 7)) || lift(index) <= 0) break;
+    if (shards.every((other) => Math.abs(other - index) > 2)) shards.push(index);
+  }
+  const hash = [...String(seed)].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)) >>> 0, 7);
+  let before = "sweep";
+  return cuts.map((_, index) => {
+    const kind = !index ? "sweep" : shards.includes(index) ? "shards" : images.length && before !== "split" ? "split" : "sweep";
+    before = kind;
+    return { kind, under: Boolean(index && (hash >>> (index % 13)) & 1) };
+  });
 }
 
 /**
@@ -215,6 +256,7 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
   let lines = null;
   let fetching = false; // its lyrics are on their way
   let cuts = [0];
+  let moves = [{ kind: "sweep", under: false }];
   let cut = -1;
   let opening = 0;
   let idleTimer = 0;
@@ -555,7 +597,9 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
 
   function takeEnergy() {
     const track = getTrack();
-    cuts = sceneCuts(audio.duration || track?.duration || 0, getEnergy());
+    const duration = audio.duration || track?.duration || 0;
+    cuts = sceneCuts(duration, getEnergy());
+    moves = sceneMoves(cuts, duration, getEnergy(), track?.images, track?.id);
   }
 
   // The song's own pictures are fetched one ahead, and only while the scene is
@@ -574,23 +618,67 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
   }
 
   function makeShot(track, index) {
-    let { image, x, y, zoom: s } = sceneView(index, track.images);
+    let { image, x, y, zoom: s, grow } = sceneView(index, track.images);
     const own = image === null ? null : pictureOf(track, image);
-    if (own && !pictures.get(own)) [x, y, s] = VIEWS[index % VIEWS.length];
+    if (own && !pictures.get(own)) [x, y, s, grow] = [...VIEWS[index % VIEWS.length], 0.22];
     const shot = document.createElement("div");
     const picture = document.createElement("i");
     shot.className = "scene-shot";
+    shot.dataset.image = own && pictures.get(own) ? image : "cover";
     // The small cover, which the page has already, shows until the large one
     // has come.
     picture.style.backgroundImage = own && pictures.get(own) ? `url("${own}")`
       : `url("${track.coverSet?.at(-1)?.url || track.cover}"), url("${getCover(track)}")`;
-    for (const [key, value] of [["--x", `${x}%`], ["--y", `${y}%`], ["--s", s], ["--dx", index % 2 ? "-2%" : "2%"]]) picture.style.setProperty(key, value);
+    for (const [key, value] of [["--x", `${x}%`], ["--y", `${y}%`], ["--s", s], ["--grow", grow], ["--dx", index % 2 ? "-2%" : "2%"], ...halves(x, y)]) picture.style.setProperty(key, value);
     shot.append(picture);
     return shot;
   }
 
+  // What matters in a picture is x and y percent into it, on the stage too.
+  // In its half it moves towards the middle of that half, but never so far
+  // that the picture ends inside it.
+  function halves(x, y) {
+    const first = (value) => Math.max(-40, Math.min(0, 33 - value));
+    const last = (value) => Math.min(40, Math.max(0, 73 - value));
+    return [["--first-half", `0 ${first(y)}%`], ["--last-half", `0 ${last(y)}%`],
+      ["--left-half", `${first(x)}% 0`], ["--right-half", `${last(x)}% 0`]];
+  }
+
+  // Only a change that comes with the music is more than a sweep, not one
+  // after a seek or a change of track.
+  function moveAt(index, shot, before) {
+    const move = moves[index] || moves[0];
+    const played = index === cut + 1 && audio.currentTime - cuts[index] < 1.5;
+    if (motion.matches || !index || !played || !before.length) return { kind: "sweep", under: false };
+    if (move.kind === "split" && before.at(-1).dataset.image === shot.dataset.image) return { ...move, kind: "sweep" };
+    return move;
+  }
+
+  function splitIn(shot, before) {
+    const old = before.at(-1);
+    shot.classList.add("split");
+    old.classList.remove("split");
+    // The one before gives way towards the other side.
+    old.classList.toggle("under", shot.classList.contains("under"));
+    old.classList.add("yields");
+    setTimeout(() => shot.classList.remove("split"), SPLIT_MS);
+  }
+
+  function shardsIn(shot) {
+    const picture = shot.firstElementChild;
+    const strips = [picture, picture.cloneNode(), picture.cloneNode()].map((part) => {
+      const strip = document.createElement("b");
+      strip.append(part);
+      return strip;
+    });
+    shot.replaceChildren(...strips);
+    shot.classList.add("shards");
+    // Then it is one picture again. The class stays: without it the sweep
+    // would start.
+    setTimeout(() => strips.slice(1).forEach((strip) => strip.remove()), 1200);
+  }
+
   function showShot(index) {
-    cut = index;
     const track = getTrack();
     fetchPicture(track, index + 1);
     const pulled = !index && peek?.track === track ? peek.shot : null;
@@ -600,9 +688,14 @@ export function startScene({ audio, say, icons, getTrack, getEnergy, getCover, g
       peek = null;
       shot.style.translate = "";
     }
+    const { kind, under } = moveAt(index, shot, before);
+    cut = index;
+    shot.classList.toggle("under", under);
+    if (kind === "split") splitIn(shot, before);
+    if (kind === "shards") shardsIn(shot);
     if (!shot.isConnected) shots.append(shot);
     if (slide) slideIn(shot, before);
-    setTimeout(() => before.forEach((node) => node.remove()), 1200);
+    setTimeout(() => before.forEach((node) => node.remove()), kind === "split" ? SPLIT_MS + 1200 : 1200);
   }
 
   // While a swipe goes on, the cover it leads to lies beside this one.
