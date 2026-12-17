@@ -81,6 +81,17 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       .map((entry) => ({ url: onMedia(entry?.url), width: entry?.width }))
       .filter(({ url, width }) => url && Number.isInteger(width) && width > 0 && width <= 4000)
       .sort((a, b) => a.width - b.width);
+    // The track's own pictures for the song's scene: where a crop must look,
+    // and each in a few sizes, smallest first.
+    const percent = (value) => Number.isInteger(value) && value >= 0 && value <= 100;
+    const size = (value) => Number.isInteger(value) && value > 0 && value <= 4000;
+    const images = (Array.isArray(item.images) ? item.images : [])
+      .filter((image) => percent(image?.x) && percent(image?.y) && Array.isArray(image.set))
+      .map(({ x, y, set }) => ({ x, y, set: set
+        .map((entry) => ({ url: onMedia(entry?.url), width: entry?.width, height: entry?.height }))
+        .filter((entry) => entry.url && size(entry.width) && size(entry.height))
+        .sort((a, b) => a.width - b.width) }))
+      .filter(({ set }) => set.length).slice(0, 6);
     const date = typeof item.release?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.release.date)
       ? item.release.date : null;
     tracks.push({
@@ -90,6 +101,7 @@ export function normalizeTracks(playlist, artist, mediaOrigin) {
       href: `${artist.site || artist.href}?track=${encodeURIComponent(id)}`,
       cover,
       ...(coverSet.length ? { coverSet } : {}),
+      ...(images.length ? { images } : {}),
       audio,
       duration: typeof item.duration === "number" && item.duration > 0 ? Math.round(item.duration) : 0,
       teaser: typeof item.teaser === "string" ? item.teaser.trim().slice(0, 300) : "",

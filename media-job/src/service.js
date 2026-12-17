@@ -21,6 +21,10 @@ export const IMAGE_TARGET_WIDTH = {
 // 720 at 3x, the open cover (a phone's full width) 720–1080.
 export const COVER_VARIANT_WIDTHS = [480, 720, 1080];
 
+// A track's own pictures for the song's scene: the longest side of each WebP
+// rendering. The scene takes the smallest that fills the screen.
+export const SCENE_IMAGE_SIZES = [1280, 2048];
+
 export class ProcessingError extends Error {}
 
 /**
@@ -197,7 +201,7 @@ function orUndefined(value) {
  * entry. The site fetches playlist.json and lyrics directly from the media
  * bucket at runtime (see src/app.js), so every URL here must be absolute.
  */
-export function buildPlaylistEntry(row, mediaBase, lyricsUrl = "", lyricTimes = undefined) {
+export function buildPlaylistEntry(row, mediaBase, lyricsUrl = "", lyricTimes = undefined, images = undefined) {
   const mediaUrl = (key) => (key ? `${mediaBase}/${key}` : "");
   return {
     title: row.title,
@@ -210,6 +214,7 @@ export function buildPlaylistEntry(row, mediaBase, lyricsUrl = "", lyricTimes = 
     story: row.story || "",
     lyrics: lyricsUrl,
     lyricTimes,
+    images,
     credits: row.credits || "",
     release: {
       type: orUndefined(row.release_type),

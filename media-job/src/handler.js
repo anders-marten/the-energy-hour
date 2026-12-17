@@ -9,13 +9,13 @@ import { S3Client, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from 
 import { planAudioAction, buildMediaObjectKey, durationsMatch, isMoovFirst, buildPlaylistEntry, buildEnergyCurve, encodeEnergyCurve, pickCoverColor, ProcessingError } from "./service.js";
 import { probeDurationSeconds, decodeMonoPcm, ENERGY_SAMPLE_RATE } from "./ffmpeg.js";
 import { renderNormalizedAudio } from "./loudness.js";
-import { renderImage, renderCoverVariants, coverColor } from "./images.js";
+import { renderImage, renderCoverVariants, renderSceneImage, coverColor } from "./images.js";
 import { generateFallbackCover } from "./fallback-cover.js";
 import { validatePlaylistEntry } from "./playlist-validation.js";
 
 const BATCH_SIZE = Number(process.env.MEDIA_JOB_BATCH_SIZE || 5);
 const MEDIA_PUBLIC_BASE = process.env.MEDIA_JOB_PUBLIC_BASE_URL || "https://media.trakks.org";
-const { LEGACY_ARTIST, playlistKey, playlistLock, playlistMirrorKey, lyricsLocation, publishedLyricTimes, writePlaylist } = await import(
+const { LEGACY_ARTIST, playlistKey, playlistLock, playlistMirrorKey, lyricsLocation, publishedImages, publishedLyricTimes, queryTrackImages, writePlaylist } = await import(
   existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
 );
 
@@ -436,6 +436,64 @@ async function backfillTrack(pool, s3, targetBucket, track) {
   }
 }
 
+// The pictures for the song's scene that wait for their renderings. Like a
+// cover, a picture waits until its track is published.
+async function findWaitingImages(pool) {
+  return await queryTrackImages(pool,
+    `SELECT i.id, i.track_id, i.upload_key, artist.slug AS artist_slug
+     FROM energy_hour.track_image i
+     JOIN energy_hour.track t ON t.id=i.track_id
+     JOIN energy_hour.artist artist ON artist.id=t.artist_id
+     WHERE i.state='validated' AND t.submitted_at IS NOT NULL
+     ORDER BY i.created_at ASC LIMIT $1`, [BATCH_SIZE]) || [];
+}
+
+// Renders one track's waiting pictures. They do not touch the track itself: a
+// broken one only fails for itself. The published track goes back to 'ready',
+// so that publishReadyTracks rewrites its entry in the same run.
+async function processTrackImages(pool, s3, sourceBucket, targetBucket, trackId, images) {
+  const client = await pool.connect();
+  const { rows: [{ locked }] } = await client.query("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", [trackId]);
+  if (!locked) {
+    client.release();
+    return [{ id: trackId, skipped: true }];
+  }
+  const results = [];
+  try {
+    for (const image of images) {
+      try {
+        const source = await downloadObject(s3, sourceBucket, image.upload_key);
+        const variants = [];
+        for (const { width, height, buffer } of await renderSceneImage(source)) {
+          const key = buildMediaObjectKey(`${image.artist_slug}/${trackId}-scene-${image.id.slice(0, 8)}-${Math.max(width, height)}`, buffer, "webp");
+          await publishIfMissing(s3, targetBucket, key, buffer, "image/webp");
+          variants.push({ key, width, height });
+        }
+        await client.query(
+          "UPDATE energy_hour.track_image SET variants=$1, state='ready', failure_reason=NULL, updated_at=now() WHERE id=$2",
+          [JSON.stringify(variants), image.id]
+        );
+        results.push({ id: trackId, image: image.id, ok: true });
+      } catch (error) {
+        console.error(`Processing picture ${image.id} of track ${trackId} failed`, error);
+        await client.query(
+          "UPDATE energy_hour.track_image SET state='failed', failure_reason='Bilden kunde inte bearbetas.', updated_at=now() WHERE id=$1",
+          [image.id]
+        );
+        // Not ok:false: the track itself is fine, so this must not fail the run.
+        results.push({ id: trackId, image: image.id, rendered: false });
+      }
+    }
+    if (results.some((result) => result.ok)) {
+      await client.query("UPDATE energy_hour.track SET status='ready', updated_at=now() WHERE id=$1 AND status='published'", [trackId]);
+    }
+    return results;
+  } finally {
+    await client.query("SELECT pg_advisory_unlock(hashtext($1))", [trackId]).catch(() => {});
+    client.release();
+  }
+}
+
 function putPlaylist(s3, bucket, key, body) {
   return s3.send(new PutObjectCommand({
     Bucket: bucket,
@@ -526,7 +584,8 @@ async function publishArtistTracks(pool, s3, targetBucket, candidates) {
     for (const row of rows) {
       try {
         const lyrics = lyricsLocation(row, byId.get(row.id)?.lyrics, MEDIA_PUBLIC_BASE);
-        const entry = buildPlaylistEntry(row, MEDIA_PUBLIC_BASE, lyrics.url, publishedLyricTimes(row));
+        const entry = buildPlaylistEntry(row, MEDIA_PUBLIC_BASE, lyrics.url, publishedLyricTimes(row),
+          await publishedImages(lockClient, row.id, MEDIA_PUBLIC_BASE));
         const validationErrors = validatePlaylistEntry(entry, MEDIA_PUBLIC_BASE);
         if (validationErrors.length) {
           // Per docs/TRACK_UPLOAD_PLAN.md: "Validering mot playlist.schema.json
@@ -611,6 +670,9 @@ export async function run() {
     // New uploads first; whatever is left of the batch goes to backfill.
     for (const track of await findBackfillTracks(pool, BATCH_SIZE - tracks.length)) {
       results.push(await backfillTrack(pool, s3, targetBucket, track));
+    }
+    for (const [trackId, images] of Map.groupBy(await findWaitingImages(pool), (image) => image.track_id)) {
+      results.push(...await processTrackImages(pool, s3, sourceBucket, targetBucket, trackId, images));
     }
     results.push(...await publishReadyTracks(pool, s3, targetBucket));
     return results;

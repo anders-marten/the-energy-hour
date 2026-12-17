@@ -42,6 +42,14 @@ The scene shows the cover in motion over the whole screen, cut where the energy 
 
 The code is `admin/scripts/trakks-scene.js` and `admin/scripts/trakks-scene.css`, inlined into the page like the mosaic. A track with approved times shows its lyrics in the scene: the line being sung with the next one dim below it, over a slanted half that leans the other way from the story. Just before a line is sung it scrolls up, still dim, and it lights up when its time comes. The story is then told where nobody sings. A sentence that does not fit waits for the next gap, and what is left when the song ends is not told; it can be read on the back of the cover.
 
+## A song's own pictures in the scene
+
+A track can have up to six pictures of its own (AND-173). In the scene they take turns with the cover at the cuts: the cover first, then the pictures in order, then the cover again. Without pictures the scene is as before. They are fetched only while the scene is open, one ahead, in the smallest size that fills the screen; one that has not come in time gives way to the cover.
+
+They are added in the admin, in "Bilder i scenen" under the cover in the Text tab: one or several at a time, as JPEG, PNG or WebP of at most 20 MB and at least 800 pixels on the longest side. A click in a picture marks what a crop must keep, and the two small pictures show how a phone and a computer crop it. Every change is saved at once; on a published track the pages follow when they are next built.
+
+The pictures are rows in `energy_hour.track_image`, apart from `track_upload`, so a new picture does not put the whole track back in the queue. The upload goes to the private bucket. Once the track is published, media-job turns the picture upright, drops what the phone noted in it (the place included), and makes WebP renderings with 1280 and 2048 pixels on the longest side. They are published as `images` in the track's playlist entry. A picture that cannot be rendered is marked in the admin and leaves the track alone. Removing a picture removes its files as well.
+
 ## The lyrics' times
 
 The Lyrics tab in the admin has a view, "Rätta tiderna", that says when each line is sung. It plays the published audio, so it opens once a track is published. Choosing a line plays it from its time, and the up and down arrow keys or the skip buttons step from line to line; "Raden börjar nu" gives it the time of that moment and goes on to the next line. Lines can be moved a tenth of a second at a time, and the player steps five seconds back and forward, also with the left and right arrow keys. Approving the times says that the whole song has been listened through. If a line has no time or is out of order, the button goes to that line instead. "Läs in tider från fil…" reads draft times made on a computer: a JSON list of `{text, from, sure}`, where lines with `sure: false` are marked "osäker" until they are moved or the times are approved.

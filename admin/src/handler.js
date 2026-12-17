@@ -7,7 +7,8 @@ import {
   MAX_BODY_BYTES, createSession, verifySession, sessionIssuedAt, validateTrackUpdate, randomChallengeCode, challengeHash,
   ValidationError, sha256Hex, assertUploadSize, validateAudioBuffer, validateImageBuffer,
   securityHeaders, loginThrottled, LOGIN_FAILURE_WINDOW_MINUTES, artistPublication, artistDeletionRefusal,
-  coverPreviewKey, insertByReleaseDate, LINKED_TYPES, searchPatterns
+  coverPreviewKey, insertByReleaseDate, LINKED_TYPES, searchPatterns,
+  validateSceneImage, validateImageOrder, validateImageFocus
 } from "./service.js";
 import { verifyPassphrase, hashPassphrase } from "./passphrase.js";
 import { validateArtistProfile } from "./artist-profile.js";
@@ -20,7 +21,9 @@ import {
 } from "./workspace.js";
 import { timesMatchLyrics } from "../public/lyric-times.js";
 
-const { LEGACY_ARTIST, playlistKey, playlistLock, lyricsLocation, publishedLyricTimes, writePlaylist } = await import(
+const {
+  LEGACY_ARTIST, MAX_SCENE_IMAGES, playlistKey, playlistLock, lyricsLocation, publishedImages, publishedLyricTimes, queryTrackImages, writePlaylist
+} = await import(
   existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
 );
 
@@ -795,6 +798,17 @@ async function createArtist(workspace, profile, fields) {
 
 // Long enough for an editing session; the list is reloaded far more often.
 const COVER_PREVIEW_SECONDS = 60 * 60;
+const previewUrl = (key) => getSignedUrl(getS3(), new GetObjectCommand({
+  Bucket: required("ADMIN_UPLOAD_BUCKET"),
+  Key: key
+}), { expiresIn: COVER_PREVIEW_SECONDS }).catch(() => null);
+
+// A picture for the song's scene as the admin shows it: from the media CDN
+// once media-job has rendered it, until then the upload itself.
+async function imageForAdmin({ id, state, focus_x: x, focus_y: y, variants, upload_key: uploadKey, failure_reason: reason }) {
+  const mediaBase = (process.env.ADMIN_MEDIA_PUBLIC_BASE_URL || "https://media.trakks.org").replace(/\/$/, "");
+  return { id, state, x, y, reason, url: variants?.length ? `${mediaBase}/${variants[0].key}` : await previewUrl(uploadKey) };
+}
 
 async function listTracks(artist) {
   const { rows } = await getPool().query(`
@@ -831,10 +845,15 @@ async function listTracks(artist) {
   await Promise.all(rows.map(async (row) => {
     const key = coverPreviewKey(row);
     if (!key) return;
-    row.cover_preview_url = await getSignedUrl(getS3(), new GetObjectCommand({
-      Bucket: required("ADMIN_UPLOAD_BUCKET"),
-      Key: key
-    }), { expiresIn: COVER_PREVIEW_SECONDS }).catch(() => null);
+    row.cover_preview_url = await previewUrl(key);
+  }));
+  // Null without the table: the admin then leaves the pictures out.
+  const images = await queryTrackImages(getPool(),
+    `SELECT i.* FROM energy_hour.track_image i JOIN energy_hour.track t ON t.id=i.track_id
+     WHERE t.artist_id=$1 AND i.state <> 'requested' ORDER BY i.position, i.created_at, i.id`, [artist.id]);
+  const imagesOf = Map.groupBy(images || [], (image) => image.track_id);
+  await Promise.all(rows.map(async (row) => {
+    row.images = images && await Promise.all((imagesOf.get(row.id) || []).map(imageForAdmin));
   }));
   return json(200, { tracks: rows });
 }
@@ -1060,6 +1079,8 @@ async function deleteTrack(trackId) {
   const track = trackRows[0];
 
   const { rows: uploadRows } = await getPool().query("SELECT object_key FROM energy_hour.track_upload WHERE track_id=$1", [trackId]);
+  const imageRows = await queryTrackImages(getPool(), "SELECT upload_key, variants FROM energy_hour.track_image WHERE track_id=$1", [trackId]) || [];
+  uploadRows.push(...imageRows.map((row) => ({ object_key: row.upload_key })));
 
   let lyricsKey;
   if (track.submitted_at) {
@@ -1113,7 +1134,8 @@ async function deleteTrack(trackId) {
       track.cover_object_key,
       track.thumbnail_object_key,
       track.energy_object_key,
-      lyricsKey
+      lyricsKey,
+      ...imageRows.flatMap(({ variants }) => (variants || []).map(({ key }) => key))
     ].filter((key, index, keys) => key && keys.indexOf(key) === index);
     if (mediaKeys.length) {
       try {
@@ -1236,6 +1258,7 @@ async function publishTrackEntry(trackId) {
       remixOf: row.remix_of_id || undefined,
       lyrics: lyrics.url,
       lyricTimes: publishedLyricTimes(row),
+      images: await publishedImages(lockClient, trackId, mediaBase),
       release: {
         type: row.release_type || undefined,
         date: row.release_date || undefined,
@@ -1586,6 +1609,143 @@ async function validateUpload(trackId, uploadId) {
   }
 }
 
+// ---- Pictures for the song's scene ----
+// They have a table of their own (track_image), apart from track_upload: a
+// track has several, and a new one must not put the whole track back in
+// media-job's queue. media-job renders them once the track is published.
+
+const IMAGE_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+const IMAGE_UPLOAD_SECONDS = 900;
+
+async function routeImages(event, method, trackId, imageId, validate) {
+  if (imageId && !UUID_PATTERN.test(imageId)) return json(404, { error: "Bilden finns inte." });
+  let input = {};
+  if (method !== "DELETE" && !validate) {
+    const bytes = decodeBody(event);
+    if (bytes.length > MAX_BODY_BYTES) return json(413, { error: "Request too large." });
+    try { input = JSON.parse(bytes.toString("utf8")); } catch { return json(400, { error: "Invalid JSON." }); }
+  }
+  try {
+    if (!imageId && method === "POST") return await addImage(trackId, input);
+    if (!imageId && method === "PUT") return await orderImages(trackId, input);
+    if (validate && method === "POST") return await validateImage(trackId, imageId);
+    if (imageId && !validate && method === "PATCH") return await focusImage(trackId, imageId, input);
+    if (imageId && !validate && method === "DELETE") return await deleteImage(trackId, imageId);
+  } catch (error) {
+    if (error instanceof ValidationError) return json(422, { error: error.message });
+    throw error;
+  }
+  return json(404, { error: "Not found." });
+}
+
+function auditImage(action, trackId) {
+  return getPool().query("INSERT INTO energy_hour.admin_audit(id,action,track_id) VALUES($1,$2,$3)", [randomUUID(), action, trackId]);
+}
+
+// What listeners see only changes for a published track, and only with a
+// picture that has been rendered.
+async function publishImages(trackId) {
+  const { rowCount } = await getPool().query("SELECT 1 FROM energy_hour.track WHERE id=$1 AND submitted_at IS NOT NULL", [trackId]);
+  if (rowCount) await publishTrackEntry(trackId);
+}
+
+async function addImage(trackId, input) {
+  const extension = Object.hasOwn(IMAGE_TYPES, input?.contentType) ? IMAGE_TYPES[input.contentType] : null;
+  if (!extension) return json(415, { error: "Välj en bild i formatet JPEG, PNG eller WebP." });
+  // An upload that never came is given up once its address has expired.
+  await getPool().query(
+    "DELETE FROM energy_hour.track_image WHERE track_id=$1 AND state='requested' AND created_at < now() - make_interval(secs => $2)",
+    [trackId, IMAGE_UPLOAD_SECONDS]
+  );
+  const id = randomUUID();
+  const uploadKey = `uploads/${trackId}/${id}.${extension}`;
+  const { rowCount } = await getPool().query(
+    `INSERT INTO energy_hour.track_image(id,track_id,upload_key,position)
+     SELECT $1::uuid,$2,$3,coalesce(max(position),0)+1 FROM energy_hour.track_image WHERE track_id=$2
+     HAVING count(*) < $4`,
+    [id, trackId, uploadKey, MAX_SCENE_IMAGES]
+  );
+  if (!rowCount) return json(409, { error: `En låt kan ha högst ${MAX_SCENE_IMAGES} bilder i scenen.` });
+  const url = await getSignedUrl(getS3(), new PutObjectCommand({
+    Bucket: required("ADMIN_UPLOAD_BUCKET"),
+    Key: uploadKey,
+    ContentType: input.contentType,
+    CacheControl: "no-store"
+  }), { expiresIn: IMAGE_UPLOAD_SECONDS });
+  return json(201, { id, url });
+}
+
+async function findImage(trackId, imageId) {
+  const { rows: [image] } = await getPool().query("SELECT * FROM energy_hour.track_image WHERE id=$1 AND track_id=$2", [imageId, trackId]);
+  return image;
+}
+
+function deleteObjects(bucket, keys) {
+  return getS3().send(new DeleteObjectsCommand({ Bucket: required(bucket), Delete: { Objects: keys.map((Key) => ({ Key })) } }));
+}
+
+async function validateImage(trackId, imageId) {
+  const image = await findImage(trackId, imageId);
+  if (!image) return json(404, { error: "Bilden finns inte." });
+  if (image.state === "requested") {
+    const object = { Bucket: required("ADMIN_UPLOAD_BUCKET"), Key: image.upload_key };
+    try {
+      const head = await getS3().send(new HeadObjectCommand(object));
+      assertUploadSize("image", head.ContentLength);
+      validateSceneImage(await streamToBuffer((await getS3().send(new GetObjectCommand(object))).Body));
+    } catch (error) {
+      // Nothing of a refused picture is kept.
+      await getPool().query("DELETE FROM energy_hour.track_image WHERE id=$1", [imageId]);
+      await deleteObjects("ADMIN_UPLOAD_BUCKET", [image.upload_key]).catch(() => {});
+      if (error instanceof ValidationError) throw error;
+      console.error("Picture validation error", error);
+      throw new ValidationError("Bilden kunde inte kontrolleras. Försök igen.");
+    }
+    await getPool().query("UPDATE energy_hour.track_image SET state='validated', updated_at=now() WHERE id=$1 AND state='requested'", [imageId]);
+    await auditImage("add-image", trackId);
+  }
+  return json(200, { image: await imageForAdmin(await findImage(trackId, imageId) || image) });
+}
+
+async function orderImages(trackId, input) {
+  const { rows } = await getPool().query("SELECT id FROM energy_hour.track_image WHERE track_id=$1 AND state <> 'requested'", [trackId]);
+  const order = validateImageOrder(input, rows.map(({ id }) => id));
+  await getPool().query(
+    `UPDATE energy_hour.track_image i SET position=o.position, updated_at=now()
+     FROM unnest($2::uuid[]) WITH ORDINALITY AS o(id, position) WHERE i.id=o.id AND i.track_id=$1`,
+    [trackId, order]
+  );
+  await publishImages(trackId);
+  return json(200, { ok: true });
+}
+
+async function focusImage(trackId, imageId, input) {
+  const { rowCount } = await getPool().query(
+    "UPDATE energy_hour.track_image SET focus_x=$3, focus_y=$4, updated_at=now() WHERE id=$1 AND track_id=$2",
+    [imageId, trackId, ...validateImageFocus(input)]
+  );
+  if (!rowCount) return json(404, { error: "Bilden finns inte." });
+  await publishImages(trackId);
+  return json(200, { ok: true });
+}
+
+// Takes the picture out of the playlist first, then removes its files. A page
+// that is already open shows the cover instead (see trakks-scene.js).
+async function deleteImage(trackId, imageId) {
+  const { rows: [image] } = await getPool().query(
+    "DELETE FROM energy_hour.track_image WHERE id=$1 AND track_id=$2 RETURNING upload_key, variants", [imageId, trackId]
+  );
+  if (!image) return json(404, { error: "Bilden finns inte." });
+  await auditImage("delete-image", trackId);
+  await publishImages(trackId);
+  const files = [["ADMIN_UPLOAD_BUCKET", [image.upload_key]]];
+  if (image.variants?.length) files.push(["ADMIN_MEDIA_BUCKET", image.variants.map(({ key }) => key)]);
+  for (const [bucket, keys] of files) {
+    await deleteObjects(bucket, keys).catch((error) => console.error(`Could not delete the files of picture ${imageId}`, error));
+  }
+  return json(200, { ok: true });
+}
+
 export async function handle(event = {}) {
   const response = await route(event);
   // HEAD gets the same status and headers as GET, without a body.
@@ -1647,13 +1807,13 @@ async function route(event) {
   if (artistMatch && method === "DELETE") return deleteArtist(artistMatch[1], user);
   const publishMatch = path.match(/^\/api\/artists\/([^/]+)\/publish$/);
   if (publishMatch && method === "POST") return publishArtist(publishMatch[1], user);
-  const trackRoute = path.match(/^\/api\/tracks(?:\/([^/]+)(?:\/(submit|move|originals|upload-url|uploaded|uploads\/([^/]+)\/validate))?)?$/);
+  const trackRoute = path.match(/^\/api\/tracks(?:\/([^/]+)(?:\/(submit|move|originals|upload-url|uploaded|uploads\/([^/]+)\/validate|images(?:\/([^/]+)(\/validate)?)?))?)?$/);
   if (trackRoute) return routeTracks(event, method, trackRoute, user);
   if (method === "GET" && path === "/") return json(200, { ok: true, ui: "/admin" });
   return json(404, { error: "Not found." });
 }
 
-async function routeTracks(event, method, [, trackId, action, uploadId], user) {
+async function routeTracks(event, method, [, trackId, action, uploadId, imageId, validate], user) {
   const artistId = Object.entries(event.headers || {})
     .find(([key]) => key.toLowerCase() === "x-artist-id")?.[1];
   if (typeof artistId !== "string" || !UUID_PATTERN.test(artistId)) {
@@ -1672,6 +1832,7 @@ async function routeTracks(event, method, [, trackId, action, uploadId], user) {
       "SELECT 1 FROM energy_hour.track WHERE id=$1 AND artist_id=$2", [trackId, artist.id]
     );
     if (!rowCount) return json(404, { error: "Track not found." });
+    if (action?.startsWith("images")) return routeImages(event, method, trackId, imageId, Boolean(validate));
     if (method === "PATCH" && !action) return updateTrack(event, trackId, user);
     if (method === "DELETE" && !action) return deleteTrack(trackId);
     if (method === "GET" && action === "originals") return searchOriginals(event, trackId, artist, user);

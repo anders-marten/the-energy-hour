@@ -310,6 +310,74 @@ test("database sign-in and workspace memberships scope the entire track workflow
     await request("PATCH", path, { ...own, body: { title: "Annat", slug: "annat-" + artistId }, status: 409 });
     await request("PATCH", path, { ...own, body: { title: slug } });
 
+    await t.test("pictures for the scene are uploaded, ordered, focused and removed", async () => {
+      const images = path + "/images";
+      // Only the start of a PNG, which is where its size is.
+      const png = (width, height) => {
+        const bytes = Buffer.alloc(64);
+        Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(bytes);
+        bytes.writeUInt32BE(width, 16);
+        bytes.writeUInt32BE(height, 20);
+        return bytes;
+      };
+      const listed = async () => (await request("GET", "/api/tracks", own)).tracks.find(({ id }) => id === trackId).images;
+      const published = async () => (await playlist()).find(({ id }) => id === trackId).images;
+      const add = async (body, status = 200) => {
+        const { id, url } = await request("POST", images, { ...own, body: { contentType: "image/png" }, status: 201 });
+        assert.equal((await fetch(url, { method: "PUT", headers: { "Content-Type": "image/png" }, body })).ok, true);
+        return { id, ...await request("POST", `${images}/${id}/validate`, { ...own, status }) };
+      };
+      assert.deepEqual(await listed(), []);
+      await request("POST", images, { ...own, body: { contentType: "image/heic" }, status: 415 });
+      assert.match((await add(png(640, 480), 422)).error, /minst 800/);
+      await add(Buffer.from("not a picture"), 422);
+      const [first, second] = [await add(png(1600, 900)), await add(png(900, 1600))];
+      assert.deepEqual([first.image.state, first.image.x, first.image.y], ["validated", 50, 50]);
+      assert.equal((await fetch(first.image.url)).ok, true, "shown from the upload until it is rendered");
+      assert.deepEqual((await listed()).map(({ id }) => id), [first.id, second.id]);
+      assert.equal(await published(), undefined, "not before media-job has rendered them");
+
+      // As media-job leaves them.
+      for (const { id } of [first, second]) {
+        const key = `${slug}/${trackId}-scene-${id.slice(0, 8)}-1280-01234567.webp`;
+        await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: "webp" }));
+        await owner.query("UPDATE energy_hour.track_image SET state='ready', variants=$2 WHERE id=$1",
+          [id, JSON.stringify([{ key, width: 1280, height: 720 }])]);
+      }
+      await request("PUT", images, { ...own, body: { order: [second.id, first.id] } });
+      await request("PATCH", `${images}/${second.id}`, { ...own, body: { x: 20, y: 35 } });
+      const urlOf = ({ id }) => `${endpoint}/${bucket}/${slug}/${trackId}-scene-${id.slice(0, 8)}-1280-01234567.webp`;
+      assert.deepEqual(await published(), [
+        { x: 20, y: 35, set: [{ url: urlOf(second), width: 1280, height: 720 }] },
+        { x: 50, y: 50, set: [{ url: urlOf(first), width: 1280, height: 720 }] }
+      ]);
+      assert.deepEqual((await listed()).map(({ id, url }) => [id, url]), [[second.id, urlOf(second)], [first.id, urlOf(first)]]);
+
+      for (const order of [[first.id], [first.id, first.id], [first.id, randomUUID()], null]) {
+        await request("PUT", images, { ...own, body: { order }, status: 422 });
+      }
+      for (const focus of [{ x: -1, y: 5 }, { x: 5 }, { x: 5.5, y: 5 }]) {
+        await request("PATCH", `${images}/${first.id}`, { ...own, body: focus, status: 422 });
+      }
+      // Another track's pictures cannot be reached through this one.
+      const other = { artist: THE_ENERGY_HOUR };
+      await request("PATCH", `/api/tracks/${legacyId}/images/${first.id}`, { ...other, body: { x: 1, y: 1 }, status: 404 });
+      await request("DELETE", `/api/tracks/${legacyId}/images/${first.id}`, { ...other, status: 404 });
+      await request("POST", `/api/tracks/${legacyId}/images`, { ...own, artist: THE_ENERGY_HOUR, body: { contentType: "image/png" }, status: 404 });
+
+      for (let count = 2; count < 6; count += 1) await add(png(1600, 900));
+      assert.match((await request("POST", images, { ...own, body: { contentType: "image/png" }, status: 409 })).error, /högst 6/);
+      const files = async () => (await s3.send(new ListObjectsV2Command({ Bucket: bucket }))).Contents.map(({ Key }) => Key)
+        .filter((key) => key.includes(first.id) || key.includes(`scene-${first.id.slice(0, 8)}`));
+      assert.equal((await files()).length, 2);
+      await request("DELETE", `${images}/${first.id}`, own);
+      assert.deepEqual(await files(), [], "its files go with it");
+      assert.deepEqual((await published()).map(({ set }) => set[0].url), [urlOf(second)]);
+      await request("DELETE", `${images}/${first.id}`, { ...own, status: 404 });
+      for (const { id } of await listed()) await request("DELETE", `${images}/${id}`, own);
+      assert.equal(await published(), undefined);
+    });
+
     await t.test("the lyrics' times are saved with the track, and approved for its lyrics only", async () => {
       const line = (text, at) => ({ text, at, unsure: false });
       const saved = async () => (await request("GET", "/api/tracks", own)).tracks.find(({ id }) => id === trackId).lyric_times;

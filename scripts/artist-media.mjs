@@ -82,3 +82,32 @@ export function publishedLyricTimes(row) {
   if (times.audio && times.audio !== row.audio_object_key) return undefined;
   return times.lines.map(({ at }) => at);
 }
+
+// The most pictures of its own a track can have in the song's scene.
+export const MAX_SCENE_IMAGES = 6;
+
+// Runs a query on energy_hour.track_image. Null while the database does not
+// have the table yet (025_track_images.sql), so that tracks can still be
+// listed and published then.
+export async function queryTrackImages(client, sql, values) {
+  try {
+    return (await client.query(sql, values)).rows;
+  } catch (error) {
+    if (error.code === "42P01") return null;
+    throw error;
+  }
+}
+
+// A track's own pictures for the playlist ("images"), in order: where a crop
+// must look (percent) and the renderings media-job has made, smallest first.
+// Undefined without any, which leaves them out of the entry.
+export async function publishedImages(client, trackId, mediaBase) {
+  const rows = await queryTrackImages(client,
+    `SELECT focus_x, focus_y, variants FROM energy_hour.track_image
+     WHERE track_id=$1 AND state='ready' ORDER BY position, created_at, id LIMIT ${MAX_SCENE_IMAGES}`, [trackId]);
+  if (!rows?.length) return undefined;
+  const base = mediaBase.replace(/\/$/, "");
+  return rows.map(({ focus_x: x, focus_y: y, variants }) => ({
+    x, y, set: variants.map(({ key, width, height }) => ({ url: `${base}/${key}`, width, height }))
+  }));
+}
