@@ -41,16 +41,16 @@
        (.under) from that edge, and may stop at half (.split, with the line at
        --c and --d) beside the one before (.yields). On a wide screen the same
        is turned on its side. */
-    .scene-shot { position: absolute; inset: 0; --a: 100%; --b: 100%; --c: 44%; --d: 56%; --lean: 6%; --ease: cubic-bezier(.2, .8, .2, 1);
+    .scene-shot { position: absolute; inset: 0; --a: 100%; --b: 100%; --c: 44%; --d: 56%; --lean: 6%; --ease: cubic-bezier(.2, .8, .2, 1); --settle: cubic-bezier(.5, 0, .2, 1);
       --near: polygon(0 0, 100% 0, 100% 0, 0 0); --far: polygon(0 var(--a), 100% var(--b), 100% var(--b), 0 var(--a));
       --first: polygon(0 0, 100% 0, 100% var(--d), 0 var(--c)); --last: polygon(0 var(--c), 100% var(--d), 100% var(--b), 0 var(--a));
       --whole: polygon(0 0, 100% 0, 100% var(--b), 0 var(--a));
-      --from: var(--near); --to: var(--whole); clip-path: var(--to); animation: scene-cut 1.1s var(--ease); transition: clip-path 1.1s var(--ease); }
+      --from: var(--near); --to: var(--whole); clip-path: var(--to); animation: scene-cut 1.1s var(--ease); transition: clip-path 1.1s var(--settle); }
     .scene-shot.under { --from: var(--far); }
     .scene-shot.split { --to: var(--first); }
     .scene-shot.split.under { --to: var(--last); }
     /* In its half a picture moves so that what matters in it still shows. */
-    .scene-shot i { transition: translate 1.1s var(--ease); }
+    .scene-shot i { transition: translate 1.1s var(--settle), inset 1.1s var(--settle); }
     :is(.split:not(.under), .yields.under) i { translate: var(--first-half); }
     :is(.split.under, .yields:not(.under)) i { translate: var(--last-half); }
     /* Three slanted strips, like the shards of the mark, one after the other. */
@@ -67,6 +67,8 @@
     .scene-shot i { position: absolute; inset: 0; background-size: cover; background-position: var(--x) var(--y); transform-origin: var(--x) var(--y); animation: scene-drift 22s linear both; }
     /* The picture's slanted edge follows the lean of the story. */
     .tells .scene-shot { --a: 54%; --b: 66%; --c: 24%; --d: 36%; --lean: 3%; }
+    /* With text on the stage the picture fills what is left of it. It gets
+       there together with its edge, so that it never jumps. */
     :is(.tells, .sings) .scene-shot i { inset: 0 0 34%; }
     /* The lyrics lean the other way. */
     .sings .scene-shot { --a: 66%; --b: 54%; --c: 36%; --d: 24%; --lean: -3%; }
@@ -134,7 +136,14 @@
       :is(.split:not(.under), .yields.under) i { translate: var(--right-half); }
       :is(.split.under, .yields:not(.under)) i { translate: var(--left-half); }
       :is(.tells, .sings) .scene-shot i { inset: 0 0 0 40%; }
-      :is(.tells, .sings) .scene-shade { background: linear-gradient(90deg, color-mix(in srgb, var(--cover-color) 45%, rgb(0 0 0 / 78%)), transparent 66%); }
+      /* A gradient cannot turn smoothly, so the one beside the text fades in
+         over the other. */
+      .scene-shade, :is(.tells, .sings) .scene-shade { background: none; opacity: 1; }
+      .scene-shade::before, .scene-shade::after { content: ""; position: absolute; inset: 0; transition: opacity .8s; }
+      .scene-shade::before { background: linear-gradient(transparent 34%, color-mix(in srgb, var(--cover-color) 45%, rgb(0 0 0 / 78%)) 66%, rgb(0 0 0 / 86%)); opacity: .4; }
+      .scene-shade::after { background: linear-gradient(90deg, color-mix(in srgb, var(--cover-color) 45%, rgb(0 0 0 / 78%)), transparent 66%); opacity: 0; }
+      :is(.tells, .sings) .scene-shade::before { opacity: 0; }
+      :is(.tells, .sings) .scene-shade::after { opacity: 1; }
       .scene-text { left: 5vw; right: 56vw; top: 14%; bottom: 18%; }
       .sings .scene-text { top: 14%; justify-content: center; gap: 20px; transform-origin: 0 50%; }
       .scene-text p { font-size: clamp(28px, 4vw, 64px); }
@@ -144,5 +153,5 @@
     @media (prefers-reduced-motion: reduce) {
       .scene-shot, .scene-shot b, .scene-shot i, .scene-text p { animation: none; }
       .scene-shot i { transform: scale(var(--s)); }
-      .scene-shot, .scene-shot i, .scene-shade, .scene-text, .scene-top, .scene-controls, #assistant, #scene-ask { transition: none; }
+      .scene-shot, .scene-shot i, .scene-shade, .scene-shade::before, .scene-shade::after, .scene-text, .scene-top, .scene-controls, #assistant, #scene-ask { transition: none; }
     }
