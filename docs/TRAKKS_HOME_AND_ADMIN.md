@@ -44,7 +44,9 @@ The code is `admin/scripts/trakks-scene.js` and `admin/scripts/trakks-scene.css`
 
 ## A song's own pictures in the scene
 
-A track can have up to six pictures of its own (AND-173). In the scene they take turns with the cover at the cuts: the cover first, then the pictures in order, then the cover again. Without pictures the scene is as before. They are fetched only while the scene is open, one ahead, in the smallest size that fills the screen; one that has not come in time gives way to the cover.
+A track can have up to six pictures of its own (AND-173). In the scene they take turns with the cover at the cuts: the cover first, then the pictures in order, then the cover again. With three or more pictures the cover comes back sooner, after two pictures and then after three. The scene closes in on the point marked in each picture, and starts closer the next time it shows. Without pictures the scene is as before. They are fetched only while the scene is open, one ahead, in the smallest size that fills the screen; one that has not come in time gives way to the cover.
+
+The picture changes in three ways, all along the same slant as the text (`sceneMoves` in `trakks-scene.js`). A sweep comes from either side. A split stops halfway, so that both pictures show for a few seconds; it is used at most every other time, and never in a song with only a cover. Shards, three slanted strips, are kept for at most three places where the music lifts the most. The track's id decides the sides, so a song looks the same every time. After a seek, a swipe or a change of track, and with reduced motion, it is always a plain sweep.
 
 They are added in the admin, in "Bilder i scenen" under the cover in the Text tab: one or several at a time, as JPEG, PNG or WebP of at most 20 MB and at least 800 pixels on the longest side. A click in a picture marks what a crop must keep, and the two small pictures show how a phone and a computer crop it. Every change is saved at once; on a published track the pages follow when they are next built.
 

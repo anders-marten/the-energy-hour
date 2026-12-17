@@ -36,16 +36,43 @@
     #scene[hidden] { display: none; }
     .scene-blur { position: absolute; inset: -12%; background: var(--cover) center / cover; filter: blur(38px) saturate(1.25) brightness(.72); }
     .scene-shots { position: absolute; inset: 0; }
-    .scene-shot { position: absolute; inset: 0; --from: polygon(0 0, 100% 0, 100% 0, 0 0); --to: polygon(0 0, 100% 0, 100% 100%, 0 100%);
-      clip-path: var(--to); animation: scene-cut 1.1s cubic-bezier(.2, .8, .2, 1); transition: clip-path 1s cubic-bezier(.2, .8, .2, 1); }
+    /* A picture fills the stage down to the edge towards the text: --a is where
+       that edge is at the left, --b at the right. It sweeps in from the top, or
+       (.under) from that edge, and may stop at half (.split, with the line at
+       --c and --d) beside the one before (.yields). On a wide screen the same
+       is turned on its side. */
+    .scene-shot { position: absolute; inset: 0; --a: 100%; --b: 100%; --c: 44%; --d: 56%; --lean: 6%; --ease: cubic-bezier(.2, .8, .2, 1);
+      --near: polygon(0 0, 100% 0, 100% 0, 0 0); --far: polygon(0 var(--a), 100% var(--b), 100% var(--b), 0 var(--a));
+      --first: polygon(0 0, 100% 0, 100% var(--d), 0 var(--c)); --last: polygon(0 var(--c), 100% var(--d), 100% var(--b), 0 var(--a));
+      --whole: polygon(0 0, 100% 0, 100% var(--b), 0 var(--a));
+      --from: var(--near); --to: var(--whole); clip-path: var(--to); animation: scene-cut 1.1s var(--ease); transition: clip-path 1.1s var(--ease); }
+    .scene-shot.under { --from: var(--far); }
+    .scene-shot.split { --to: var(--first); }
+    .scene-shot.split.under { --to: var(--last); }
+    /* In its half a picture moves so that what matters in it still shows. */
+    .scene-shot i { transition: translate 1.1s var(--ease); }
+    :is(.split:not(.under), .yields.under) i { translate: var(--first-half); }
+    :is(.split.under, .yields:not(.under)) i { translate: var(--last-half); }
+    /* Three slanted strips, like the shards of the mark, one after the other. */
+    .scene-shot b { position: absolute; inset: 0; }
+    .scene-shot.shards { animation: none; }
+    .shards b { --way: translate(-104%, -7%); clip-path: polygon(0 calc(var(--a) * var(--k) - var(--lean)), 100% calc(var(--b) * var(--k) + var(--lean)), 100% calc(var(--b) * var(--l) + var(--lean)), 0 calc(var(--a) * var(--l) - var(--lean)));
+      animation: scene-shard .75s var(--ease) backwards; }
+    .shards b:nth-child(1) { --k: -1; --l: .336; }
+    .shards b:nth-child(2) { --k: .333; --l: .67; --way: translate(104%, 7%); animation-delay: .16s; }
+    .shards b:nth-child(3) { --k: .667; --l: 2; animation-delay: .32s; }
+    .scene-shot.shards b:only-child { clip-path: none; animation: none; }
+    .sings .shards b { --way: translate(-104%, 7%); }
+    .sings .shards b:nth-child(2) { --way: translate(104%, -7%); }
     .scene-shot i { position: absolute; inset: 0; background-size: cover; background-position: var(--x) var(--y); transform-origin: var(--x) var(--y); animation: scene-drift 22s linear both; }
     /* The picture's slanted edge follows the lean of the story. */
-    .tells .scene-shot { --to: polygon(0 0, 100% 0, 100% 66%, 0 54%); }
+    .tells .scene-shot { --a: 54%; --b: 66%; --c: 24%; --d: 36%; --lean: 3%; }
     :is(.tells, .sings) .scene-shot i { inset: 0 0 34%; }
     /* The lyrics lean the other way. */
-    .sings .scene-shot { --to: polygon(0 0, 100% 0, 100% 54%, 0 66%); }
+    .sings .scene-shot { --a: 66%; --b: 54%; --c: 36%; --d: 24%; --lean: -3%; }
     @keyframes scene-cut { from { clip-path: var(--from); } }
-    @keyframes scene-drift { from { transform: scale(var(--s)); } to { transform: scale(calc(var(--s) + .22)) translate(var(--dx), -1.5%); } }
+    @keyframes scene-shard { from { transform: var(--way); } }
+    @keyframes scene-drift { from { transform: scale(var(--s)); } to { transform: scale(calc(var(--s) + var(--grow))) translate(var(--dx), -1.5%); } }
     /* The picture brightens a little with the music. */
     .scene-dim { position: absolute; inset: 0; background: #000; opacity: .2; pointer-events: none; }
     .scene-shade { position: absolute; inset: 0; background: linear-gradient(transparent 34%, color-mix(in srgb, var(--cover-color) 45%, rgb(0 0 0 / 78%)) 66%, rgb(0 0 0 / 86%)); opacity: .4; transition: opacity .8s; pointer-events: none; }
@@ -94,9 +121,18 @@
     #scene.idle { cursor: none; }
     .idle .scene-top { opacity: 0; pointer-events: none; }
     @media (min-width: 860px), (max-height: 520px) {
-      .scene-shot { --from: polygon(100% 0, 100% 0, 100% 100%, 100% 100%); }
-      .tells .scene-shot { --to: polygon(40% 0, 100% 0, 100% 100%, 52% 100%); }
-      .sings .scene-shot { --to: polygon(52% 0, 100% 0, 100% 100%, 40% 100%); }
+      /* --a and --c are at the top here, --b and --d at the bottom. */
+      .scene-shot { --a: 0%; --b: 0%;
+        --near: polygon(100% 0, 100% 0, 100% 100%, 100% 100%); --far: polygon(var(--a) 0, var(--a) 0, var(--b) 100%, var(--b) 100%);
+        --first: polygon(var(--c) 0, 100% 0, 100% 100%, var(--d) 100%); --last: polygon(var(--a) 0, var(--c) 0, var(--d) 100%, var(--b) 100%);
+        --whole: polygon(var(--a) 0, 100% 0, 100% 100%, var(--b) 100%); }
+      .tells .scene-shot { --a: 40%; --b: 52%; --c: 67%; --d: 79%; }
+      .sings .scene-shot { --a: 52%; --b: 40%; --c: 79%; --d: 67%; }
+      .shards b, .sings .shards b { --way: translate(-7%, -104%);
+        clip-path: polygon(calc(var(--a) + (100% - var(--a)) * var(--k) - var(--lean)) 0, calc(var(--a) + (100% - var(--a)) * var(--l) - var(--lean)) 0, calc(var(--b) + (100% - var(--b)) * var(--l) + var(--lean)) 100%, calc(var(--b) + (100% - var(--b)) * var(--k) + var(--lean)) 100%); }
+      .shards b:nth-child(2), .sings .shards b:nth-child(2) { --way: translate(7%, 104%); }
+      :is(.split:not(.under), .yields.under) i { translate: var(--right-half); }
+      :is(.split.under, .yields:not(.under)) i { translate: var(--left-half); }
       :is(.tells, .sings) .scene-shot i { inset: 0 0 0 40%; }
       :is(.tells, .sings) .scene-shade { background: linear-gradient(90deg, color-mix(in srgb, var(--cover-color) 45%, rgb(0 0 0 / 78%)), transparent 66%); }
       .scene-text { left: 5vw; right: 56vw; top: 14%; bottom: 18%; }
@@ -106,7 +142,7 @@
     }
     @media (max-height: 520px) { .scene-text, .sings .scene-text { top: 18%; bottom: 32px; } .scene-text p, .scene-text p.long { font-size: 24px; } }
     @media (prefers-reduced-motion: reduce) {
-      .scene-shot, .scene-shot i, .scene-text p { animation: none; }
+      .scene-shot, .scene-shot b, .scene-shot i, .scene-text p { animation: none; }
       .scene-shot i { transform: scale(var(--s)); }
-      .scene-shot, .scene-shade, .scene-text, .scene-top, .scene-controls, #assistant, #scene-ask { transition: none; }
+      .scene-shot, .scene-shot i, .scene-shade, .scene-text, .scene-top, .scene-controls, #assistant, #scene-ask { transition: none; }
     }
