@@ -91,7 +91,26 @@ function artistSchema() {
   };
 }
 
-function recordingSchema(track, slug, lyricsText) {
+// What the cover is called wherever it is shown, for image search too.
+const coverAlt = (title) => `${title} – ${ARTIST_NAME}, cover art`;
+
+// The cover with who made it and who holds the rights, which Google can show
+// next to it in image search. The size is left out when it is not known.
+function coverSchema(track, slug, image, size) {
+  return {
+    "@type": "ImageObject",
+    "@id": `${trackUrl(slug)}#cover`,
+    url: image,
+    contentUrl: image,
+    caption: coverAlt(track.title),
+    ...(size ? { width: size.width, height: size.height } : {}),
+    creator: { "@type": "MusicGroup", "@id": `${SITE_URL}/#artist`, name: ARTIST_NAME },
+    creditText: ARTIST_NAME,
+    copyrightNotice: `© ${ARTIST_NAME}`
+  };
+}
+
+function recordingSchema(track, slug, lyricsText, coverSize) {
   const recording = {
     "@type": "MusicRecording",
     "@id": `${trackUrl(slug)}#recording`,
@@ -103,7 +122,7 @@ function recordingSchema(track, slug, lyricsText) {
   if (duration) recording.duration = duration;
   if (track.teaser) recording.description = track.teaser;
   const image = absoluteUrl(track.cover || track.thumbnail);
-  if (image) recording.image = image;
+  if (image) recording.image = coverSchema(track, slug, image, coverSize);
   if (track.audio) {
     recording.audio = {
       "@type": "AudioObject",
@@ -260,7 +279,7 @@ function trackNavHtml(previous, next) {
     if (!item) return "<span></span>";
     const art = absoluteUrl(item.image);
     return `<a class="track-card" rel="${rel}" href="${escapeHtml(trackUrl(item.slug))}">`
-      + (art ? `<img src="${escapeHtml(art)}" alt="" width="56" height="56" loading="lazy">` : `<span class="no-art"></span>`)
+      + (art ? `<img src="${escapeHtml(art)}" alt="${escapeHtml(coverAlt(item.title))}" width="56" height="56" loading="lazy">` : `<span class="no-art"></span>`)
       + `<span><small>${label}</small><strong>${escapeHtml(item.title)}</strong></span></a>`;
   };
   return `<nav class="tracks" aria-label="More tracks">${link(previous, "prev", "← Previous track")}${link(next, "next", "Next track →")}</nav>`;
@@ -349,19 +368,26 @@ const WAVE_PLAYER_SCRIPT = `(() => {
 // listeningScript is the source of src/listening-stats.js, passed in by the
 // site build (this renderer never reads files). Without it, or without a
 // track id, the page counts no listens.
-function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous = null, next = null, more = [], listeningScript = "" } = {}) {
+function trackPage(track, { slug, lyricsText = track.lyricsText || "", previous = null, next = null, more = [], listeningScript = "", coverSize = null } = {}) {
   if (!slug) throw new Error("trackPage requires an explicit slug.");
   const url = trackUrl(slug);
   const title = `${track.title} – ${ARTIST_NAME}`;
   const description = track.teaser || firstSentence(track.story) || ARTIST_DESCRIPTION;
-  const image = absoluteUrl(track.cover || track.thumbnail) || absoluteUrl(ARTIST.ogImage);
+  const cover = absoluteUrl(track.cover || track.thumbnail);
+  const image = cover || absoluteUrl(ARTIST.ogImage);
+  const imageAlt = cover ? coverAlt(track.title) : ARTIST_NAME;
+  const imageTags = [
+    ["og:image", image],
+    ...(cover && coverSize ? [["og:image:width", coverSize.width], ["og:image:height", coverSize.height]] : []),
+    ["og:image:alt", imageAlt]
+  ].map(([property, content]) => `<meta property="${property}" content="${escapeHtml(content)}">\n  `).join("");
   const t = escapeHtml(title);
   const d = escapeHtml(description);
   // The cover colour the media job derives (see pickCoverColor in
   // media-job/src/service.js), as the same soft glow the app's player panel
   // uses; tracks without one keep the plain dark background.
   const glow = /^#[0-9a-f]{6}$/.test(track.color || "") ? track.color : "#26222d";
-  const schema = renderSchemaScript([artistSchema(), recordingSchema(track, slug, lyricsText)]);
+  const schema = renderSchemaScript([artistSchema(), recordingSchema(track, slug, lyricsText, coverSize)]);
   const video = trackVideo(track);
   const alternates = languageVersions(slug)
     .map(([lang, other]) => `<link rel="alternate" hreflang="${lang}" href="${escapeHtml(trackUrl(other))}">`).join("\n  ");
@@ -397,7 +423,7 @@ trackListening(document.querySelector(".player audio"));
   <meta property="og:title" content="${t}">
   <meta property="og:description" content="${d}">
   <meta property="og:url" content="${url}">
-  ${image ? `<meta property="og:image" content="${escapeHtml(image)}">\n  ` : ""}<meta name="twitter:card" content="summary_large_image">
+  ${image ? imageTags : ""}<meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${t}">
   <meta name="twitter:description" content="${d}">
   ${image ? `<meta name="twitter:image" content="${escapeHtml(image)}">\n  ` : ""}${schema}
@@ -450,7 +476,7 @@ trackListening(document.querySelector(".player audio"));
 </head>
 <body>
   <main>
-    ${image ? `<img class="cover" src="${escapeHtml(image)}" alt="${escapeHtml(`${track.title} – cover art`)}" width="480" height="480">` : ""}
+    ${image ? `<img class="cover" src="${escapeHtml(image)}" alt="${escapeHtml(imageAlt)}" width="480" height="480">` : ""}
     <h1>${escapeHtml(track.title)}</h1>
     <p class="byline">by <a href="${escapeHtml(SITE_HOME_URL)}">${escapeHtml(ARTIST_NAME)}</a></p>
     ${track.teaser ? `<p class="teaser">${escapeHtml(track.teaser)}</p>` : ""}
@@ -470,4 +496,4 @@ trackListening(document.querySelector(".player audio"));
 `;
 }
 
-module.exports = { escapeHtml, paragraphsHtml, trackPage, lyricsLanguage, labelSchema, youtubeId };
+module.exports = { absoluteUrl, escapeHtml, paragraphsHtml, trackPage, lyricsLanguage, labelSchema, youtubeId };
