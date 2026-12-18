@@ -108,7 +108,7 @@ async function publishIfMissing(s3, bucket, key, buffer, contentType) {
 async function findCandidateTracks(pool) {
   const { rows } = await pool.query(
     `SELECT t.id, t.title, t.duration_seconds, t.audio_object_key, t.energy_object_key,
-       t.cover_object_key, t.thumbnail_object_key, artist.slug AS artist_slug
+       t.cover_object_key, t.thumbnail_object_key, artist.slug AS artist_slug, artist.name AS artist_name
      FROM energy_hour.track t JOIN energy_hour.artist artist ON artist.id=t.artist_id
      WHERE status = 'uploaded'
        -- Gate on the admin's explicit "Publicera" (see admin/src/handler.js's
@@ -195,19 +195,22 @@ async function publishEnergy(s3, targetBucket, trackId, audioPath) {
   return key;
 }
 
-async function processImage(s3, sourceBucket, targetBucket, trackId, upload, kind) {
+async function processImage(s3, sourceBucket, targetBucket, trackId, upload, kind, rights = null) {
   const source = await downloadObject(s3, sourceBucket, upload.object_key);
-  const rendered = await renderImage(source, kind);
+  const rendered = await renderImage(source, kind, rights);
   const key = buildMediaObjectKey(`${trackId}-${kind}`, rendered.buffer, "jpg");
   await publishIfMissing(s3, targetBucket, key, rendered.buffer, rendered.contentType);
   return { key, buffer: rendered.buffer };
 }
 
+// Whose picture a cover is, written into its files (see coverXmp in images.js).
+const coverRights = (track) => ({ title: track.title, artist: track.artist_name });
+
 // The cover's WebP renderings for the Trakks mosaic (playlist "coverSet"),
 // as stored in track.cover_variants: [{ key, width }].
-async function publishCoverVariants(s3, targetBucket, mediaId, coverBuffer) {
+async function publishCoverVariants(s3, targetBucket, mediaId, coverBuffer, rights) {
   const variants = [];
-  for (const { width, buffer } of await renderCoverVariants(coverBuffer)) {
+  for (const { width, buffer } of await renderCoverVariants(coverBuffer, rights)) {
     const key = buildMediaObjectKey(`${mediaId}-cover-${width}w`, buffer, "webp");
     await publishIfMissing(s3, targetBucket, key, buffer, "image/webp");
     variants.push({ key, width });
@@ -268,7 +271,7 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
 
     let cover = null;
     if (uploads.cover) {
-      cover = await processImage(s3, sourceBucket, targetBucket, mediaId, uploads.cover, "cover");
+      cover = await processImage(s3, sourceBucket, targetBucket, mediaId, uploads.cover, "cover", coverRights(track));
     } else if (!track.cover_object_key) {
       cover = await processFallbackImage(s3, targetBucket, mediaId, track.title, "cover");
     }
@@ -286,7 +289,7 @@ async function processTrack(pool, s3, sourceBucket, targetBucket, track) {
     const color = await coverColor(cover ? cover.buffer : await downloadObject(s3, targetBucket, track.cover_object_key));
     // A new cover gets new variants; otherwise they stay (or the backfill
     // makes them once the track is published).
-    const variants = cover ? await publishCoverVariants(s3, targetBucket, mediaId, cover.buffer) : null;
+    const variants = cover ? await publishCoverVariants(s3, targetBucket, mediaId, cover.buffer, coverRights(track)) : null;
 
     await lockClient.query("BEGIN");
     await lockClient.query(
@@ -371,7 +374,7 @@ async function findBackfillTracks(pool, limit) {
   if (limit <= 0) return [];
   const { rows } = await pool.query(
     `SELECT t.id, t.title, t.audio_object_key, t.cover_object_key, t.thumbnail_object_key,
-       t.energy_object_key, t.cover_variants, artist.slug AS artist_slug
+       t.energy_object_key, t.cover_variants, artist.slug AS artist_slug, artist.name AS artist_name
      FROM energy_hour.track t JOIN energy_hour.artist artist ON artist.id=t.artist_id
      WHERE status = 'published'
        AND audio_object_key IS NOT NULL
@@ -408,7 +411,7 @@ async function backfillTrack(pool, s3, targetBucket, track) {
     const image = imageKey ? await downloadObject(s3, targetBucket, imageKey) : null;
     const color = image ? await coverColor(image) : pickCoverColor([]);
     const variants = track.cover_object_key && !track.cover_variants
-      ? await publishCoverVariants(s3, targetBucket, `${track.artist_slug}/${track.id}`, image)
+      ? await publishCoverVariants(s3, targetBucket, `${track.artist_slug}/${track.id}`, image, coverRights(track))
       : null;
     await lockClient.query(
       `UPDATE energy_hour.track SET energy_object_key=$1, cover_color=$2,

@@ -8,7 +8,7 @@
 //   between deploys and stays simple to regenerate (see "Publicering" in
 //   docs/TRACK_UPLOAD_PLAN.md for why a per-track rebuild step still only
 //   happens at the next real site deploy, for now).
-// - sitemap.xml: the home page and every track page
+// - sitemap.xml: the home page and every track page with its cover
 // - llms.txt: a Markdown summary of the artist and tracks for AI assistants
 
 const fs = require("fs");
@@ -17,7 +17,8 @@ const {
   loadTracks,
   escapeHtml
 } = require("./generate-seo-content");
-const { trackPage } = require("./track-page");
+const { absoluteUrl, trackPage } = require("./track-page");
+const { coverSizes } = require("./cover-sizes");
 const { movedTracks, movedPage } = require("./moved-tracks");
 const {
   SITE_URL,
@@ -77,24 +78,28 @@ const listeningScript = fs.readFileSync(path.join(__dirname, "../src/listening-s
 if (/\bimport\b/.test(listeningScript.replace(/^\s*\/\/.*$/gm, ""))) throw new Error("src/listening-stats.js cannot be inlined in track pages.");
 
 let written = 0;
-for (const track of tracks) {
-  const slug = slugs.get(track.id);
-  const dir = path.join(distDir, "tracks", slug);
-  fs.mkdirSync(dir, { recursive: true });
-  const neighbour = (other) => other && { title: other.title, slug: slugs.get(other.id), image: other.thumbnail || other.cover };
-  const index = tracks.indexOf(track);
-  fs.writeFileSync(path.join(dir, "index.html"), trackPage(track, {
-    slug,
-    lyricsText: track.lyricsText,
-    listeningScript,
-    previous: neighbour(tracks[index - 1]),
-    next: neighbour(tracks[index + 1]),
-    // Six more nearby tracks in playlist order (past the previous and next
-    // ones), so every page links onward to a different handful.
-    more: [2, -2, 3, -3, 4, -4].map((step) => tracks[index + step]).filter(Boolean)
-      .map((other) => ({ title: other.title, slug: slugs.get(other.id) }))
-  }));
-  written += 1;
+async function writeTrackPages() {
+  const sizes = await coverSizes(tracks.map((track) => track.cover || track.thumbnail));
+  for (const track of tracks) {
+    const slug = slugs.get(track.id);
+    const dir = path.join(distDir, "tracks", slug);
+    fs.mkdirSync(dir, { recursive: true });
+    const neighbour = (other) => other && { title: other.title, slug: slugs.get(other.id), image: other.thumbnail || other.cover };
+    const index = tracks.indexOf(track);
+    fs.writeFileSync(path.join(dir, "index.html"), trackPage(track, {
+      slug,
+      lyricsText: track.lyricsText,
+      coverSize: sizes.get(track.cover || track.thumbnail),
+      listeningScript,
+      previous: neighbour(tracks[index - 1]),
+      next: neighbour(tracks[index + 1]),
+      // Six more nearby tracks in playlist order (past the previous and next
+      // ones), so every page links onward to a different handful.
+      more: [2, -2, 3, -3, 4, -4].map((step) => tracks[index + step]).filter(Boolean)
+        .map((other) => ({ title: other.title, slug: slugs.get(other.id) }))
+    }));
+    written += 1;
+  }
 }
 
 // Old addresses of tracks that now belong to another artist, unless a track
@@ -113,14 +118,14 @@ const isDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value || "");
 const releaseDate = (track) => (isDate(track.release?.date) ? track.release.date : "");
 const newestRelease = tracks.map(releaseDate).filter(Boolean).sort().pop() || "";
 const sitemapEntries = [
-  [`${SITE_URL}/`, newestRelease],
-  ...tracks.map((track) => [trackUrl(slugs.get(track.id)), releaseDate(track)])
+  [`${SITE_URL}/`, newestRelease, ""],
+  ...tracks.map((track) => [trackUrl(slugs.get(track.id)), releaseDate(track), absoluteUrl(track.cover || track.thumbnail)])
 ];
 const sitemapUrls = sitemapEntries.map(([url]) => url);
 fs.writeFileSync(path.join(distDir, "sitemap.xml"),
   `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${sitemapEntries.map(([url, date]) => `  <url><loc>${url}</loc>${date ? `<lastmod>${date}</lastmod>` : ""}</url>`).join("\n")}
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+${sitemapEntries.map(([url, date, image]) => `  <url><loc>${url}</loc>${date ? `<lastmod>${date}</lastmod>` : ""}${image ? `<image:image><image:loc>${escapeHtml(image)}</image:loc></image:image>` : ""}</url>`).join("\n")}
 </urlset>
 `);
 
@@ -187,7 +192,7 @@ async function writeDomainPage() {
   return true;
 }
 
-writeDomainPage().then((domainPage) => {
+writeTrackPages().then(writeDomainPage).then((domainPage) => {
   console.log(`Generated ${written} track pages, sitemap.xml (${sitemapUrls.length} URLs), llms.txt${domainPage ? " and the domain's artist page" : ""}.`);
 }).catch((error) => {
   console.error(error);
