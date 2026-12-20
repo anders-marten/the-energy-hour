@@ -111,3 +111,59 @@ export async function publishedImages(client, trackId, mediaBase) {
     x, y, set: variants.map(({ key, width, height }) => ({ url: `${base}/${key}`, width, height }))
   }));
 }
+
+const GITHUB_REPOSITORY = "anders-marten/the-energy-hour";
+const SIGNAL_TIMEOUT_MS = 4000;
+
+// Tells GitHub Actions to rebuild the pages made from the published data, so
+// nothing has to poll for changes. Note what changed right after it is
+// written, and send once when the request or job run is done:
+// - content(): a playlist, lyrics or an artist's profile. Starts deploy.yml,
+//   which builds only the artists whose published data differs.
+// - artists(): an artist was switched on or off. Starts media-policy.yml
+//   first, which grants a new artist its media prefix and then starts the
+//   same build.
+// Sending never throws: the change itself is saved, and the nightly run picks
+// up whatever a lost signal left behind. Without a token (locally) it does
+// nothing. Runs started in quick succession queue up as one (see the
+// workflows' concurrency groups), so signals need no delay of their own.
+export function createBuildSignal({ token = () => process.env.BUILD_SIGNAL_TOKEN, fetchImpl = (...args) => fetch(...args) } = {}) {
+  let pending = null;
+  return {
+    content() { pending ||= "content"; },
+    artists() { pending = "artists"; },
+    async send() {
+      const kind = pending;
+      // Cleared before sending, so a change made meanwhile is sent again.
+      pending = null;
+      const secret = token();
+      if (!kind || !secret) return false;
+      const [workflow, inputs] = kind === "artists" ? ["media-policy.yml", { rebuild: "true" }] : ["deploy.yml", { content_only: "true" }];
+      let failure;
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        try {
+          const response = await fetchImpl(`https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches`, {
+            method: "POST",
+            headers: {
+              Accept: "application/vnd.github+json",
+              Authorization: `Bearer ${secret}`,
+              "Content-Type": "application/json",
+              "User-Agent": "trakks-build-signal",
+              "X-GitHub-Api-Version": "2022-11-28"
+            },
+            body: JSON.stringify({ ref: "main", inputs }),
+            signal: AbortSignal.timeout(SIGNAL_TIMEOUT_MS)
+          });
+          if (response.ok) return true;
+          failure = `GitHub returned ${response.status}`;
+          // A refused token or an unknown workflow will not get better.
+          if (response.status < 500) break;
+        } catch (error) {
+          failure = error.message;
+        }
+      }
+      console.error(`Could not start ${workflow}; the nightly run will pick the change up. ${failure}`);
+      return false;
+    }
+  };
+}

@@ -15,9 +15,12 @@ import { validatePlaylistEntry } from "./playlist-validation.js";
 
 const BATCH_SIZE = Number(process.env.MEDIA_JOB_BATCH_SIZE || 5);
 const MEDIA_PUBLIC_BASE = process.env.MEDIA_JOB_PUBLIC_BASE_URL || "https://media.trakks.org";
-const { LEGACY_ARTIST, playlistKey, playlistLock, playlistMirrorKey, lyricsLocation, publishedImages, publishedLyricTimes, queryTrackImages, writePlaylist } = await import(
+const { LEGACY_ARTIST, playlistKey, playlistLock, playlistMirrorKey, lyricsLocation, publishedImages, publishedLyricTimes, queryTrackImages, writePlaylist, createBuildSignal } = await import(
   existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
 );
+
+// Starts a rebuild of the pages when a run has published something.
+const buildSignal = createBuildSignal();
 
 function required(name) {
   if (!process.env[name]) throw new Error(`${name} is not set.`);
@@ -497,14 +500,15 @@ async function processTrackImages(pool, s3, sourceBucket, targetBucket, trackId,
   }
 }
 
-function putPlaylist(s3, bucket, key, body) {
-  return s3.send(new PutObjectCommand({
+async function putPlaylist(s3, bucket, key, body) {
+  await s3.send(new PutObjectCommand({
     Bucket: bucket,
     Key: key,
     Body: body,
     ContentType: "application/json; charset=utf-8",
     CacheControl: "no-cache"
   }));
+  buildSignal.content();
 }
 
 async function readPlaylist(s3, bucket, key) {
@@ -680,6 +684,7 @@ export async function run() {
     results.push(...await publishReadyTracks(pool, s3, targetBucket));
     return results;
   } finally {
+    await buildSignal.send();
     await pool.end();
   }
 }

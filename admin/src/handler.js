@@ -22,10 +22,13 @@ import {
 import { timesMatchLyrics } from "../public/lyric-times.js";
 
 const {
-  LEGACY_ARTIST, MAX_SCENE_IMAGES, playlistKey, playlistLock, lyricsLocation, publishedImages, publishedLyricTimes, queryTrackImages, writePlaylist
+  LEGACY_ARTIST, MAX_SCENE_IMAGES, playlistKey, playlistLock, lyricsLocation, publishedImages, publishedLyricTimes, queryTrackImages, writePlaylist, createBuildSignal
 } = await import(
   existsSync(new URL("./artist-media.mjs", import.meta.url)) ? "./artist-media.mjs" : "../../scripts/artist-media.mjs"
 );
+
+// Starts a rebuild of the pages once the request that changed them is done.
+const buildSignal = createBuildSignal();
 
 const adminHtml = readFileSync(new URL("../public/admin.html", import.meta.url), "utf8");
 
@@ -712,6 +715,7 @@ async function publishArtist(artistId, user) {
   if (!artist.published_count) return json(409, { error: "Publicera minst en låt innan artisten publiceras." });
   if (!artist.build_enabled) {
     await getPool().query("UPDATE energy_hour.artist SET build_enabled=true WHERE id=$1", [artistId]);
+    buildSignal.artists();
     await getPool().query(
       "INSERT INTO energy_hour.admin_audit(id,action,artist_id) VALUES($1,'publish-artist',$2)",
       [randomUUID(), artistId]
@@ -750,7 +754,12 @@ async function manageArtist(event, method, artistId, user, createIn = null) {
       "UPDATE energy_hour.artist SET name=$3, subdomain=$4, tagline=$5, bio=$6, links=$7, accent_color=$8, build_enabled=COALESCE($9, build_enabled) " +
       "WHERE id=$1 AND slug=$2 RETURNING " + ARTIST_PROFILE_COLUMNS, [artistId, profile.slug, ...fields, profile.build_enabled ?? null]
     );
-    if (artist) return json(200, { artist });
+    if (artist) {
+      // Left out of the request, build_enabled stays as it is.
+      if (profile.build_enabled != null) buildSignal.artists();
+      else if (artist.build_enabled) buildSignal.content();
+      return json(200, { artist });
+    }
     const { rowCount } = await getPool().query("SELECT 1 FROM energy_hour.artist WHERE id=$1", [artistId]);
     return rowCount
       ? json(409, { error: "Sluggen kan inte ändras efter att artisten har skapats." })
@@ -787,6 +796,7 @@ async function createArtist(workspace, profile, fields) {
       [randomUUID(), profile.slug, ...fields, profile.build_enabled ?? false, workspace.id]
     );
     await client.query("COMMIT");
+    if (artist.build_enabled) buildSignal.artists();
     return json(201, { artist });
   } catch (error) {
     await client.query("ROLLBACK");
@@ -1167,14 +1177,15 @@ async function deleteTrack(trackId) {
   return json(200, { ok: true, cleanupErrors });
 }
 
-function putPlaylist(bucket, key, body) {
-  return getS3().send(new PutObjectCommand({
+async function putPlaylist(bucket, key, body) {
+  await getS3().send(new PutObjectCommand({
     Bucket: bucket,
     Key: key,
     Body: body,
     ContentType: "application/json; charset=utf-8",
     CacheControl: "no-cache"
   }));
+  buildSignal.content();
 }
 
 async function fetchCurrentPlaylist(bucket, key) {
@@ -1747,7 +1758,14 @@ async function deleteImage(trackId, imageId) {
 }
 
 export async function handle(event = {}) {
-  const response = await route(event);
+  let response;
+  try {
+    response = await route(event);
+  } finally {
+    // Also when the request failed: a playlist may have been written first.
+    // Awaited, since the function can be frozen once it has answered.
+    await buildSignal.send();
+  }
   // HEAD gets the same status and headers as GET, without a body.
   if (String(event.httpMethod || "GET").toUpperCase() === "HEAD") return { ...response, body: "" };
   return response;

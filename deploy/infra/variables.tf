@@ -39,6 +39,21 @@ variable "admin_session_secret" {
   default   = ""
 }
 
+# A fine-grained GitHub token for this repository only, with the single
+# permission Actions: read and write. Admin and media-job use it to start a
+# rebuild when published data changes (createBuildSignal in
+# scripts/artist-media.mjs). Pass it as TF_VAR_build_signal_token or in the
+# var-file. Required, so that an apply without it cannot switch the signal off.
+variable "build_signal_token" {
+  type      = string
+  sensitive = true
+
+  validation {
+    condition     = length(var.build_signal_token) > 0
+    error_message = "Set build_signal_token to the GitHub token that starts the site builds."
+  }
+}
+
 variable "admin_tem_project_id" {
   type      = string
   sensitive = true

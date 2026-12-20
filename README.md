@@ -56,7 +56,7 @@ Aktivera sajten i artistprofilen som superadmin när den har en spellista. Byggm
 
 Prova byggurvalet lokalt med `npm run --silent build:select -- push`. För schemalagd kontroll, kopiera föregående byggens `dist/content-version.txt` till `<katalog>/<slug>/content-version.txt` och kör `npm run --silent build:select -- schedule <katalog>`. Kontrollen läser aktuell spellista och låttexter för varje aktiverad artist från den lokala mediabucketen. För Trakks-artister ingår även databasprofilen i fingeravtrycket. En saknad versionsfil väljer det första bygget för den artisten. Använd `TEH_PLAYLIST_MODE=prefixed` när den lokala The Energy Hour-spellistan ligger under artistprefixet.
 
-GitHub Actions kör samma urval som en byggmatris. The Energy Hour jämförs med den publicerade sajtens `content-version.txt` och använder sin befintliga deploydestination. Trakks-artisterna sparas som separata byggartefakter. Schemakontrollen jämför med den senaste sparade versionsartefakten för respektive artist. Innan flödet tas i drift behöver GitHub-miljön `production` en skrivskyddad `ARTIST_PROFILE_DATABASE_URL` med läsrätt till artistprofilerna, plus `STATS_DATABASE_CA` för TLS. Aktiverade profiler och deras spellistor måste finnas i byggets datakällor.
+GitHub Actions kör samma urval som en byggmatris. The Energy Hour jämförs med den publicerade sajtens `content-version.txt` och använder sin befintliga deploydestination. Trakks-artisterna sparas som separata byggartefakter. Innehållskontrollen jämför med den publicerade `content-version.txt` för respektive artist. Innan flödet tas i drift behöver GitHub-miljön `production` en skrivskyddad `ARTIST_PROFILE_DATABASE_URL` med läsrätt till artistprofilerna, plus `STATS_DATABASE_CA` för TLS. Aktiverade profiler och deras spellistor måste finnas i byggets datakällor.
 
 ## Teknikstack
 
@@ -162,6 +162,10 @@ CloudFront finns där för att apexdomänen ska kunna ligga kvar i Route 53. Sca
 
 ### Deploy
 
+**Ändringar i admin** bygger om sidorna utan push. När admin eller media-jobbet har skrivit en spellista, eller en artistprofil har ändrats, startar de `deploy.yml` med `content_only` (`createBuildSignal` i `scripts/artist-media.mjs`). Då byggs bara de artister vars publicerade data har ändrats, utan tester och funktionsdeploy. Räkna med några minuter. När en artist slås på eller av körs först `media-policy.yml`, som ger artisten dess mediebehörigheter och sedan startar bygget. Båda flödena körs också en gång per natt och fångar upp signaler som gått förlorade; hittar nattkörningen något lämnar den en varning.
+
+Signalen använder `BUILD_SIGNAL_TOKEN`: en finkornig GitHub-nyckel för bara det här repot med behörigheten Actions (läs och skriv). Den sätts med OpenTofu-variabeln `build_signal_token`. När nyckeln går ut slutar signalen fungera, och ändringar syns först efter nattkörningen. Lokalt behövs den inte.
+
 En push till `main` kör `.github/workflows/deploy.yml` med tre jobb i ordning:
 
 **`stats-test`** körs vid varje push: stats-funktionens enhetstester, migreringarna (två gånger, den andra ska inte göra något) och databastesterna mot en tillfällig PostgreSQL 16, och en kontroll av om något under `stats/` har ändrats sedan förra pushen.
@@ -250,7 +254,7 @@ Kostnaderna är små och domineras av ljudtrafiken. Grovt räknat ger AAC 256 kb
 | Route 53 | Per hostad zon och antal DNS-frågor | Under en dollar i månaden |
 | Serverless Functions (stats) | Anrop och GB-sekunder | Bör rymmas i Scaleways gratiskvot vid nuvarande trafik: två små anrop per lyssning plus ett `/stats` per besök |
 | PostgreSQL (stats) | Delar instansen `ungap-live-db` med andra appar | Ingen egen kostnad, några kB data |
-| GitHub Actions | Minuter | Ingår i gratiskvoten |
+| GitHub Actions | Minuter | Gratis så länge repot är publikt. I ett privat repo kostar varje påbörjad minut och jobb 0,006 USD utöver det som ingår i kontot |
 
 Siffrorna är uppskattningar. Kontrollera Scaleways och AWS aktuella prislistor innan de används för budget. Det som framför allt kan driva kostnaderna är många fullständiga lyssningar: 1 000 lyssningar ger ungefär 7–8 GB ljudtrafik genom Edge Services. Att ta bort CloudFront-lagret skulle minska både komplexitet och antalet leverantörer.
 

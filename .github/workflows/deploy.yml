@@ -4,24 +4,34 @@ on:
   push:
     branches:
       - main
-  workflow_dispatch:
   # Track pages, sitemap.xml and llms.txt are built from the published
-  # playlist and lyrics, which change in admin without any push. Every 10
-  # minutes the site-check job compares them with what the live site was
-  # built from, and only then is the site rebuilt; tests and the functions
-  # are left alone on these runs (no code changed).
+  # playlist and lyrics, which change in admin without any push. Admin and
+  # media-job start this workflow with content_only when they have changed
+  # something (createBuildSignal in scripts/artist-media.mjs). The site-check
+  # job then compares the data with what the live site was built from, and
+  # only the artists that differ are rebuilt; tests and the functions are left
+  # alone on these runs (no code changed).
+  workflow_dispatch:
+    inputs:
+      content_only:
+        description: Only rebuild artists whose published data has changed
+        type: boolean
+        default: false
+  # The same once a night, for a change whose signal was lost. Keep it rare:
+  # polling every 10 minutes used up the account's minutes while the
+  # repository was private.
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "37 3 * * *"
 
 permissions:
   contents: read
   id-token: write
 
-# Scheduled refreshes queue separately from pushes, so a waiting push run
+# Content refreshes queue separately from pushes, so a waiting push run
 # (with its function deploys) is never replaced by a refresh. The site
 # upload itself is serialized across both by the deploy job's own group.
 concurrency:
-  group: the-energy-hour-production-${{ github.event_name == 'schedule' && 'refresh' || 'release' }}
+  group: the-energy-hour-production-${{ (github.event_name == 'schedule' || inputs.content_only) && 'refresh' || 'release' }}
   cancel-in-progress: false
 
 env:
@@ -91,7 +101,7 @@ jobs:
             "$ARTIST_BUILD_TARGETS_FILE" > "$RUNNER_TEMP/ready-build-targets.json"
           echo "ARTIST_BUILD_TARGETS_FILE=$RUNNER_TEMP/ready-build-targets.json" >> "$GITHUB_ENV"
       - name: Restore published fingerprints
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || inputs.content_only
         run: |
           dir="$RUNNER_TEMP/artist-versions"
           mkdir -p "$dir/the-energy-hour"
@@ -110,25 +120,30 @@ jobs:
       - name: Select artist builds
         id: select
         env:
+          # A content run selects builds like the nightly one.
+          SELECT_EVENT: ${{ inputs.content_only && 'schedule' || github.event_name }}
           TEH_PLAYLIST_MODE: ${{ vars.TEH_PLAYLIST_MODE || 'root' }}
           ARTIST_PROFILE_DATABASE_URL: ${{ secrets.ARTIST_PROFILE_DATABASE_URL }}
           ARTIST_PROFILE_DATABASE_CA: ${{ secrets.STATS_DATABASE_CA }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          if [ "$SELECT_EVENT" = schedule ]; then
             : "${ARTIST_PROFILE_DATABASE_URL:?Set the read-only artist profile database connection}"
           fi
           export PLAYLIST_DATA_BASE_URL="${PLAYLIST_DATA_BASE_URL:-$(node -p 'require("./artists/the-energy-hour/artist.json").playlistDataUrl')}"
-          matrix=$(node scripts/select-artist-builds.js "$GITHUB_EVENT_NAME" "${ARTIST_BUILD_VERSIONS_DIR:-}")
+          matrix=$(node scripts/select-artist-builds.js "$SELECT_EVENT" "${ARTIST_BUILD_VERSIONS_DIR:-}")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "changed=$(jq -r '.include | length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
           publish=$(jq -c '{include: [.include[] | select(.profile or .artist == "the-energy-hour")]}' <<< "$matrix")
           echo "trakks_publish_matrix=$publish" >> "$GITHUB_OUTPUT"
           echo "trakks_publish_changed=$(jq -r '.include | length > 0' <<< "$publish")" >> "$GITHUB_OUTPUT"
           echo "Selected builds: $matrix"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(jq '.include | length' <<< "$matrix")" -gt 0 ]; then
+            echo "::warning::The nightly run found changes that no build signal had picked up. Check BUILD_SIGNAL_TOKEN in admin and media-job."
+          fi
 
   # Unit tests, and the SQL against a throwaway PostgreSQL 16, on every push.
   stats-test:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && !inputs.content_only
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -190,7 +205,7 @@ jobs:
           fi
 
   admin-test:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && !inputs.content_only
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -221,7 +236,7 @@ jobs:
   # No deploy counterpart: the image is built and pushed manually with
   # media-job/scripts/build-and-push.sh (see deploy/infra/media-job.tf).
   media-job-test:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && !inputs.content_only
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -316,7 +331,7 @@ jobs:
 
   admin-deploy:
     needs: admin-test
-    if: github.event_name != 'schedule' && vars.ADMIN_FUNCTION_ID != ''
+    if: github.event_name != 'schedule' && !inputs.content_only && vars.ADMIN_FUNCTION_ID != ''
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -364,13 +379,13 @@ jobs:
 
   # The site deploys after the function, so a new player never talks to old
   # function code. It is skipped if the stats tests or deploy fail. On the
-  # scheduled runs it deploys only when site-check found new published data.
+  # content runs it deploys only when site-check found new published data.
   deploy:
     needs: [site-check, stats-test, stats-deploy, admin-test, admin-deploy]
     if: >-
       always() && needs.site-check.outputs.changed == 'true' && (
-        github.event_name == 'schedule' ||
-        (github.event_name != 'schedule' && needs.stats-test.result == 'success' && (needs.stats-deploy.result == 'success' || needs.stats-deploy.result == 'skipped') && (needs.admin-deploy.result == 'success' || needs.admin-deploy.result == 'skipped'))
+        github.event_name == 'schedule' || inputs.content_only ||
+        (needs.stats-test.result == 'success' && (needs.stats-deploy.result == 'success' || needs.stats-deploy.result == 'skipped') && (needs.admin-deploy.result == 'success' || needs.admin-deploy.result == 'skipped'))
       )
     runs-on: ubuntu-latest
     name: Build ${{ matrix.artist }}
