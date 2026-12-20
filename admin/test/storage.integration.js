@@ -8,6 +8,9 @@ test("creates and completes a presigned upload against isolated S3", async () =>
     region: "us-east-1",
     endpoint: "http://127.0.0.1:8791",
     forcePathStyle: true,
+    // Match admin's getS3(). The upload body isn't available at signing time,
+    // so the SDK's default checksum would describe an empty object.
+    requestChecksumCalculation: "WHEN_REQUIRED",
     credentials: { accessKeyId: "local-storage", secretAccessKey: "local-storage-only" },
     maxAttempts: 1
   });
@@ -25,7 +28,7 @@ test("creates and completes a presigned upload against isolated S3", async () =>
     headers: { "Content-Type": "text/plain" },
     body: "test lyrics"
   });
-  assert.equal(response.ok, true);
+  assert.equal(response.ok, true, `Presigned PUT returned HTTP ${response.status}`);
 
   const head = await s3.send(new HeadObjectCommand({
     Bucket: "the-energy-hour-admin-test",
