@@ -560,14 +560,16 @@ export function createLyricTimesEditor({ root, save, onState, mediaUrl, confirm 
       showPlaying();
     },
     // Draft times from a file replace the ones there are; returns how many
-    // lines got one.
-    importDraft(text) {
+    // lines got one. `confirm` may answer with a promise.
+    async importDraft(text) {
       if (!finishEdit()) return null;
       const draft = readTimesFile(text);
       const merged = mergeTimes(times.lines.map((entry) => entry.text).join("\n"), draft);
       const count = merged.filter(({ at }) => at !== null).length;
       if (!count) throw new Error("Ingen rad i filen stämmer med låtens sångtext.");
-      if (times.lines.some(({ at }) => at !== null) && !confirm("Ersätta tiderna som finns med dem i filen?")) return null;
+      const opened = times;
+      if (times.lines.some(({ at }) => at !== null) && !await confirm("Ersätta tiderna som finns med dem i filen?")) return null;
+      if (times !== opened) return null;
       remember();
       times.lines = merged;
       times.audio = track.audio_object_key;
