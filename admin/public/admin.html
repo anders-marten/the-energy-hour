@@ -393,6 +393,20 @@
     #move-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
     #move-facts { margin: 12px 0 0; padding-left: 20px; color: var(--muted); line-height: 1.7; overflow-wrap: anywhere; }
     #move-error { color: var(--bad); }
+    /* Questions asked in the page instead of with confirm() and prompt(),
+       which some browsers and in-app views never show. */
+    #ask-dialog { width: min(440px, calc(100% - 24px)); padding: 18px; color: var(--text); background: var(--field); }
+    #ask-dialog::backdrop { background: rgb(0 0 0 / 65%); }
+    #ask-dialog h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
+    #ask-message { margin: 10px 0 0; color: #c1bbc4; white-space: pre-line; overflow-wrap: anywhere; }
+    #ask-typed-row label { margin-top: 14px; overflow-wrap: anywhere; }
+    #ask-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+    @media (max-width: 480px) {
+      #ask-dialog { width: 100%; max-width: none; max-height: calc(100% - 40px); margin: auto 0 0; border-radius: 18px 18px 0 0; }
+      #ask-dialog footer { display: grid; grid-template-columns: 1fr 1fr; }
+      #ask-dialog footer .btn { min-height: 48px; }
+      #ask-typed { min-height: 48px; font-size: 16px; }
+    }
     #publish-dialog { width: min(440px, calc(100% - 24px)); padding: 18px; color: var(--text); background: var(--field); }
     #publish-dialog::backdrop { background: rgb(0 0 0 / 65%); }
     #publish-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
@@ -809,6 +823,21 @@
     <form method="dialog"><button class="btn" autofocus>Stäng</button></form>
   </dialog>
 
+  <dialog id="ask-dialog" class="card" aria-labelledby="ask-title" aria-describedby="ask-message">
+    <form id="ask-form" novalidate>
+      <h2 id="ask-title"></h2>
+      <p id="ask-message"></p>
+      <div id="ask-typed-row" hidden>
+        <label for="ask-typed" id="ask-typed-label"></label>
+        <input id="ask-typed" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </div>
+      <footer>
+        <button id="ask-cancel" class="btn" type="button">Avbryt</button>
+        <button id="ask-ok" class="btn btn-primary" type="submit"></button>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog id="publish-dialog" class="card" aria-labelledby="publish-dialog-title">
     <form id="publish-form">
       <h2 id="publish-dialog-title"></h2>
@@ -903,6 +932,46 @@
       img.src = url || BLANK_IMAGE;
     }
     const $ = (selector) => document.querySelector(selector);
+
+    // Asks in the page and resolves true for yes. `typed` is text the person
+    // has to type before yes can be pressed, for what cannot be undone.
+    // Escape, Avbryt and a newer question all answer no.
+    const askDialog = $("#ask-dialog");
+    const askTyped = $("#ask-typed");
+    const askOk = $("#ask-ok");
+    let askAnswer = null;
+    let askExpected = "";
+    function ask({ title, message = "", ok, danger = false, typed = "" }) {
+      answerAsk(false);
+      $("#ask-title").textContent = title;
+      $("#ask-message").textContent = message;
+      $("#ask-message").hidden = !message;
+      askExpected = typed;
+      $("#ask-typed-row").hidden = !typed;
+      $("#ask-typed-label").textContent = `Skriv exakt "${typed}" för att bekräfta.`;
+      askTyped.value = "";
+      askOk.textContent = ok;
+      askOk.className = `btn ${danger ? "btn-danger" : "btn-primary"}`;
+      askOk.disabled = Boolean(typed);
+      askDialog.showModal();
+      (typed ? askTyped : danger ? $("#ask-cancel") : askOk).focus();
+      return new Promise((resolve) => { askAnswer = resolve; });
+    }
+    function answerAsk(yes) {
+      const resolve = askAnswer;
+      askAnswer = null;
+      if (askDialog.open) askDialog.close();
+      resolve?.(yes);
+    }
+    askTyped.addEventListener("input", () => { askOk.disabled = askTyped.value !== askExpected; });
+    $("#ask-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!askOk.disabled) answerAsk(true);
+    });
+    $("#ask-cancel").addEventListener("click", () => answerAsk(false));
+    // Escape. Not when a new question has opened since: its close event is
+    // only delivered later.
+    askDialog.addEventListener("close", () => { if (!askDialog.open) answerAsk(false); });
 
     // The background glow: the cover colour of a random track. Colours are
     // kept from the last visit, so the glow is there at once (also on the
@@ -1811,13 +1880,10 @@
         artistError.hidden = false;
         return;
       }
-      if (!confirm(`Ta bort ${artist.name} permanent? Detta kan inte ångras.`)) return;
-      const typedName = prompt(`Skriv exakt "${artist.name}" för att bekräfta borttagningen.`);
-      if (typedName !== artist.name) {
-        artistError.textContent = "Borttagningen avbröts. Namnet matchade inte.";
-        artistError.hidden = false;
-        return;
-      }
+      if (!await ask({
+        title: `Ta bort ${artist.name}?`, message: "Artisten tas bort permanent. Detta kan inte ångras.",
+        ok: "Ta bort artisten", danger: true, typed: artist.name
+      })) return;
       savingArtist = true;
       artistDeleteButton.disabled = artistSaveButton.disabled = artistCancelButton.disabled = true;
       try {
@@ -2517,7 +2583,11 @@
     // the current file stays live.
     function confirmReplacement(what) {
       const title = currentTrack?.title || "låten";
-      return confirm(`Byta ${what} på "${title}"?\n\nDen nya filen ersätter den nuvarande i appen och på trakks.org när den har bearbetats, oftast inom några minuter. Den nuvarande syns tills dess.`);
+      return ask({
+        title: `Byta ${what} på "${title}"?`,
+        message: "Den nya filen ersätter den nuvarande i appen och på trakks.org när den har bearbetats, oftast inom några minuter. Den nuvarande syns tills dess.",
+        ok: `Byt ${what}`
+      });
     }
     function markReplacementQueued(text) {
       if (currentTrack) currentTrack.status = "uploaded";
@@ -2528,7 +2598,7 @@
 
     async function handleCoverFile(file) {
       if (!file) return;
-      if (selectedTrackPublished && !confirmReplacement("omslag")) {
+      if (selectedTrackPublished && !await confirmReplacement("omslag")) {
         coverFileInput.value = "";
         return;
       }
@@ -2693,8 +2763,9 @@
     }
 
     async function removeSceneImage(image, index) {
-      if (!confirm(`Ta bort bild ${index + 1} ur scenen? Detta kan inte ångras.`)) return;
       const track = currentTrack;
+      if (!await ask({ title: `Ta bort bild ${index + 1} ur scenen?`, message: "Detta kan inte ångras.", ok: "Ta bort bilden", danger: true })) return;
+      if (currentTrack !== track) return;
       if (!await saveSceneImages(() => api(sceneImagePath(track.id, `/${image.id}`), { method: "DELETE" }))) return;
       track.images = track.images.filter(({ id }) => id !== image.id);
       if (currentTrack === track) renderSceneImages();
@@ -2754,7 +2825,7 @@
     const replaceAudioLabel = $("#replace-audio-label");
     async function handleReplacementAudio(file) {
       if (!file || !selectedTrackPublished) return;
-      if (!confirmReplacement("ljudfil")) {
+      if (!await confirmReplacement("ljudfil")) {
         replaceAudioInput.value = "";
         return;
       }
@@ -2856,13 +2927,18 @@
     titleUnlockButton.addEventListener("pointerdown", (event) => {
       if (titleUnlocked) event.preventDefault();
     });
-    titleUnlockButton.addEventListener("click", () => {
+    titleUnlockButton.addEventListener("click", async () => {
       if (titleUnlocked) {
         lockTitle(true);
         return;
       }
       const title = currentTrack?.title || "låten";
-      if (!confirm(`Byta titel på "${title}"?\n\nLåten är publicerad, så den nya titeln syns i appen och på trakks.org direkt. Adressen till låtsidan behålls, så länkar som redan delats fungerar.`)) return;
+      const track = currentTrack;
+      if (!await ask({
+        title: `Byta titel på "${title}"?`,
+        message: "Låten är publicerad, så den nya titeln syns i appen och på trakks.org direkt. Adressen till låtsidan behålls, så länkar som redan delats fungerar.",
+        ok: "Lås upp titeln"
+      }) || currentTrack !== track) return;
       titleUnlocked = true;
       applyTitleLock();
       titleInput.focus();
@@ -2920,9 +2996,15 @@
       const file = lyricsFileInput.files[0];
       lyricsFileInput.value = "";
       if (!file) return;
-      if (selectedTrackPublished && lyricsInput.value.trim()
-        && !confirm(`Ersätta den publicerade sångtexten med innehållet i ${file.name}? Ändringen syns direkt i appen.`)) return;
-      lyricsInput.value = await file.text();
+      const track = currentTrack;
+      if (selectedTrackPublished && lyricsInput.value.trim() && !await ask({
+        title: "Ersätta sångtexten?",
+        message: `Den publicerade sångtexten ersätts med innehållet i ${file.name}. Ändringen syns direkt i appen.`,
+        ok: "Ersätt sångtexten"
+      })) return;
+      const text = await file.text();
+      if (currentTrack !== track) return;
+      lyricsInput.value = text;
       fitLyrics();
       await autosaveField("lyrics", lyricsInput.value);
     });
@@ -3025,7 +3107,8 @@
       const trackId = currentTrackId;
       lyricTimesModule ??= await import("/lyric-times.js");
       lyricTimes ??= lyricTimesModule.createLyricTimesEditor({
-        root: $("#lyric-times"), save: saveLyricTimes, onState: setLyricTimesState, mediaUrl
+        root: $("#lyric-times"), save: saveLyricTimes, onState: setLyricTimesState, mediaUrl,
+        confirm: (title) => ask({ title, ok: "Ersätt tiderna" })
       });
       await lyricTimes.save();
       // The lines are edited from here on, so the text has to be saved.
@@ -3064,7 +3147,7 @@
       $("#lt-file").value = "";
       if (!file) return;
       try {
-        const result = lyricTimes.importDraft(await file.text());
+        const result = await lyricTimes.importDraft(await file.text());
         if (result) setMessage(`${result.count} av ${result.total} rader fick en tid.`);
       } catch (error) {
         setMessage(error.message, true);
@@ -3311,12 +3394,10 @@
     });
 
     async function deleteTrack(trackId, title) {
-      if (!confirm(`Ta bort "${title}" permanent? Detta kan inte ångras.`)) return;
-      const typedTitle = prompt(`Skriv exakt "${title}" för att bekräfta borttagningen.`);
-      if (typedTitle !== title) {
-        setMessage("Borttagningen avbröts - titeln matchade inte.", true);
-        return;
-      }
+      if (!await ask({
+        title: `Ta bort "${title}"?`, message: "Låten och dess publicerade data tas bort permanent. Detta kan inte ångras.",
+        ok: "Ta bort låten", danger: true, typed: title
+      })) return;
       try {
         const data = await api(`/api/tracks/${encodeURIComponent(trackId)}`, { method: "DELETE" });
         resetForm();
@@ -3422,7 +3503,7 @@
     // "Kasta utkastet": removes an unpublished draft (and its uploads).
     cancelButton.addEventListener("click", async () => {
       if (!currentTrackId || selectedTrackPublished) { resetForm(); return; }
-      if (!confirm("Kasta utkastet och dess uppladdade filer?")) return;
+      if (!await ask({ title: "Kasta utkastet?", message: "Utkastet och dess uppladdade filer tas bort.", ok: "Kasta utkastet", danger: true })) return;
       try {
         await api(`/api/tracks/${encodeURIComponent(currentTrackId)}`, { method: "DELETE" });
         resetForm();
