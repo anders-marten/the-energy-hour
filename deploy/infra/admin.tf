@@ -213,6 +213,7 @@ resource "scaleway_function" "admin" {
     ADMIN_TEM_PROJECT_ID = var.admin_tem_project_id
     ADMIN_TEM_SECRET_KEY = var.admin_tem_secret_key
     ADMIN_TEM_FROM       = var.admin_tem_from
+    BUILD_SIGNAL_TOKEN   = var.build_signal_token
   }
 
   lifecycle { ignore_changes = [zip_file, zip_hash, deploy] }

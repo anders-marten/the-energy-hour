@@ -137,6 +137,16 @@ resource "scaleway_secret_version" "media_job_tem_secret_key" {
   data      = var.admin_tem_secret_key
 }
 
+resource "scaleway_secret" "media_job_build_signal_token" {
+  name       = "the-energy-hour-media-job-build-signal-token"
+  project_id = scaleway_account_project.site.id
+}
+
+resource "scaleway_secret_version" "media_job_build_signal_token" {
+  secret_id = scaleway_secret.media_job_build_signal_token.id
+  data      = var.build_signal_token
+}
+
 resource "scaleway_job_definition" "media_job" {
   name                   = "the-energy-hour-media-job"
   project_id             = scaleway_account_project.site.id
@@ -184,6 +194,10 @@ resource "scaleway_job_definition" "media_job" {
   secret_reference {
     secret_id   = scaleway_secret.media_job_tem_secret_key.id
     environment = "MEDIA_JOB_TEM_SECRET_KEY"
+  }
+  secret_reference {
+    secret_id   = scaleway_secret.media_job_build_signal_token.id
+    environment = "BUILD_SIGNAL_TOKEN"
   }
 
   cron {

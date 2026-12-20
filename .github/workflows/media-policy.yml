@@ -1,9 +1,17 @@
 name: Reconcile production media policy
 
 on:
+  # Admin starts this with rebuild when an artist is switched on or off
+  # (createBuildSignal in scripts/artist-media.mjs). The nightly run, before
+  # deploy.yml's, catches anything missed.
   schedule:
-    - cron: "7,17,27,37,47,57 * * * *"
+    - cron: "7 3 * * *"
   workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Rebuild changed artists afterwards
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,6 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,3 +68,9 @@ jobs:
           curl -fsS --max-time 15 "$origin/the-energy-hour/playlist.json" -o "$RUNNER_TEMP/prefix.json"
           cmp "$RUNNER_TEMP/root.json" "$RUNNER_TEMP/prefix.json"
           echo "Root and prefixed playlists match byte for byte."
+      # A new artist's first build needs the grants made above.
+      - name: Start the build
+        if: inputs.rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f content_only=true
