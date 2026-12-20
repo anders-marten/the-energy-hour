@@ -84,10 +84,29 @@ if [[ -z "${TRAKKS_TEST_SUFFIX:-}" && -n "$moved" && "$moved" != https://trakks.
   echo "$site/ redirects to $moved; checking pages at the origin"
   check="https://trakks-and134-hjalmar-pilot.s3-website.fr-par.scw.cloud/$prefix/$ARTIST"
 fi
+# Bunny can answer with the old copy for a few seconds after a purge. A page
+# that differs is purged again (when it is served by Bunny) and looked at up
+# to four times, 5 seconds apart, before the publication counts as failed.
+looks=4
+verify_live() {
+  local file=$1 url=$2 look
+  for ((look = 1; look <= looks; look++)); do
+    if ((look > 1)); then
+      echo "$url does not match the build yet; looking again ($look/$looks)"
+      if [[ "$url" == "$site"/* ]]; then purge "$url"; fi
+      sleep 5
+    fi
+    if curl -fsS --max-time 15 "${retry[@]}" -D "$tmp/headers" -o "$tmp/page" "$url" && cmp -s "$file" "$tmp/page"; then
+      return 0
+    fi
+  done
+  echo "$url still differs from $file after $looks looks" >&2
+  cmp "$file" "$tmp/page" >&2 || true
+  return 1
+}
 verify_page() {
   local file=$1 route=$2
-  curl -fsS --max-time 15 "${retry[@]}" -D "$tmp/headers" -o "$tmp/page" "$check/$route"
-  cmp "$file" "$tmp/page"
+  verify_live "$file" "$check/$route" || return 1
   if [[ -z "${TRAKKS_TEST_SUFFIX:-}" ]] && grep -iEq '^x-robots-tag:.*noindex' "$tmp/headers"; then
     echo "Unexpected noindex header on $site/$route" >&2
     return 1
@@ -102,5 +121,4 @@ done < <(find dist/tracks -type f -name index.html -print0)
 aws s3 cp dist/content-version.txt "$destination/content-version.txt" --endpoint-url "$origin" \
   --acl public-read --cache-control no-cache --only-show-errors
 purge "$site/content-version.txt"
-curl -fsS --max-time 15 "${retry[@]}" -o "$tmp/version" "$site/content-version.txt"
-cmp dist/content-version.txt "$tmp/version"
+verify_live dist/content-version.txt "$site/content-version.txt"
