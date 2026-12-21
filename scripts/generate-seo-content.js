@@ -108,6 +108,8 @@ function normalizeTracks(items) {
       const track = {
         title: typeof item.title === "string" ? item.title.trim() : "",
         id: String(item.id || "").trim(),
+        // The address the track was published with; trackSlugs() checks it.
+        slug: typeof item.slug === "string" ? item.slug : "",
         cover: typeof item.cover === "string" ? item.cover : "",
         thumbnail: typeof item.thumbnail === "string" ? item.thumbnail : "",
         teaser: typeof item.teaser === "string" ? item.teaser : "",
@@ -388,6 +390,7 @@ function loadTracks() {
 
 module.exports = {
   escapeHtml,
+  normalizeTracks,
   loadTracks,
   artistSchema,
   recordingSchema,

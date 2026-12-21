@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import shared from "../../scripts/moved-tracks.js";
 import siteContent from "../../scripts/site-content.js";
+import seoContent from "../../scripts/generate-seo-content.js";
 import { insertByReleaseDate } from "../src/service.js";
 import { renderDirectoryPage } from "../scripts/trakks-directory-page.js";
 
@@ -33,6 +34,10 @@ test("the old artist's page knows where ?track= links go", async () => {
 test("a renamed track keeps the address it was published with", () => {
   const slugs = siteContent.trackSlugs([{ id: "1", title: "New name", slug: "old-name" }, { id: "2", title: "Älgö funk" }]);
   assert.deepEqual([...slugs.values()], ["old-name", "algo-funk"]);
+  // As the build reads the playlist: the track pages and the sitemap must use
+  // the address the homepage links to.
+  const built = seoContent.normalizeTracks([{ id: "1", title: "New name", slug: "old-name" }]);
+  assert.deepEqual([...siteContent.trackSlugs(built).values()], ["old-name"]);
 });
 
 test("a moved track is placed by its release date", () => {
