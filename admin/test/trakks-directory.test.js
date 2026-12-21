@@ -353,10 +353,10 @@ test("the homepage carries install, share and structured-data tags and a crawlab
 
   const schema = homeSchema(artists);
   const types = schema["@graph"].map((node) => node["@type"]);
-  assert.deepEqual([...new Set(types)], ["WebSite", "CollectionPage", "MusicGroup", "MusicRecording"]);
-  const recording = schema["@graph"].find((node) => node["@type"] === "MusicRecording");
-  assert.equal(recording.duration, "PT3M2S");
-  assert.equal(recording.byArtist["@id"], "https://trakks.org/funkma/#artist");
+  assert.deepEqual([...new Set(types)], ["WebSite", "CollectionPage", "MusicGroup"], "the tracks are described on their own pages");
+  const group = JSON.parse(JSON.stringify(schema["@graph"].find((node) => node["@type"] === "MusicGroup")));
+  assert.equal(group["@id"], "https://trakks.org/funkma/#artist");
+  assert.equal("track" in group, false, "no pointers to tracks the page does not describe");
 
   const files = renderSiteFiles(artists, "2026-12-01");
   const manifest = JSON.parse(files["manifest.webmanifest"]);
@@ -372,6 +372,27 @@ test("the homepage carries install, share and structured-data tags and a crawlab
   assert.match(files["llms.txt"], /^# Trakks/);
   assert.match(files["llms.txt"], /\[T Funk\]\(https:\/\/trakks.org\/funkma\/tracks\/t-funk\/\): Funk \(2026-11-20\)/);
   assert.equal(SITE, "https://trakks.org/");
+});
+
+test("the homepage is a page of its own: a few tracks per artist, no teasers, and words about Trakks", async () => {
+  const { artistSchema } = await import("../scripts/trakks-directory-page.js");
+  const artist = { slug: "funkma", name: "FUNKMA", href: "/funkma/" };
+  artist.tracks = normalizeTracks(Array.from({ length: 7 }, (_, index) => ({
+    id: `${index}`, slug: `song-${index}`, title: `Song ${index}`, teaser: `Teaser ${index}`, cover: `${MEDIA}/${index}.jpg`, audio: `${MEDIA}/${index}.m4a`
+  })), artist, MEDIA);
+  const index = (page) => page.slice(page.indexOf('<section class="catalog"'), page.indexOf('<section class="artist-links"'));
+
+  const home = await renderDirectoryPage([artist]);
+  assert.equal(index(home).match(/<li>/g).length, 5);
+  assert.doesNotMatch(index(home), /Song 5|Teaser/);
+  assert.match(index(home), /<p class="catalog-more"><a href="\/funkma\/">Alla 7 spår av FUNKMA<\/a><\/p>/);
+  assert.match(home, /<section class="about-trakks"[^>]*>\s*<h2 id="about-heading">Om Trakks<\/h2>/);
+
+  const own = await renderDirectoryPage([artist], "funkma");
+  assert.equal(index(own).match(/<li/g).length, 7, "the artist's page still lists every track");
+  assert.match(index(own), /Song 6<\/a> <span>Teaser 6<\/span>/);
+  assert.doesNotMatch(own, /<section class="about-trakks"|<p class="catalog-more"/);
+  assert.equal(artistSchema(artist)["@graph"].filter((node) => node["@type"] === "MusicRecording").length, 7);
 });
 
 test("every home asset and font the build copies exists, and the page loads the fonts from the root", async () => {
@@ -586,7 +607,7 @@ test("the page ships the track index's share button and notice, added by script 
         cover: `${MEDIA}/c.jpg`, audio: `${MEDIA}/a.m4a`, duration: 182, date: "2026-11-20", teaser: "Funk", latest: false }] }
   ];
   const html = await renderDirectoryPage(artists);
-  assert.match(html, /<li><a href="https:\/\/trakks.org\/funkma\/tracks\/t-funk\/">T Funk<\/a> <span>Funk<\/span><\/li>/, "no button in the static index");
+  assert.match(html, /<li><a href="https:\/\/trakks.org\/funkma\/tracks\/t-funk\/">T Funk<\/a><\/li>/, "no button in the static index");
   assert.match(html, /function enhanceCatalog\(\)/);
   assert.match(html, /\.share-track \{/);
   assert.match(html, /\.share-notice \{/);

@@ -104,7 +104,9 @@ function coverSchema(track, slug, image, size) {
     contentUrl: image,
     caption: coverAlt(track.title),
     ...(size ? { width: size.width, height: size.height } : {}),
-    creator: { "@type": "MusicGroup", "@id": `${SITE_URL}/#artist`, name: ARTIST_NAME },
+    // Google takes only a Person or an Organization here; a MusicGroup is an
+    // Organization in schema.org, so the artist keeps the same @id.
+    creator: { "@type": "Organization", "@id": `${SITE_URL}/#artist`, name: ARTIST_NAME },
     creditText: ARTIST_NAME,
     copyrightNotice: `© ${ARTIST_NAME}`
   };

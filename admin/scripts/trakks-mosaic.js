@@ -1209,7 +1209,32 @@ function boot() {
   function ensureCatalog(artist) {
     const catalog = document.querySelector(".catalog");
     const own = tracksOf(artist.slug);
-    if (!catalog || !own.length || catalog.querySelector(`.catalog-artist[data-artist="${CSS.escape(artist.slug)}"]`)) return;
+    if (!catalog || !own.length) return;
+    // The homepage's HTML lists only the latest few; the rest is added here
+    // and shown on the artist's page (see .catalog-rest).
+    const fill = (part, from) => {
+      const list = part.querySelector("ol");
+      own.slice(from).forEach((track, index) => {
+        const item = document.createElement("li");
+        if (from + index >= HOME_TRACKS) item.className = "catalog-rest";
+        const link = text("a", "", track.title);
+        link.href = track.page;
+        item.append(link);
+        list.append(item);
+        addShareButton(link);
+      });
+      if (own.length <= HOME_TRACKS || part.querySelector(".catalog-more")) return;
+      const more = text("p", "catalog-more", "");
+      const all = text("a", "", say(`Alla ${own.length} spår av ${artist.name}`, `All ${own.length} tracks by ${artist.name}`));
+      all.href = artist.href;
+      more.append(all);
+      part.append(more);
+    };
+    const listed = catalog.querySelector(`.catalog-artist[data-artist="${CSS.escape(artist.slug)}"]`);
+    if (listed) {
+      fill(listed, listed.querySelectorAll("li").length);
+      return;
+    }
     const part = document.createElement("section");
     part.className = "catalog-artist";
     part.dataset.artist = artist.slug;
@@ -1217,15 +1242,8 @@ function boot() {
     const name = text("a", "", artist.name);
     name.href = artist.href;
     heading.append(name);
-    const list = document.createElement("ol");
-    for (const track of own) {
-      const item = document.createElement("li");
-      const link = text("a", "", track.title);
-      link.href = track.page;
-      item.append(link);
-      list.append(item);
-    }
-    part.append(heading, list);
+    part.append(heading, document.createElement("ol"));
+    fill(part, 0);
     // Artists keep the page's order: whoever released last first.
     const later = artists.slice(artists.indexOf(artist) + 1)
       .map((other) => catalog.querySelector(`.catalog-artist[data-artist="${CSS.escape(other.slug)}"]`)).find(Boolean);
@@ -1281,7 +1299,7 @@ function boot() {
     const catalogHeading = document.getElementById("catalog-heading");
     if (catalogHeading) catalogHeading.textContent = artist
       ? say("Spår med länkar till låtarnas egna sidor", "Tracks, with links to each track's own page")
-      : say("Alla spår med länkar till låtarnas egna sidor", "All tracks, with links to each track's own page");
+      : say("Senaste spåren, med länkar till låtarnas egna sidor", "Latest tracks, with links to each track's own page");
   }
 
   function setFilter(slug, remember) {
@@ -1568,10 +1586,15 @@ function boot() {
   });
 }
 
+// How many of each artist's tracks the homepage's index lists (the same
+// number as in trakks-directory-page.js).
+const HOME_TRACKS = 5;
+
 // The track index ("Spår med länkar till låtarnas egna sidor") gets a share
 // button after each track's link. It is added here rather than in the
 // static HTML, so the index stays a plain list without JavaScript and for
 // search engines.
+let addShareButton = () => {}; // set once the page has its track index
 function enhanceCatalog() {
   const links = document.querySelectorAll(".catalog li > a[href]");
   if (!links.length) return;
@@ -1613,7 +1636,7 @@ function enhanceCatalog() {
       return copied;
     }
   };
-  for (const link of links) {
+  addShareButton = (link) => {
     const title = link.textContent.trim();
     const button = document.createElement("button");
     button.type = "button";
@@ -1638,7 +1661,8 @@ function enhanceCatalog() {
       else notify(say("Kunde inte kopiera länken:", "Couldn't copy the link:"), url);
     });
     link.after(button);
-  }
+  };
+  links.forEach(addShareButton);
 }
 
 if (typeof document !== "undefined") {

@@ -165,7 +165,11 @@ export function homeDescription(artists) {
   return `Upptäck ${joinNames(artists.map((artist) => artist.name))} på Trakks: ${count} spår att spela direkt, med berättelser och låttexter.`;
 }
 
-/** Structured data: the site, the page, every artist and every track. */
+/**
+ * Structured data: the site, the page and every artist. The tracks are
+ * described on the artists' pages and their own: with all of them here too,
+ * Google took the homepage for a copy of the-energy-hour.com.
+ */
 export function homeSchema(artists) {
   const artistId = (artist) => `${absolute(artist.href)}#artist`;
   const graph = [
@@ -180,12 +184,7 @@ export function homeSchema(artists) {
         itemListElement: artists.map((artist, index) => ({ "@type": "ListItem", position: index + 1, item: { "@id": artistId(artist) } }))
       }
     },
-    ...artists.map((artist) => musicGroup(artist, artistId(artist), absolute(artist.href))),
-    ...artists.flatMap((artist) => (artist.tracks || []).map((track) => ({
-      "@type": "MusicRecording", "@id": `${track.page}#recording`, name: track.title, url: track.page,
-      byArtist: { "@id": artistId(artist) }, image: track.cover, duration: isoDuration(track.duration),
-      datePublished: track.date || undefined, description: track.teaser || undefined
-    })))
+    ...artists.map((artist) => ({ ...musicGroup(artist, artistId(artist), absolute(artist.href)), track: undefined }))
   ];
   return { "@context": "https://schema.org", "@graph": graph };
 }
@@ -396,6 +395,9 @@ export function artistSchema(artist) {
   };
 }
 
+// How many of each artist's tracks the homepage's index lists (the same
+// number as in trakks-mosaic.js).
+const HOME_TRACKS = 5;
 const HOME_TITLE = "Trakks – upptäck artisterna och spela deras musik";
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const latestDate = (artist) => (artist.tracks || []).reduce((latest, track) => (track.date || "") > latest ? track.date : latest, "");
@@ -413,7 +415,7 @@ const SV = {
   tracks: (n) => count(n, "spår", "spår"), artists: (n) => count(n, "artist", "artister"), everyone: (n) => `Alla ${count(n, "artist", "artister")}`,
   homeLabel: "Trakks, alla artister", showArtists: "Visa artister", closeArtists: "Stäng artister", artistsLabel: "Artister",
   newestFirst: "Senast släppt först", allArtists: "Alla artister", tracksLabel: "Spår",
-  catalogArtist: "Spår med länkar till låtarnas egna sidor", catalogAll: "Alla spår med länkar till låtarnas egna sidor",
+  catalogArtist: "Spår med länkar till låtarnas egna sidor", catalogAll: "Senaste spåren, med länkar till låtarnas egna sidor",
   artistLinks: "Artistens länkar", moreArtists: "Fler artister på Trakks", moreOnTrakks: "Fler artister på Trakks",
   noArtists: "Här visas artisterna när deras musik är publicerad.", story: "Berättelse", seek: "Position i spåret",
   playback: "Uppspelning", previous: "Föregående spår", play: "Spela", next: "Nästa spår", discover: "Upptäck historien",
@@ -424,7 +426,7 @@ const EN = {
   tracks: (n) => count(n, "track", "tracks"), artists: (n) => count(n, "artist", "artists"), everyone: (n) => `All ${count(n, "artist", "artists")}`,
   homeLabel: "Trakks, all artists", showArtists: "Show artists", closeArtists: "Close artists", artistsLabel: "Artists",
   newestFirst: "Newest release first", allArtists: "All artists on Trakks", tracksLabel: "Tracks",
-  catalogArtist: "Tracks, with links to each track's own page", catalogAll: "All tracks, with links to each track's own page",
+  catalogArtist: "Tracks, with links to each track's own page", catalogAll: "Latest tracks, with links to each track's own page",
   artistLinks: "The artist's links", moreArtists: "More artists from the label on Trakks", moreOnTrakks: "More artists from the label on Trakks",
   noArtists: "Artists appear here once their music is published.", story: "Story", seek: "Position in the track",
   playback: "Playback", previous: "Previous track", play: "Play", next: "Next track", discover: "Discover the story",
@@ -517,14 +519,24 @@ export async function renderDirectoryPage(artists, slug = null, { domain = false
   // Above the other artists; the script fills it in for the artist chosen.
   const currentLinks = artistLinks(current?.links);
   // A plain index of the tracks, linking to their own pages: readable without
-  // JavaScript and by search engines and AI assistants. The homepage lists
-  // every artist's tracks, an artist's page only their own.
+  // JavaScript and by search engines and AI assistants. An artist's page lists
+  // all their tracks. The homepage lists the latest few of each artist and
+  // leaves out the teasers, so that it is a page of its own and not a copy of
+  // the artists' pages; the script adds the rest when an artist is chosen.
   const hasTracks = tracks.length > 0;
+  // What Trakks is, in words found on no other page.
+  const aboutTrakks = current || !hasTracks ? "" : `<section class="about-trakks" aria-labelledby="about-heading">
+      <h2 id="about-heading">Om Trakks</h2>
+      <p>Trakks är ett litet skivbolags hem på webben. The Energy Hour väljer ut musiken, och här hittar du låtar av ${escape(joinNames(sorted.filter((artist) => artist.tracks?.length).map((artist) => artist.name)))}.</p>
+      <p>Du lyssnar direkt på sidan, utan app, konto eller prenumeration. Många låtar har en berättelse om hur de kom till, och en text att läsa medan musiken spelar.</p>
+    </section>
+    `;
   const catalog = sorted.filter((artist) => artist.tracks?.length && (!current || artist === current)).map((artist) => `<section class="catalog-artist" data-artist="${escape(artist.slug)}">
         <h3><a href="${escape(artist.href)}">${escape(artist.name)}</a></h3>
         <ol>
-          ${artist.tracks.map((track) => `<li><a href="${escape(track.page)}">${escape(track.title)}</a>${track.teaser ? ` <span>${escape(track.teaser)}</span>` : ""}</li>`).join("\n          ")}
-        </ol>
+          ${(current ? artist.tracks : artist.tracks.slice(0, HOME_TRACKS)).map((track, index) => `<li${index < HOME_TRACKS ? "" : ' class="catalog-rest"'}><a href="${escape(track.page)}">${escape(track.title)}</a>${current && track.teaser ? ` <span>${escape(track.teaser)}</span>` : ""}</li>`).join("\n          ")}
+        </ol>${!current && artist.tracks.length > HOME_TRACKS ? `
+        <p class="catalog-more"><a href="${escape(artist.href)}">Alla ${artist.tracks.length} spår av ${escape(artist.name)}</a></p>` : ""}
       </section>`).join("\n      ");
 
   return nfc(`<!doctype html>
@@ -834,6 +846,13 @@ ${firstCover ? `  <link rel="preload" href="${escape(firstCover)}"${firstSrcset}
     .catalog li a { color: var(--ink); text-decoration: none; }
     .catalog li a:hover { text-decoration: underline; }
     .catalog li span { display: none; }
+    .catalog-more { margin: 6px 0 0; font-size: .85rem; }
+    .catalog-more a { color: var(--muted); }
+    /* The homepage shows the latest few of each artist, an artist's page all. */
+    body[data-artist=""] .catalog-rest, body:not([data-artist=""]) :is(.catalog-more, .about-trakks) { display: none; }
+    .about-trakks { max-width: 40rem; padding: 40px max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+    .about-trakks h2 { margin: 0 0 12px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+    .about-trakks p { margin: 0 0 10px; line-height: 1.55; }
     /* The share button after each track (added by trakks-mosaic.js): a small
        icon with a thumb-sized hit area that does not widen the line. */
     .share-track { display: inline-grid; place-items: center; width: 32px; height: 32px; margin: -8px 0 -8px 2px; padding: 0;
@@ -936,7 +955,7 @@ ${await sceneStyles()}  </style>
   <main>
     ${heads}
     <div id="mosaic" aria-label="${t.tracksLabel}"></div>
-    ${hasTracks ? `<section class="catalog" aria-labelledby="catalog-heading">
+    ${aboutTrakks}${hasTracks ? `<section class="catalog" aria-labelledby="catalog-heading">
       <h2 id="catalog-heading">${current ? t.catalogArtist : t.catalogAll}</h2>
       ${catalog}
     </section>` : ""}

@@ -44,6 +44,7 @@ test("a track page describes its cover for image search", () => {
   assert.equal(image["@type"], "ImageObject");
   assert.equal(image.contentUrl, cover);
   assert.deepEqual([image.width, image.height], [1086, 1080]);
+  assert.equal(image.creator["@type"], "Organization", "Google takes only a Person or an Organization");
   assert.equal(image.creator.name, "The Energy Hour");
   assert.equal(image.creditText, "The Energy Hour");
   assert.equal(image.copyrightNotice, "© The Energy Hour");
